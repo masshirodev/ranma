@@ -141,9 +141,10 @@ nobody edits. `packaging/brew/formula.sh` writes it from the release's
 set, skipping otherwise. The token is fine-grained: repository access
 "Only select repositories", `masshirodev/homebrew-tap`, and the one permission
 Contents "Read and write"; when it expires, the job fails at the clone and the
-tap stays on the last version until it is replaced. The formula says
-`depends_on :linux` until macOS ships (`ROADMAP.md`, milestone 15), and its
-caveats carry the same upgrade note as the AUR's. It is a tap, not
+tap stays on the last version until it is replaced. The formula has `on_macos`
+blocks beside `on_linux` when the release has macOS tarballs, as every release
+built by this workflow does now; only a release without them gets
+`depends_on :linux` instead. Its caveats carry the same upgrade note as the AUR's. It is a tap, not
 homebrew-core: core builds from source and wants a project already known, so
 that is for later. `packaging/test/run.sh brew` installs it in Docker.
 
