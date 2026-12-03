@@ -264,3 +264,131 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::Rect;
+
+    fn app(user: &str) -> App {
+        let config = crate::config::load_from(None, None, Some(user)).unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut a = App::new(config, tx, 80, 24);
+        a.layouts_dir = None;
+        for id in [1, 2] {
+            let ws = a.workspaces.get_mut(&1).unwrap();
+            ws.tree.insert(id, None, None, Placement::Dwindle);
+            ws.focused = Some(id);
+        }
+        a
+    }
+
+    #[test]
+    fn a_title_rule_applies_once_per_pane_and_rule() {
+        let mut a = app(
+            r#"ranma.rule { title = "*NVIM*", workspace = 2, silent = true, badge = { "N", "nvim" } }"#,
+        );
+        a.apply_title_rules(1, "zsh");
+        assert_eq!(a.locate(1), Some(1), "no match, no move");
+        a.apply_title_rules(2, "main.rs - NVIM");
+        assert_eq!(a.locate(2), Some(2));
+        assert_eq!(a.current, 1, "silent: the view stays");
+        let badges = &a.badges[&2];
+        assert_eq!(badges.len(), 1);
+        assert_eq!(badges[0].0, RULES_OWNER);
+        assert_eq!(badges[0].1.word, "nvim");
+        assert!(a.badge_owners.iter().any(|o| o == RULES_OWNER));
+        // Moved back by hand, a title set again does not move it again.
+        a.move_pane_to(2, 1, false);
+        a.apply_title_rules(2, "other.rs - NVIM");
+        assert_eq!(a.locate(2), Some(1));
+    }
+
+    #[test]
+    fn a_rule_that_is_not_silent_follows_the_pane() {
+        let mut a = app(r#"ranma.rule { title = "logs", workspace = 3 }"#);
+        a.apply_title_rules(2, "logs");
+        assert_eq!((a.locate(2), a.current), (Some(3), 3));
+    }
+
+    #[test]
+    fn floating_rules_float_and_size_in_the_order_written() {
+        // The first floats it at the default size; the second, matching
+        // too, sizes the pane that is now floating, in the middle.
+        let mut a = app(r#"ranma.rule { title = "h*", float = true }
+               ranma.rule { title = "ht*", size = { 50, 40 } }"#);
+        a.apply_title_rules(2, "htop");
+        let area = a.workspace_area();
+        let ws = &a.workspaces[&1];
+        assert!(ws.is_floating(2) && !ws.tree.contains(2));
+        let r = ws.floating.iter().find(|(p, _)| *p == 2).unwrap().1;
+        assert_eq!(r, area.centered(50, 40));
+        assert_eq!(ws.focused, Some(2));
+    }
+
+    #[test]
+    fn a_command_rule_on_a_pane_opening_leaves_the_floating_to_the_opener() {
+        let mut a = app(r#"ranma.rule { command = "htop*", float = true, name = "top" }"#);
+        // Opening: open_pane_with has floated it already; the rest applies.
+        a.apply_command_rules(2, "htop -d 5", true);
+        assert!(!a.workspaces[&1].is_floating(2));
+        a.apply_command_rules(1, "htop", false);
+        assert!(a.workspaces[&1].is_floating(1));
+    }
+
+    #[test]
+    fn a_pane_floated_again_returns_where_it_last_floated() {
+        let mut a = app("");
+        a.workspaces.get_mut(&1).unwrap().focused = Some(2);
+        a.toggle_floating_pane(2);
+        let ws = &a.workspaces[&1];
+        assert!(ws.is_floating(2));
+        // Moved by hand, tiled, floated again: back to the moved spot.
+        let moved = Rect::new(5, 4, 30, 10);
+        *a.workspaces.get_mut(&1).unwrap().float_rect_mut(2).unwrap() = moved;
+        a.toggle_floating_pane(2);
+        let ws = &a.workspaces[&1];
+        assert!(!ws.is_floating(2) && ws.tree.contains(2), "tiled again");
+        a.toggle_floating_pane(2);
+        let ws = &a.workspaces[&1];
+        assert_eq!(
+            ws.floating.iter().find(|(p, _)| *p == 2).map(|f| f.1),
+            Some(moved)
+        );
+        // A pane that is not there changes nothing.
+        a.toggle_floating_pane(99);
+        assert_eq!(a.workspaces[&1].floating.len(), 1);
+    }
+
+    /// A rule on the program runs where the bar reads programs, on a pane
+    /// with a process, once that process is seen; and only once.
+    #[test]
+    fn a_program_rule_applies_once_the_program_runs() {
+        let config = crate::config::load_from(
+            None,
+            None,
+            Some(r#"ranma.rule { program = "cat", name = "kitten" }"#),
+        )
+        .unwrap();
+        let (tx, _events) = std::sync::mpsc::channel();
+        let mut a = App::new(config, tx, 80, 24);
+        a.layouts_dir = None;
+        let (reply, answer) = std::sync::mpsc::channel();
+        let spec = crate::ipc::OpenSpec {
+            command: Some("cat".into()),
+            ..Default::default()
+        };
+        a.answer(crate::ipc::Query::Open(spec), reply);
+        let id: PaneId = answer.recv().unwrap().unwrap().trim().parse().unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while a.panes[&id].label() != "kitten" && std::time::Instant::now() < end {
+            a.apply_late_rules();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(a.panes[&id].label(), "kitten");
+        // Renamed by hand, it keeps the new name: the rule has had its turn.
+        a.rename_pane(id, "mine");
+        a.apply_late_rules();
+        assert_eq!(a.panes[&id].label(), "mine");
+    }
+}
