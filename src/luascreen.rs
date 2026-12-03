@@ -1111,6 +1111,25 @@ mod tests {
         assert!(e("ranma.screen { title = 'a', body = { { 'row', id = 'x', value = { toggle = true }, keys = { { 'enter', 'go' } } } } }").contains("ranma keeps it"));
         assert!(e("ranma.screen { title = 'a', body = { { 'row', id = 'x', detail = { { 'heading', 'h' } } } } }").contains("not rows or headings"));
         assert!(e("ranma.screen { title = 'a', body = { { 'log', lines = { { { 'x', 'blink' } } } } } }").contains("no log style"));
+        // Malformed parts are refused by place, with the shape expected.
+        for (src, needle) in [
+            ("keys = { 'j' }", "key 1 must be { key, label, fn }"),
+            ("keys = { { label = 'x' } }", "key 1 has no key"),
+            (
+                "keys = { { 'x', 'go', all = { label = 'y' } } }",
+                "`x`'s `all` is { key, fn }",
+            ),
+            ("body = { 'row' }", "block 1 must be a table"),
+            ("body = { { id = 'x' } }", "block 1 has no kind"),
+            ("body = { { 'log' } }", "log block: needs `lines`"),
+            (
+                "body = { { 'row', id = 'x', value = { swatch = 'mauve-ish' } } }",
+                "swatch `mauve-ish` is not a colour",
+            ),
+        ] {
+            let msg = e(&format!("ranma.screen {{ title = 'a', {src} }}"));
+            assert!(msg.contains(needle), "{src}: {msg}");
+        }
         let cfg = load_from(None, None, None).unwrap();
         assert!(
             cfg.lua
