@@ -468,12 +468,17 @@ fn title_len(spec: &Spec) -> i32 {
     spec.title.iter().map(|(t, _)| width(t)).sum::<i32>() + 6
 }
 
+/// The box width the footer needs: as wide as `draw` asks before it puts
+/// the footer on the bottom border (its text, the spaces around it, and six
+/// cells of border), or the footer is left off. Two short of that, a
+/// question whose footer was its widest part (the restore offer's) was drawn
+/// without its keys.
 fn footer_len(spec: &Spec) -> i32 {
     spec.footer
         .iter()
         .map(|(k, wd)| width(k) + if wd.is_empty() { 0 } else { width(wd) + 1 } + 3)
         .sum::<i32>()
-        + 3
+        + 5
 }
 
 fn lead(spec: &Spec) -> i32 {

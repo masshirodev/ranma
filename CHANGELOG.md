@@ -15,6 +15,18 @@ commit log has the detail.
 
 ### Fixed
 
+- `restore` brings a session back after a reboot. It never did: a shutdown
+  hangs up the shells before the server ends, and the server, seeing its
+  panes go, removed its own snapshot; a server told to end (`SIGTERM`,
+  `SIGHUP`) died without writing; and the last snapshot a quitting server
+  wrote had every pane's directory and command blanked. A pane that ends
+  with nobody typing now leaves the snapshot as it was until someone types.
+- The restore offer shows its keys (Enter, `r`, Esc) on its border. Any
+  question whose keys were wider than its message was drawn without them.
+- Restoring starts the new server's first shell again in the first pane's
+  directory, with its command. It kept its own, so a one-pane snapshot
+  restored nothing.
+
 - A theme that sets `outer_vertical` or `outer_horizontal` now means it on
   both sides of that axis, over an `outer_top`, `outer_bottom`, `outer_left`
   or `outer_right` the theme it inherits set. The same goes for a profile's

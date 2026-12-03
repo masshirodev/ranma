@@ -226,6 +226,9 @@ lets you style".
 
 - [x] A server's snapshot, written after activity and on exit, offered by a
   fresh server (`Enter` typed, `r` run), and the `restore` action
+- [x] The snapshot surviving a real shutdown: written on `SIGTERM`/`SIGHUP`,
+  before the panes close, and kept when the shells hang up first; the
+  offer's keys shown; the first shell restored into its place
 - [x] The splash: an empty workspace shows the logo and the keys to start
   (`splash`)
 

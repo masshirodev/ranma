@@ -722,11 +722,21 @@ A server keeps a snapshot of itself in
 `$XDG_STATE_HOME/ranma/servers/NAME.toml` (`~/.local/state/...`): every
 session, workspace name and layout, each pane's directory and command, floats
 in proportion, the scratchpad. It is written a few seconds after you do
-something, only when something changed, and as the server ends; a server that
-ends with no panes leaves none. An idle server writes nothing.
+something, only when something changed, and as the server ends, including
+when it is told to (a shutdown's or logout's `SIGTERM` or `SIGHUP`, `kill`).
+A server whose panes you closed leaves none. An idle server writes nothing.
+
+A shutdown hangs up every shell, often before the server is told to end. A
+pane that ends with nobody having typed in the last few seconds is taken for
+that, not for you closing it: the snapshot keeps what it had until someone
+types again, so a session that ends this way is still offered after the
+reboot. (A program that ends on its own while you are away also leaves the
+snapshot as it was until you next type.)
 
 A **fresh** server (started, not upgraded in place by `install.sh`) moves its
 name's snapshot to `NAME.last.toml` and asks whether to bring it back:
+
+The question's keys are on its bottom border:
 
 - `Enter` (or `y`): every pane comes back with its command typed and waiting
   on its prompt; one Enter in each runs it.
@@ -737,7 +747,8 @@ name's snapshot to `NAME.last.toml` and asks whether to bring it back:
 Servers are numbered from 1, so after a reboot the first terminal opened gets
 server 1 and server 1's snapshot. Restoring fills sessions by name and
 workspaces by number, as `load_layout` fills one: the shell the new server
-opened first takes the first place. Processes do not survive a reboot; these
+opened first takes the first place, started again in that pane's directory
+with its command. Processes do not survive a reboot; these
 are new ones, started where the old ones were. `ranma.set { restore = "off" }`
 turns all of it off.
 

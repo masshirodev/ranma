@@ -91,6 +91,10 @@ pub enum AppEvent {
         reply: Sender<std::result::Result<String, String>>,
         written: std::sync::mpsc::Receiver<()>,
     },
+    /// The server was told to end (SIGTERM, SIGHUP or SIGINT: a shutdown,
+    /// a logout, `kill`): it writes its snapshot and quits, rather than
+    /// dying where it stood.
+    Terminate(i32),
 }
 
 /// Forwards a pane's terminal events to the UI thread.

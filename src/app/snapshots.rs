@@ -2,7 +2,7 @@
 //! reboot (DESIGN.md, "Layouts", the snapshot part). The format and the files
 //! are `crate::restore`; this captures panes and respawns them.
 
-use super::layouts::Typing;
+use super::layouts::{Typing, start_dir, typed};
 use super::*;
 use crate::layouts::Spec;
 use crate::picker::{Kind, Picker};
@@ -11,6 +11,25 @@ use crate::restore::{self, Float};
 /// How long after something happens the snapshot is written: activity
 /// coalesces into one write, and nothing is written while idle.
 pub(super) const SNAPSHOT_AFTER: Duration = Duration::from_secs(5);
+
+/// How soon after a key a pane's end counts as its user closing it: `exit`,
+/// Ctrl-D, `q` in a program that was the pane's own.
+pub(super) const BY_HAND: Duration = Duration::from_secs(3);
+
+/// Input that means someone is at a terminal: what lets a pane's end shrink
+/// the snapshot. Not a resize or a focus report, which terminals send on
+/// their own, nor the pointer passing over.
+pub(super) fn is_typing(ev: &Event) -> bool {
+    match ev {
+        Event::Key(k) => k.kind != KeyEventKind::Release,
+        Event::Paste(_) => true,
+        Event::Mouse(m) => matches!(
+            m.kind,
+            MouseEventKind::Down(_) | MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+        ),
+        _ => false,
+    }
+}
 
 /// Where this server's snapshots go, and what was last written there.
 pub(super) struct Snapshots {
@@ -70,11 +89,70 @@ impl App {
         self.dirty = true;
     }
 
-    /// The question's answer: `run` types each command and Enter.
+    /// The question's answer: `run` types each command and Enter. The
+    /// question took every key while it was open, so the shells there are
+    /// the fresh server's own, nobody has used them, and they start again
+    /// in the snapshot's places rather than keep theirs.
     pub(super) fn accept_restore(&mut self, run: bool) {
         if let Some(snap) = self.restore_offer.take() {
+            let shell = self.shell_name();
+            self.restore_into = self
+                .panes
+                .iter()
+                .filter(|(_, p)| p.foreground_command(&shell).is_none())
+                .map(|(id, _)| *id)
+                .collect();
             self.restore_from(&snap, run);
+            self.restore_into.clear();
         }
+    }
+
+    /// A pane already there, started again in `cwd` with `command` typed.
+    pub(super) fn refill(
+        &mut self,
+        id: PaneId,
+        cwd: Option<&str>,
+        command: Option<&str>,
+        typing: Typing,
+    ) -> Result<(), String> {
+        let dir = cwd.and_then(start_dir);
+        self.respawn(id, None, dir, &[])?;
+        if let (Some(cmd), Some(p)) = (command, self.panes.get(&id)) {
+            p.write(typed(cmd, typing));
+        }
+        Ok(())
+    }
+
+    /// Someone typed: a pane ending now is theirs to close, and a snapshot
+    /// held since one ended alone catches up.
+    pub(super) fn someone_typed(&mut self, now: Instant) {
+        self.last_typed = Some(now);
+        if self.snapshot_held {
+            self.snapshot_held = false;
+            self.note_snapshot(now);
+        }
+    }
+
+    /// A pane's program ended. With nobody typing just before, it is not its
+    /// user closing it but the session going: a shutdown or a logout hangs
+    /// up every shell, often before the server itself is told to end, and
+    /// the server would have written itself empty and removed its snapshot
+    /// on the way out. So the snapshot stays as it was until someone types.
+    pub(super) fn pane_ended_alone(&mut self, now: Instant) {
+        if self.snapshots.is_some()
+            && self
+                .last_typed
+                .is_none_or(|t| now.saturating_duration_since(t) > BY_HAND)
+        {
+            self.snapshot_held = true;
+        }
+    }
+
+    /// SIGTERM, SIGHUP or SIGINT to the server: quit, which writes the
+    /// snapshot, instead of dying with up to `SNAPSHOT_AFTER` of it unwritten.
+    pub(super) fn terminate(&mut self, sig: i32) {
+        crate::journal::info(format!("ending on signal {sig}"));
+        self.quit = true;
     }
 
     /// The `restore` action: the snapshot set aside at this server's start.
@@ -216,9 +294,13 @@ impl App {
         }
     }
 
-    /// Write the snapshot if it changed; an empty server removes its own.
+    /// Write the snapshot if it changed; an empty server removes its own,
+    /// unless its panes ended with nobody typing (`pane_ended_alone`).
     pub fn write_snapshot(&mut self) {
         self.snapshot_due = None;
+        if self.snapshot_held {
+            return;
+        }
         let snap = self.server_snapshot();
         let Some(s) = &mut self.snapshots else {
             return;
@@ -452,6 +534,149 @@ mod tests {
         let (mut c, _) = app("offer-c");
         c.start_snapshots_in(dir, "1", false);
         assert!(c.picker.is_none());
+    }
+
+    #[test]
+    fn a_session_hung_up_keeps_its_snapshot_until_someone_types() {
+        let (mut a, dir) = app("hangup");
+        a.start_snapshots_in(dir.clone(), "1", false);
+        with_pane_in(&mut a, 1, 1);
+        with_pane_in(&mut a, 1, 2);
+        a.write_snapshot();
+        let path = restore::current(&dir, "1");
+        let full = std::fs::read_to_string(&path).unwrap();
+        // A shutdown: every shell hangs up with nobody at the keyboard, and
+        // the server, still running, sees its panes go one by one.
+        let t = Instant::now();
+        a.pane_ended_alone(t);
+        assert!(a.snapshot_held);
+        a.workspaces.get_mut(&1).unwrap().tree = Default::default();
+        a.note_snapshot(t);
+        a.write_snapshot();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            full,
+            "neither shrunk nor removed by a server that ends empty"
+        );
+        // Someone types: it was a pane ending, not the session, and the
+        // snapshot catches up.
+        a.handle(AppEvent::Input(Event::Key(KeyEvent::new(
+            crossterm::event::KeyCode::Char('x'),
+            crossterm::event::KeyModifiers::NONE,
+        ))));
+        assert!(!a.snapshot_held);
+        assert!(a.snapshot_due.is_some());
+        a.write_snapshot();
+        assert!(!path.exists(), "an empty server's own is removed again");
+    }
+
+    #[test]
+    fn a_pane_its_user_closes_shrinks_the_snapshot() {
+        let (mut a, dir) = app("by-hand");
+        a.start_snapshots_in(dir, "1", false);
+        let t = Instant::now();
+        // A resize or a focus report is a terminal talking, not a person.
+        a.handle(AppEvent::Input(Event::Resize(100, 30)));
+        a.handle(AppEvent::Input(Event::FocusGained));
+        assert_eq!(a.last_typed, None);
+        a.handle(AppEvent::Input(Event::Paste("exit".into())));
+        let typed = a.last_typed.expect("a paste is someone at the keyboard");
+        a.pane_ended_alone(typed + Duration::from_millis(200));
+        assert!(!a.snapshot_held, "`exit` and Enter, then the pane ends");
+        a.pane_ended_alone(typed + BY_HAND + Duration::from_secs(1));
+        assert!(
+            a.snapshot_held,
+            "an end long after the last key is not theirs"
+        );
+        // Standalone keeps no snapshot, and holds nothing.
+        let (mut b, _) = app("by-hand-standalone");
+        b.pane_ended_alone(t);
+        assert!(!b.snapshot_held);
+    }
+
+    #[test]
+    fn typing_is_keys_pastes_and_presses_not_releases_or_motion() {
+        use crossterm::event::{KeyCode, KeyEventState, KeyModifiers};
+        let mouse = |kind| {
+            Event::Mouse(MouseEvent {
+                kind,
+                column: 1,
+                row: 1,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
+        assert!(is_typing(&Event::Key(KeyEvent::new(
+            KeyCode::Enter,
+            KeyModifiers::NONE
+        ))));
+        assert!(!is_typing(&Event::Key(KeyEvent {
+            kind: KeyEventKind::Release,
+            state: KeyEventState::NONE,
+            ..KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)
+        })));
+        assert!(is_typing(&mouse(MouseEventKind::Down(MouseButton::Left))));
+        assert!(is_typing(&mouse(MouseEventKind::ScrollUp)));
+        assert!(!is_typing(&mouse(MouseEventKind::Moved)));
+        assert!(!is_typing(&Event::FocusLost));
+    }
+
+    #[test]
+    fn a_signal_to_the_server_quits_it_through_the_loop() {
+        let (mut a, _) = app("terminate");
+        a.handle(AppEvent::Terminate(libc::SIGTERM));
+        assert!(a.quit, "so the loop ends and writes the snapshot");
+    }
+
+    /// The fresh server's first shell, there when the offer is answered,
+    /// starts again in the snapshot's first place: its directory and its
+    /// command. It used to keep its place as it was, so a one-pane snapshot
+    /// restored nothing at all.
+    #[test]
+    fn answering_the_offer_starts_the_first_shell_again_where_it_was() {
+        let (mut a, dir) = app("refill");
+        let place = dir.join("work");
+        std::fs::create_dir_all(&place).unwrap();
+        let place = place.canonicalize().unwrap();
+        a.open_pane(None).unwrap();
+        let first = *a.panes.keys().next().unwrap();
+        let before = a.panes[&first].pid;
+        a.restore_offer = Some(restore::Server {
+            version: restore::VERSION,
+            saved: 0,
+            active: a.session_name().to_string(),
+            sessions: vec![restore::Session {
+                name: a.session_name().to_string(),
+                current: 1,
+                workspaces: vec![restore::Workspace {
+                    n: 1,
+                    layout: Some(Spec {
+                        cwd: Some(place.display().to_string()),
+                        ..Spec::default()
+                    }),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            scratchpad: vec![],
+        });
+        a.accept_restore(false);
+        assert_eq!(a.panes.len(), 1, "no pane added beside it");
+        let p = &a.panes[&first];
+        assert_ne!(p.pid, before, "started again");
+        let mut cwd = None;
+        for _ in 0..100 {
+            cwd = p.cwd();
+            if cwd.as_deref() == Some(place.as_path()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(cwd.as_deref(), Some(place.as_path()));
+        assert!(a.restore_into.is_empty());
+        assert_eq!(
+            a.status.as_deref(),
+            Some("restored 1 pane: Enter runs what is on each prompt")
+        );
     }
 
     #[test]

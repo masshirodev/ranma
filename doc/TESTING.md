@@ -23,6 +23,7 @@ Everything that can be pure is, and is tested without a terminal:
 | `whichkey` | the hint's panel for the default binds at 80×24 (rounded and borderless), 120×35, 200×50 and the flowed 40×15, and their `x` and `y` folders opened, cell for cell against the handoff's own layout (`doc/handoffs/done/WHICH_KEY_MOCK.txt`, written by `WHICH_KEY_FOLDERS/fixtures.py`); every default group keeping its heading at 80×24; short key spellings; families, a rebound member on its own row, custom and Lua binds in "yours" |
 | `nestbar` | the nested bar at 80 and 200 columns, one and two levels, focused-only and expand-all, and every step of the overflow ladder, cell for cell against the design handoff's own rendering (`doc/handoffs/done/NESTED_BAR_MOCK.txt`); an older or unknown report looks as today; urgency bubbling to a holder; a shown inner scratchpad's `S` coloured as current; a ranma in a scratchpad expanding `S` while shown (and with expand-all), counted while hidden, on the path one level in, clicked through holder 0, counted and urgent in the compact label, and a report without the field still parsing; "you are here" twice; clicks through a holder; the hello, its answer, and a report round-tripping through its OSC; the compact label on an unfocused pane's border at 100, 60 and 40 columns (urgent, WM, two sessions, two levels) and all 21 strips of its ladder, cell for cell against `doc/handoffs/done/UNFOCUSED_BAR_MOCK.txt`, its colours and clicks, and the no-border fallback; the hello answer a version-1 build still reads; the outer's colours ahead of its answer, found, leaving no input behind, and none or a non-object read as none; the pane strip taken from the innermost ranma with two panes, skipping one with a single pane, and a report without `panes` parsing |
 | `snapshot` | a pane's screen as text and back: history, colours, wide characters and wrapped rows cell for cell, the cursor; the shell kept behind a full-screen program, and its modes; palette changes |
+| `app` (snapshots) | a capture holding sessions, workspaces, floats and a strip; writes waiting for activity and only on change; the offer and its three answers; a session whose shells hang up while nobody types keeping its snapshot (not shrunk, not removed on ending empty) until someone types; a pane ended within seconds of a key shrinking it; keys, pastes, presses and the wheel counted as typing, resizes, focus reports, releases and motion not; a signal quitting through the loop; answering the offer starting the first shell again in its place's directory |
 | `sysstat` | CPU usage from two /proc/stat samples, memory in use from /proc/meminfo, malformed input refused |
 | `workspace` | taking panes out of the tree or the floating layer |
 | `winch` | every SIGWINCH is a resize at the size then, the next one too; crossterm's own `Resize` is the event the input threads drop |
@@ -133,6 +134,10 @@ yours), all removed when it ends. It checks what unit tests cannot see:
   that name sets it aside and asks; Enter lays the panes out again, the new
   server's first shell taking the first place, with the saved command typed
   on the other's prompt and not run
+- a shutdown's order: a server's shells hung up while nobody types, the
+  server ending after them, leave its snapshot in place; a fresh server of
+  that name asks with its keys shown on the border, and Enter brings both
+  panes back, the first shell started again in the first pane's directory
 - a saved layout loaded on an empty workspace opens its panes, types the saved
   command into the first, falls back to home for a directory that is gone,
   and `save_layout` writes the pane's directory back (the test's own

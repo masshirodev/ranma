@@ -308,6 +308,7 @@ pub fn run_server(config: Config, name: &str) -> Result<()> {
         anyhow::bail!("could not listen; see the status above");
     }
     start_background(&app, &tx);
+    watch_termination(&tx);
     app.watcher = watch_config(tx, &app.config.packages);
     app.server_name = Some(name.to_string());
     // A server started, not upgraded: it offers what the last one of its
@@ -322,7 +323,11 @@ pub fn run_server(config: Config, name: &str) -> Result<()> {
         Some(&buffer),
         Vec::new(),
     );
-    app.write_snapshot();
+    // Ended by an error, the loop left its panes as they were: write what
+    // they hold. (Ended well, it wrote the snapshot before closing them.)
+    if result.is_err() {
+        app.write_snapshot();
+    }
     result
 }
 
@@ -455,6 +460,7 @@ pub fn run_server_resume(
     );
     app.after_event();
     start_background(&app, &tx);
+    watch_termination(&tx);
     app.watcher = watch_config(tx, &app.config.packages);
     app.server_name = Some(name.to_string());
     // Taking a new build keeps the snapshots going and asks nothing.
@@ -462,7 +468,11 @@ pub fn run_server_resume(
     // `leader U` exec'd this server halfway through: its toast goes on.
     app.resume_update();
     let result = event_loop(&mut app, &rx, &mut term, Some(name), Some(&buffer), clients);
-    app.write_snapshot();
+    // Ended by an error, the loop left its panes as they were: write what
+    // they hold. (Ended well, it wrote the snapshot before closing them.)
+    if result.is_err() {
+        app.write_snapshot();
+    }
     result
 }
 
@@ -599,6 +609,31 @@ fn listen(
             None
         }
     }
+}
+
+/// A server told to end (a shutdown's SIGTERM, a session's SIGHUP, `kill`)
+/// quits through the event loop, which writes its snapshot on the way out.
+/// Left to the default, the signal killed it where it stood. Not standalone:
+/// that one ends with its terminal, and keeps no snapshot.
+fn watch_termination(tx: &Sender<AppEvent>) {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    let mut signals = match signal_hook::iterator::Signals::new([SIGTERM, SIGHUP, SIGINT]) {
+        Ok(s) => s,
+        Err(e) => {
+            crate::journal::error(format!("cannot watch for SIGTERM: {e}"));
+            return;
+        }
+    };
+    let tx = tx.clone();
+    let _ = std::thread::Builder::new()
+        .name("terminate".into())
+        .spawn(move || {
+            for sig in signals.forever() {
+                if tx.send(AppEvent::Terminate(sig)).is_err() {
+                    return;
+                }
+            }
+        });
 }
 
 fn start_background(app: &App, tx: &Sender<AppEvent>) {
@@ -845,6 +880,10 @@ fn event_loop(
     for mut c in clients.list.drain(..) {
         c.send(&ToClient::Exited("ranma exited".into()));
     }
+    // The last snapshot, while the panes are still there to ask: written
+    // after `close_all`, every pane in it had lost its directory and its
+    // command, and a quit server came back as bare shells in home.
+    app.write_snapshot();
     close_all(app);
     Ok(())
 }

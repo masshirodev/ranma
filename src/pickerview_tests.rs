@@ -408,6 +408,35 @@ fn a_prompt_and_a_question() {
     check("question", &spec, BorderStyle::Rounded);
 }
 
+/// A question whose footer is wider than its message (the restore offer's)
+/// is made wide enough for the footer, and the footer is drawn: two cells
+/// short, the box was too narrow for it and its keys went unshown.
+#[test]
+fn a_footer_wider_than_the_message_is_drawn() {
+    let spec = Spec {
+        shape: Shape::Question,
+        title: title("bring back the last session?"),
+        message: s("3 panes in 1 session, from just now."),
+        footer: footer(&[
+            ("↵", "restore"),
+            ("r", "restore and run"),
+            ("esc", "not now"),
+        ]),
+        ..Spec::default()
+    };
+    for w in [120u16, 60, 55] {
+        let mut c = Canvas::new(w, 20);
+        let p = draw(&mut c, &spec, &Glyphs::of(BorderStyle::Rounded, None), 19);
+        let row: String = (0..w)
+            .map(|x| c.get(x, (p.y + p.h - 1) as u16).map_or(' ', |cell| cell.ch))
+            .collect();
+        assert!(
+            row.contains("↵ restore · r restore and run · esc not now"),
+            "at {w} columns: {row:?}"
+        );
+    }
+}
+
 #[test]
 fn ascii_and_thick_borders() {
     let spec = Spec {

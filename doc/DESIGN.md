@@ -642,7 +642,24 @@ alone would save nothing that matters. Instead a server writes
 change of layout, at most that often, only when it differs from the last
 write, and once more as it ends (deleting it when it ends empty). Events
 schedule the write, never the write itself, so an idle server stays at zero
-wakeups. It holds every session (name, accent, current workspace), every
+wakeups.
+
+**How a server ends decides what its snapshot keeps** (2026-12-03). Until
+then the feature had never brought a session back, for three reasons found
+together. A server killed by a signal died where it stood, with up to five
+seconds of changes unwritten; now `SIGTERM`, `SIGHUP` and `SIGINT` quit it
+through the event loop, which writes first. Its last write came after the
+panes were closed, so every pane in it had lost its directory and command;
+now it is written before. And a shutdown hangs up the shells, often before
+the server hears anything: the server saw its panes end, ended empty, and
+removed its own snapshot. A shell hung up cannot be told from one that
+exited (zsh exits 1 on `SIGHUP`, as it can on `exit 1`), so the rule is
+about the person instead: a pane that ends within three seconds of a key,
+a paste or a click was closed by its user and shrinks the snapshot; one
+that ends with nobody typing holds the snapshot as it was until someone
+types again. The cost is that a program ending on its own while you are
+away, followed by the server ending empty, is offered back once; the
+alternative was a shutdown losing everything every time. It holds every session (name, accent, current workspace), every
 workspace (name, the saved-layout tree, the focused pane, its floats as
 fractions of the area, so they come back proportionate at any size) and the
 scratchpad's floats.
@@ -658,7 +675,12 @@ line up after a reboot because servers are numbered from 1: the first
 terminal opened gets server 1, and server 1's snapshot. Restoring fills
 sessions and workspaces by name and number the way `load_layout` fills a
 workspace, so the shell a new server opens first becomes one of the
-restored panes instead of an extra. `restore = "off"` neither writes nor
+restored panes instead of an extra. Answering the offer starts that shell
+again in its place's directory with its command (2026-12-03): kept as it
+was, it lost both, and a one-pane snapshot restored nothing. Only the
+answer to the offer does this: the question takes every key while it is
+open, so the shells there are unused, which the `restore` action later
+cannot assume. `restore = "off"` neither writes nor
 offers.
 
 **The tmux shim still ignores `select-layout`.** A program driving tmux (an

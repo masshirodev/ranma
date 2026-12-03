@@ -575,6 +575,16 @@ pub struct App {
     snapshot_due: Option<Instant>,
     /// The snapshot a fresh server set aside, while its question is open.
     restore_offer: Option<crate::restore::Server>,
+    /// When a terminal last typed, pasted or clicked here: a pane ending
+    /// soon after is one its user closed (see `snapshots`).
+    last_typed: Option<Instant>,
+    /// A pane ended with nobody at the keyboard, the way a whole session
+    /// ends at a shutdown: the snapshot keeps what it had until someone
+    /// types again (see `snapshots`).
+    snapshot_held: bool,
+    /// Panes a restore answering the offer may start again in a place of
+    /// the snapshot's: a fresh server's own idle shells (see `snapshots`).
+    restore_into: Vec<PaneId>,
 }
 
 impl App {
@@ -679,6 +689,9 @@ impl App {
             snapshots: None,
             snapshot_due: None,
             restore_offer: None,
+            last_typed: None,
+            snapshot_held: false,
+            restore_into: Vec::new(),
             selection_pane: None,
             slot_sel: None,
             last_click: None,
@@ -1797,11 +1810,14 @@ impl App {
     // ---- events --------------------------------------------------------------
 
     pub fn handle(&mut self, ev: AppEvent) {
-        match ev {
+        match &ev {
             AppEvent::Pane(..) => self.note_programs(Instant::now(), false),
-            AppEvent::Input(_) => {
+            AppEvent::Input(ev) => {
                 let now = Instant::now();
                 self.note_programs(now, true);
+                if snapshots::is_typing(ev) {
+                    self.someone_typed(now);
+                }
                 self.note_snapshot(now);
             }
             _ => {}
@@ -1858,6 +1874,7 @@ impl App {
             | AppEvent::ClientInput(..)
             | AppEvent::ClientGone(_)
             | AppEvent::Status(_) => {}
+            AppEvent::Terminate(sig) => self.terminate(sig),
             AppEvent::ConfigChanged => self.reload_at = Some(Instant::now() + RELOAD_DEBOUNCE),
         }
         self.after_event();
@@ -2154,6 +2171,7 @@ impl App {
             // Reading the clipboard back is refused, alacritty_terminal's default.
             TermEvent::ClipboardStore(_, text) => self.set_host_clipboard(&text, "osc52", Some(id)),
             TermEvent::ChildExit(status) => {
+                self.pane_ended_alone(Instant::now());
                 if let Some(code) = status.code() {
                     self.exit_codes.insert(id, code);
                 }

@@ -180,7 +180,7 @@ impl App {
     }
 
     /// The shell new panes run, by the name its process shows.
-    fn shell_name(&self) -> String {
+    pub(super) fn shell_name(&self) -> String {
         self.config
             .settings
             .shell
@@ -315,9 +315,18 @@ impl App {
         let leaves = spec.panes();
         let mut ids = Vec::with_capacity(leaves.len());
         let mut fresh: Vec<(PaneId, Spec)> = Vec::new();
+        // Panes there that a restore starts again in their place's directory,
+        // with its command: a fresh server's first shell, which otherwise
+        // kept the place and lost both (a one-pane snapshot restored nothing).
+        let mut refill: Vec<(PaneId, Spec)> = Vec::new();
         for (i, leaf) in leaves.iter().enumerate() {
             match existing.get(i) {
-                Some(id) => ids.push(*id),
+                Some(id) => {
+                    ids.push(*id);
+                    if self.restore_into.contains(id) {
+                        refill.push((*id, (*leaf).clone()));
+                    }
+                }
                 None => {
                     let id = self.next_id;
                     self.next_id += 1;
@@ -350,6 +359,15 @@ impl App {
         }
         let mut failed = None;
         let mut opened = 0;
+        for (id, leaf) in refill {
+            self.restore_into.retain(|p| *p != id);
+            match self.refill(id, leaf.cwd.as_deref(), leaf.command.as_deref(), typing) {
+                Ok(()) => opened += 1,
+                Err(e) => {
+                    failed.get_or_insert(e);
+                }
+            }
+        }
         for (id, leaf) in fresh {
             match self.spawn_into(id, leaf.cwd.as_deref(), leaf.command.as_deref(), typing) {
                 Ok(()) => opened += 1,
@@ -380,11 +398,8 @@ impl App {
         command: Option<&str>,
         typing: Typing,
     ) -> Result<(), String> {
-        let home = dirs::home_dir();
         let cwd = match cwd {
-            Some(c) => Some(layouts::expand(c, home.as_deref()))
-                .filter(|p| p.is_dir())
-                .or(home),
+            Some(c) => start_dir(c),
             None => self
                 .focused()
                 .or(self.last_focused)
@@ -415,11 +430,7 @@ impl App {
         // shell, and is in its history to run again. Waiting, it is on the
         // prompt for one Enter.
         if let Some(cmd) = command {
-            let line = match typing {
-                Typing::Run => format!("{cmd}\r"),
-                Typing::Wait => cmd.to_string(),
-            };
-            pane.write(line.into_bytes());
+            pane.write(typed(cmd, typing));
         }
         self.panes.insert(id, pane);
         let ws = if self.scratch_shown {
@@ -433,6 +444,23 @@ impl App {
         });
         Ok(())
     }
+}
+
+/// A layout's directory as a pane starts in it: home when it is gone.
+pub(super) fn start_dir(cwd: &str) -> Option<std::path::PathBuf> {
+    let home = dirs::home_dir();
+    Some(layouts::expand(cwd, home.as_deref()))
+        .filter(|p| p.is_dir())
+        .or(home)
+}
+
+/// A command as it is typed into a pane's shell.
+pub(super) fn typed(cmd: &str, typing: Typing) -> Vec<u8> {
+    match typing {
+        Typing::Run => format!("{cmd}\r"),
+        Typing::Wait => cmd.to_string(),
+    }
+    .into_bytes()
 }
 
 /// What a respawned pane does with its command.

@@ -640,7 +640,7 @@ $ENV $BIN ls | grep -q '^2 *detached' || fail "server 2 did not survive its term
 # After a reboot: a fresh server finds the snapshot a server of its name left,
 # sets it aside, and asks. Enter brings the panes back with each command typed
 # and waiting on its prompt, not run; the new server's first shell takes the
-# first place.
+# first place, started again in its directory.
 mkdir -p "$STATE/ranma/servers"
 cat > "$STATE/ranma/servers/rs.toml" <<'TOML'
 version = 1
@@ -807,6 +807,51 @@ pscreen | grep -q 'SETUP-RAN' && fail "an upgrade put the start profile back ove
 T kill-session -t p; sleep 0.5
 $PENV $BIN kill 7; sleep 0.5
 rm -rf "$PCFG"
+
+# After a reboot: a shutdown hangs up every shell, often before the server
+# itself is told to end, and the server used to see its panes go, end empty
+# and remove its own snapshot, so nothing was ever offered back. Its shells
+# hung up with nobody typing, the snapshot stays; a fresh server of the name
+# asks with its keys shown, and Enter brings both panes back, the first shell
+# in the first pane's directory.
+RSOCK="$RT/ranma/9.sock"
+hscreen() { T capture-pane -p -t "$1"; }
+hwait() { for _ in $(seq 1 60); do hscreen "$1" | grep -q -- "$2" && return 0; sleep 0.25; done; return 1; }
+hserver() {
+  for p in $(ranma_pids); do
+    if proc_cmd "$p" | grep -q 'server --name 9' &&
+      proc_env "$p" | grep -qx "XDG_RUNTIME_DIR=$RT"; then
+      echo "$p"
+    fi
+  done | tail -1
+}
+T new-session -d -s h -x 120 -y 30 "exec $ENV $BIN attach 9"
+for _ in $(seq 1 40); do [ -S "$RSOCK" ] && break; sleep 0.25; done
+R1=$($ENV RANMA_SOCKET=$RSOCK $BIN panes | awk 'NR==2 { sub(/\*/, "", $1); print $1 }')
+$ENV RANMA_SOCKET=$RSOCK $BIN send -p "$R1" -e 'cd /usr'
+R2=$($ENV RANMA_SOCKET=$RSOCK $BIN open -P --cwd /bin)
+$ENV RANMA_SOCKET=$RSOCK $BIN send -p "$R2" -e 'sleep 300'
+SNAP="$STATE/ranma/servers/9.toml"
+for _ in $(seq 1 60); do grep -q 'sleep 300' "$SNAP" 2>/dev/null && grep -q '"/usr"' "$SNAP" && break; sleep 0.25; done
+grep -q 'sleep 300' "$SNAP" 2>/dev/null || fail "server 9 wrote no snapshot with its panes"
+T kill-session -t h
+RP=$(hserver)
+for c in $(pgrep -P "$RP"); do kill -HUP "$c"; done
+for _ in $(seq 1 40); do [ -z "$(hserver)" ] && break; sleep 0.25; done
+[ -z "$(hserver)" ] || fail "server 9 outlived its shells"
+grep -q 'sleep 300' "$SNAP" 2>/dev/null || fail "the shells hanging up removed the snapshot"
+T new-session -d -s h -x 120 -y 30 "exec $ENV $BIN attach 9"
+hwait h 'bring back the last session' || fail "a fresh server 9 offered nothing ($(hscreen h | tail -3))"
+hscreen h | grep -q '↵ restore' || fail "the restore offer shows no keys ($(hscreen h | head -8))"
+T send-keys -t h Enter
+hwait h 'restored 2 panes' || fail "Enter did not restore both panes ($(hscreen h | tail -2))"
+[ "$($ENV RANMA_SOCKET=$RSOCK $BIN panes | tail -n +2 | wc -l | tr -d ' ')" = 2 ] ||
+  fail "restore made other than two panes ($($ENV RANMA_SOCKET=$RSOCK $BIN panes))"
+R1=$($ENV RANMA_SOCKET=$RSOCK $BIN panes | awk 'NR==2 { sub(/\*/, "", $1); print $1 }')
+[ "$($ENV RANMA_SOCKET=$RSOCK $BIN lua "return ranma.pane($R1):cwd()")" = '"/usr"' ] ||
+  fail "the first shell did not start again in /usr"
+T kill-session -t h; sleep 0.3
+$ENV $BIN kill 9; sleep 0.5
 
 # A plain ssh in the focused pane (no ranma on the other side) names where it
 # went. A program built here and called ssh, which sleeps: its name is ssh and
