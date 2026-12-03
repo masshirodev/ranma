@@ -74,9 +74,9 @@ at 80×24.
 
 ## Coverage — `cargo llvm-cov`
 
-**The floor is 85%** for lines and functions, held by `.githooks/pre-push`
-and CI with `cargo llvm-cov --workspace --fail-under-lines 85
---fail-under-functions 85`, and recorded as `floor` in `.hajime.json`, whose
+**The floor is 86%** for lines and functions, held by `.githooks/pre-push`
+and CI with `cargo llvm-cov --workspace --fail-under-lines 86
+--fail-under-functions 86`, and recorded as `floor` in `.hajime.json`, whose
 check fails any commit that lowers it. A change that lowers coverage adds
 tests in the same commit; the floor is not lowered to make a push pass. It
 rises with the code: once both figures clear the next whole number by about
@@ -99,6 +99,7 @@ Raised since:
 | 2026-12-03 | 83%   | 83.82% | 83.49%    | 83.09%  | the tmux shim's commands, tested |
 | 2026-12-03 | 84%   | 84.65% | 84.51%    | 83.94%  | the socket's queries on real panes, theme fallbacks, Lua pane reads |
 | 2026-12-03 | 85%   | 85.44% | 85.47%    | 84.75%  | copy mode, link hints, window rules, config refusals |
+| 2026-12-03 | 86%   | 86.37% | 86.61%    | 85.69%  | pickers, the render frame, settings, layouts, the Lua screen; test directories removed at exit |
 
 The tmux shim shows the way to test code that talks to the server: its
 commands reach ranma, the caller's environment and the log only through a

@@ -246,7 +246,7 @@ scripts/hooks.sh
 ```
 
 They run `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` on
-commit, and on push the tests under `cargo llvm-cov` (85% of lines and
+commit, and on push the tests under `cargo llvm-cov` (86% of lines and
 functions, so it needs `cargo install cargo-llvm-cov`) plus the smoke test.
 `doc/TESTING.md` says what each check covers.
 
