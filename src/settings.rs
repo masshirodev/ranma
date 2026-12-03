@@ -3024,6 +3024,91 @@ mod tests {
         assert_eq!(eff(&p, "colors.border_active"), s("bright-black"));
     }
 
+    /// A value typed into the panel is checked for its option's kind, and
+    /// a refusal says what would do.
+    #[test]
+    fn typed_values_are_checked_for_their_kind() {
+        let mut p = Panel::new(fixture("rounded"), vec![], vec![]);
+        let mut typed = |key: &str, text: &str| -> Result<V, String> {
+            p.sel = key.into();
+            p.edit = Some((text.into(), None));
+            if p.commit_edit() {
+                Ok(p.selected().unwrap().pend.clone().unwrap())
+            } else {
+                Err(p.edit.as_ref().unwrap().1.clone().unwrap())
+            }
+        };
+        let whole = "a whole number from 0 to 100000";
+        assert_eq!(
+            typed("scrollback_lines", "5000"),
+            Ok(Some(Value::Integer(5000)))
+        );
+        assert_eq!(typed("scrollback_lines", "-1"), Err(whole.into()));
+        assert_eq!(typed("scrollback_lines", "lots"), Err(whole.into()));
+        // A fraction is typed as a percentage or as itself.
+        assert_eq!(typed("master_ratio", "60%"), Ok(Some(Value::Float(0.6))));
+        assert_eq!(typed("master_ratio", " 0.3 "), Ok(Some(Value::Float(0.3))));
+        assert_eq!(typed("master_ratio", "95%"), Err("10% to 90%".into()));
+        // Seconds take their `s`; one that may be off takes `off`.
+        assert_eq!(typed("wm_mode.hint", "0.5s"), Ok(Some(Value::Float(0.5))));
+        assert_eq!(
+            typed("wm_mode.hint", "off"),
+            Ok(Some(Value::Boolean(false)))
+        );
+        assert_eq!(
+            typed("wm_mode.hint", "9"),
+            Err("a number from 0 to 2".into())
+        );
+        assert_eq!(
+            typed("colors.border_active", "nope"),
+            Err("not a colour".into())
+        );
+        assert_eq!(
+            typed("layout", "spiral"),
+            Err("one of dwindle, manual, master, monocle".into())
+        );
+        assert_eq!(typed("layout", "monocle"), Ok(s("monocle")));
+        assert_eq!(typed("preserve_split", "maybe"), Err("on or off".into()));
+        assert_eq!(
+            typed("preserve_split", "off"),
+            Ok(Some(Value::Boolean(false)))
+        );
+        // Empty is unset, where the option may be.
+        assert_eq!(typed("shell", "  "), Ok(None));
+    }
+
+    /// Stepping stays inside an option's range, and a colour steps through
+    /// the theme's colours.
+    #[test]
+    fn stepping_stays_in_range_and_colours_walk_the_palette() {
+        let palette = vec![Color::Indexed(1), Color::Indexed(2), Color::Indexed(3)];
+        let mut p = Panel::new(fixture("rounded"), palette, vec![]);
+        p.sel = "scrollback_lines".into();
+        press(&mut p, ">");
+        assert_eq!(eff(&p, "scrollback_lines"), Some(Value::Integer(11000)));
+        p.edit = Some(("500".into(), None));
+        press(&mut p, "\n<");
+        assert_eq!(
+            eff(&p, "scrollback_lines"),
+            Some(Value::Integer(0)),
+            "not below 0"
+        );
+        // From a colour not in the palette, the first; then on, and round.
+        p.sel = "colors.border_active".into();
+        press(&mut p, ">");
+        assert_eq!(eff(&p, "colors.border_active"), s("1"));
+        press(&mut p, "<<");
+        assert_eq!(
+            eff(&p, "colors.border_active"),
+            s("2"),
+            "back past the start"
+        );
+        // Without a palette, a colour does not step.
+        let mut p = Panel::new(fixture("rounded"), vec![], vec![]);
+        p.sel = "colors.border_active".into();
+        assert_eq!(press(&mut p, ">"), [Outcome::Stay]);
+    }
+
     #[test]
     fn moving_filtering_and_closing() {
         let mut p = Panel::new(fixture("rounded"), vec![], vec![]);
