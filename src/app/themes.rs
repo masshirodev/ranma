@@ -29,9 +29,11 @@ impl App {
         let items = crate::theme::names(config::config_dir().as_deref())
             .into_iter()
             .map(|name| {
-                // A theme that would not load says why, and is not shown.
+                // A theme that would not load says why, and is not shown. One
+                // that lacks roles the bar names loads, and says which are
+                // drawn as normal in it.
                 let detail = match self.theme_over(&name) {
-                    Ok(_) => String::new(),
+                    Ok(t) => missing_detail(&self.config.missing_roles_in(&t)),
                     Err(e) => format!("✗ {}", first_line(&format!("{e:#}"))),
                 };
                 Item {
@@ -131,6 +133,33 @@ impl App {
     }
 }
 
+/// A theme's row, when it lacks roles the bar or title row name.
+fn missing_detail(missing: &[(String, Vec<String>)]) -> String {
+    if missing.is_empty() {
+        return String::new();
+    }
+    let roles: Vec<String> = missing.iter().map(|(r, _)| format!("`{r}`")).collect();
+    format!("no {}: drawn as normal", roles.join(", "))
+}
+
 fn first_line(s: &str) -> String {
     s.lines().next().unwrap_or("").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::missing_detail;
+
+    #[test]
+    fn a_theme_lacking_roles_says_so_on_its_row() {
+        assert_eq!(missing_detail(&[]), "");
+        let missing = [
+            ("time".to_string(), vec!["clock".to_string()]),
+            ("where".to_string(), vec!["title".to_string()]),
+        ];
+        assert_eq!(
+            missing_detail(&missing),
+            "no `time`, `where`: drawn as normal"
+        );
+    }
 }

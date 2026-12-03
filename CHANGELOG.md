@@ -24,6 +24,14 @@ commit log has the detail.
 - An upgrade in place (`ranma upgrade`, `leader U`, `install.sh`) keeps the
   profile in use, as documented. It went back to no profile, whether the
   profile came from a switch or from `ranma.set { profile = ... }`.
+- A style naming a role the theme in use lacks (`style = "where"` under a
+  theme with no `[roles.where]`) is drawn as `normal`, with one warning per
+  load naming the theme, the roles and who uses them. It refused the whole
+  configuration, so choosing such a theme in `choose_theme` or the settings
+  panel was reverted by a reload that kept the old one. The same goes for a
+  title piece's style, a group's, a `{ text, style }` a module returns (drawn
+  as `unknown style` in urgent) and a toast's `icon_style` (urgent).
+  `choose_theme` says on a theme's row which roles it would draw as normal.
 
 ## [0.5.0] - 2026-11-05
 

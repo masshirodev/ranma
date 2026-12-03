@@ -2473,6 +2473,50 @@ Decided:
 - Under `theme_colors = "outer"`, a pane's own colours still win over the
   outer's: they were asked for about that pane.
 
+### A role the theme lacks is drawn as normal (2026-12-03)
+
+A module's `style` (`"where"`, `"time"`) names a role in the theme's
+`[roles]`, and until now a name the theme in use lacked refused the whole
+configuration: `style `time` is not a role of theme `sumi``. Choosing sumi
+in `choose_theme` wrote `settings.toml`, the reload that followed was
+refused, and ranma kept the old configuration with nothing but a status
+line to say why. The owner's modules were written for sekai and kiln, which
+define `where`, `sys`, `time`, `lit`; sumi defines none of them, and is not
+wrong not to.
+
+The owner's decision (card c486): fail gracefully. A role is a reference
+into the theme, and themes are meant to be swapped, so a role the theme in
+use does not define is drawn as `normal`, and the load says so once (a
+toast and the journal) naming the theme, the missing roles and who uses
+them. The theme switch goes through. Everywhere a role is named takes the
+same path: a module's `style` and `hover_style`, a group's `style` on the
+bar and the title row, a title piece's `style` and `hover_style` (which
+were never checked at load and drew `unknown style` in urgent), the
+`{ text, style }` a `render` returns (also `unknown style` in urgent), and a
+toast's `icon_style` (urgent). `choose_theme` says on each theme's row which
+roles it would draw as normal, and the settings panel's preview of a theme
+draws them as normal as the theme does once chosen.
+
+The check moved from the end of the load to `Config::role_warning`, asked
+when a configuration is put in use (a start, a reload, a profile switch
+without a reload): the theme is not final until then, since a profile's
+setup runs last and may `ranma.set { theme = ... }`, and a profile's own
+`theme` keys apply when it is put in use. It names only what the bar and
+title row in use show; a module nobody shows is drawn nowhere.
+
+This is a narrow exception to "Config input is parsed strictly", and stays
+narrow: an unknown option, a wrong type or a malformed value still refuses
+the configuration naming the offender. The difference is whose mistake it
+can be. A misspelt key is the config's, and only an error stops it from
+silently doing nothing; a role the theme lacks is a fact about the pairing
+of a config with a theme, both valid, and refusing it makes a theme switch
+impossible without editing the config first. What is lost is that a typo
+in a role's name (`stlye` is still caught; `style = "wehre"` is not) no
+longer stops the load. It is still said, in the same warning, every load.
+The fixed role sets that do not come from the theme (a pane badge's, a
+tooltip's, a `ranma.screen` row's: `normal`, `dim`, `accent`, `urgent`) stay
+strict: no theme can add to them.
+
 ### Nothing in a theme is required (2026-11-05)
 
 A theme is merged over the built-in default, so a key it leaves out is the

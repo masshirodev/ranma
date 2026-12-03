@@ -1548,7 +1548,7 @@ ranma.module("where", { render = function() return "ws " .. ranma.state().worksp
 .RE
 .TP
 \fBrender\fR
-A Lua function returning a string, or \fB{ text = "...", style = "..." }\fR with \fBstyle\fR one of \fBnormal\fR, \fBdim\fR, \fBaccent\fR, \fBurgent\fR, or a role the theme declares (\fB[roles.<name>]\fR, see Themes\fR); a name the theme does not have is drawn as \fBunknown style\fR in the urgent style. \fBnil\fR hides the module.
+A Lua function returning a string, or \fB{ text = "...", style = "..." }\fR with \fBstyle\fR one of \fBnormal\fR, \fBdim\fR, \fBaccent\fR, \fBurgent\fR, or a role the theme declares (\fB[roles.<name>]\fR, see Themes\fR); a name the theme in use does not have is drawn as \fBnormal\fR, and the log says so once (see A role the theme lacks\fR). \fBnil\fR hides the module.
 .TP
 \fBexec\fR
 A command run by \fB/bin/sh \-c\fR, off ranma's own thread, killed (with anything it started) after \fBtimeout\fR (5 seconds unless given). A slow command skips ticks instead of piling up.
@@ -1644,6 +1644,31 @@ in a group, its tabs by the theme's \fB[tabs]\fR formats, caps and separator, th
 goes before \fBtitle\fR and the badges after it (at the left side's end when
 \fBtitle\fR is not listed either). A warning that you are typing into several
 panes, or a plugin's mark, never vanishes because a name was left out.
+.SS "A role the theme lacks"
+.PP
+A \fBstyle\fR, \fBhover_style\fR or group \fBstyle\fR names a role, and a role is a
+reference into the theme: \fB[roles.where]\fR in sekai, nothing in sumi. A role
+the theme in use does not define is \fBdrawn as \fBnormal\fB\fR, never a config
+error, so switching to a theme that lacks some of your roles (in
+\fBchoose_theme\fR, the settings panel, \fBsettings.toml\fR or a profile's setup)
+goes through. Each load, and each profile switch, says it once, as a toast
+and in the log, naming the theme, the roles and who uses them:
+.PP
+.RS 4
+.nf
+theme sumi has no `time`, `where`: clock, session, title drawn as normal
+.fi
+.RE
+.PP
+It is checked against the theme in force once the load is done, a
+profile's setup included, so a \fBranma.module\fR written before the setup's
+\fBranma.set { theme = ... }\fR is checked against that theme. Only what the bar
+and title row in use show is named. \fBchoose_theme\fR says it on a theme's row
+(\fBno `time`, `where`: drawn as normal\fR). A \fB{ text, style }\fR a \fBrender\fR
+returns, and a toast's \fBicon_style\fR, fall back the same way, said in the log
+once per name until the next load. This is the one lenient exception to strict
+parsing: an unknown option, a wrong type or a malformed value is still an
+error naming it.
 .PP
 \fBYour own pieces\fR: \fBranma.title_piece(name, def)\fR, with exactly one of
 \fBrender\fR and \fBtext\fR:
@@ -1900,8 +1925,8 @@ newer ones never calls it. \fBranma.has("toast.on_click")\fR.
 .PP
   \fBicon = "✓"\fR goes before the text, in the style \fBicon_style\fR names: a
   role the theme declares (\fB[roles.ok]\fR), or \fBnormal\fR, \fBdim\fR, \fBaccent\fR,
-  \fBurgent\fR; \fBaccent\fR when unset. A name the theme does not have draws it in
-  \fBurgent\fR, and the log says which, as for a module. \fBdetail\fR is a second,
+  \fBurgent\fR; \fBaccent\fR when unset. A name the theme does not have draws it
+  \fBnormal\fR, and the log says which, as for a module. \fBdetail\fR is a second,
   quieter line under the text, in the bar's dim colour, two rows at most: where
   it happened rather than what. A command that finished out of sight, say:
 .PP
@@ -3775,7 +3800,7 @@ the art's colours where it sets none: its text (unset, \fBbar_dim\fR) and the gr
 \fB#rrggbb\fR: the colours programs in panes draw with (the sixteen ANSI colours, the default text and the default ground), under what a program sets itself (OSC 4, 10, 11) and over the host terminal's. One theme then colours nvim, btop and \fBls\fR alike in kitty, Windows Terminal or Termux. Each is optional; unset, the host's colour shows. The 256\-colour cube (16\-255) and truecolor text are left as the program sent them. \fBbackground\fR is the pane's ground where the program leaves the default, and \fBpanes.active_bg\fR / \fBinactive_bg\fR win over it. Needs a truecolor host terminal.
 .TP
 \fBroles.<name>\fR
-a style of the theme's own a module can ask for by name (\fBstyle = "git"\fR): \fBfg\fR (a colour; unset, plain text where it stands: \fBmodule_fg\fR, else \fBbar_fg\fR, on a ground, \fBbar_fg\fR elsewhere), \fBbg\fR (optional; unset, the module's own ground), \fBstyles\fR (attributes, as \fB[styles]\fR), \fBleft\fR and \fBright\fR (one character each, its own caps, drawn in \fBbg\fR) and \fBpadding_left\fR / \fBpadding_right\fR (\fB0\fR\-\fB4\fR blanks inside them). A bar module (or a title piece or group) in a role with a \fBbg\fR is a pill of that ground: its caps, the role's own or else \fBbar.module_left\fR / \fBmodule_right\fR, are drawn in it, and so are the blanks, so each module can be a pill of its own colour. Not one of \fBnormal\fR, \fBdim\fR, \fBaccent\fR, \fBurgent\fR, which are \fB[colors]\fR'; a name is letters, digits, \fB_\fR and \fB\-\fR. A theme that inherits has its parent's roles.
+a style of the theme's own a module can ask for by name (\fBstyle = "git"\fR; one the theme in use lacks is drawn as \fBnormal\fR, see A role the theme lacks\fR): \fBfg\fR (a colour; unset, plain text where it stands: \fBmodule_fg\fR, else \fBbar_fg\fR, on a ground, \fBbar_fg\fR elsewhere), \fBbg\fR (optional; unset, the module's own ground), \fBstyles\fR (attributes, as \fB[styles]\fR), \fBleft\fR and \fBright\fR (one character each, its own caps, drawn in \fBbg\fR) and \fBpadding_left\fR / \fBpadding_right\fR (\fB0\fR\-\fB4\fR blanks inside them). A bar module (or a title piece or group) in a role with a \fBbg\fR is a pill of that ground: its caps, the role's own or else \fBbar.module_left\fR / \fBmodule_right\fR, are drawn in it, and so are the blanks, so each module can be a pill of its own colour. Not one of \fBnormal\fR, \fBdim\fR, \fBaccent\fR, \fBurgent\fR, which are \fB[colors]\fR'; a name is letters, digits, \fB_\fR and \fB\-\fR. A theme that inherits has its parent's roles.
 .TP
 \fBstyles.<role>\fR
 text attributes, a list of \fBbold\fR, \fBdim\fR, \fBitalic\fR, \fBunderline\fR, \fBreverse\fR, \fBstrikethrough\fR. Roles: \fBbar\fR, \fBdim\fR, \fBaccent\fR, \fBurgent\fR (the module styles), \fBmode\fR, \fBws_active\fR, \fBws_occupied\fR, \fBws_empty\fR, \fBws_urgent\fR, \fBws_activity\fR, \fBtab_active\fR, \fBtab_inactive\fR, \fBtitle\fR, \fBtitle_active\fR (a pane's border title, and the focused one's), \fBseparator\fR (\fBbar.separator\fR and a group's; unset, \fBdim\fR's), \fBpicker_selected\fR (a picker's selected label; bold by default), \fBpicker_title\fR, \fBpicker_query\fR, \fBpicker_current\fR, \fBpicker_error\fR (a picker's title, typed query, mark of where you are, and the palette's error row; all but \fBpicker_current\fR bold by default), \fBtoast\fR. A list replaces the inherited one: \fBmode = []\fR takes the default bold away.

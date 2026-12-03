@@ -37,6 +37,11 @@ next whole number may raise the floor. `doc/TESTING.md`, "Coverage".
   in a test in the same change.
 - Config input is parsed strictly: unknown names are errors naming the offender.
   Never add a lenient fallback that ignores what it does not understand.
+  The one deliberate exception: a style naming a role the theme in use lacks
+  is drawn as `normal` with one warning per load (`Config::role_warning`),
+  because a role is a reference into the theme and themes are swapped
+  (DESIGN.md, "A role the theme lacks is drawn as normal"). Do not make it an
+  error again, and do not widen it to anything else.
 - Lua never runs on the render or PTY path: only binds, hooks, and throttled ticks.
 - Decisions change `doc/DESIGN.md` in the same commit; finished work ticks
   `doc/ROADMAP.md`.

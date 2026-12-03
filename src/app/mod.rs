@@ -428,6 +428,9 @@ pub struct App {
     pub server_name: Option<String>,
     /// The theme to put back if the theme picker closes without a choice.
     theme_preview: Option<themes::Preview>,
+    /// The toast saying which roles the theme in use lacks, to take down
+    /// when the next load or profile switch says it again or not at all.
+    role_toast: Option<u64>,
     /// The last left press a mouse bind saw, for a double click.
     bind_click: Option<(Instant, u16, u16)>,
     /// What each workspace's placement policy last arranged, and the state
@@ -668,6 +671,7 @@ impl App {
             toast_clicks: HashMap::new(),
             server_name: None,
             theme_preview: None,
+            role_toast: None,
             bind_click: None,
             placement_shapes: HashMap::new(),
             placement_state: HashMap::new(),
@@ -845,6 +849,29 @@ impl App {
                 crate::toast::Level::Normal,
                 Some(Duration::from_secs(15)),
             );
+        }
+        self.report_missing_roles();
+    }
+
+    /// The roles the bar and title row name that the theme in use lacks,
+    /// drawn as normal: one warning, in the journal and a toast, each time
+    /// the configuration or the profile in use changes (DESIGN.md, "A role
+    /// the theme lacks is drawn as normal").
+    fn report_missing_roles(&mut self) {
+        crate::bar::forget_missing_styles();
+        // The last one said is about a theme or a profile no longer in use.
+        if let Some(id) = self.role_toast.take() {
+            self.toasts.dismiss(id);
+        }
+        if let Some(w) = self.config.role_warning() {
+            crate::journal::warn(&w);
+            self.role_toast = self.toasts.push(
+                w,
+                crate::toast::Level::Normal,
+                Duration::from_secs(15),
+                Instant::now(),
+            );
+            self.dirty = true;
         }
     }
 
@@ -3801,6 +3828,7 @@ impl App {
             self.status = Some(e);
             return;
         }
+        self.report_missing_roles();
         self.schedule_modules(Instant::now());
         self.relayout();
         self.render_state_modules();
@@ -4065,16 +4093,14 @@ impl App {
                 .timeout
                 .map_or(self.config.settings.toast_timeout, Duration::from_secs_f64);
             // The icon's style by name, as a module's: a name the theme does
-            // not have draws it urgent, and the log says which.
+            // not have draws it normal, and the log says which.
             let icon = t.icon.map(|text| {
                 let name = t.icon_style.as_deref().unwrap_or("accent");
-                let style = crate::bar::Style::from_name(name, &self.config.theme.roles)
-                    .unwrap_or_else(|| {
-                        crate::journal::error(format!(
-                            "ranma.toast: unknown style `{name}` for its icon"
-                        ));
-                        crate::bar::Style::Urgent
-                    });
+                let style = crate::bar::Style::from_name_or_normal(
+                    name,
+                    &self.config.theme.roles,
+                    "ranma.toast's icon",
+                );
                 crate::toast::Icon { text, style }
             });
             let id = self
@@ -5118,7 +5144,11 @@ impl App {
                     return;
                 };
                 let seg = match self.call_lua(|_| f.call::<Value>(())) {
-                    Some(v) => lua_segment(&v, &self.config.theme.roles),
+                    Some(v) => lua_segment(
+                        &v,
+                        &self.config.theme.roles,
+                        &format!("ranma.module(\"{name}\")"),
+                    ),
                     // The error itself is in the log (`call_lua`).
                     None => vec![
                         Piece::new(format!("{name}: error"), Style::Urgent).on_click(Click::Logs),
@@ -6054,6 +6084,7 @@ fn sys_style(percent: u8) -> Style {
 fn lua_segment(
     v: &Value,
     roles: &std::collections::BTreeMap<String, crate::theme::RoleDef>,
+    who: &str,
 ) -> Segment {
     match v {
         Value::Nil => Vec::new(),
@@ -6063,13 +6094,12 @@ fn lua_segment(
         Value::Table(t) => {
             let text: String = t.get("text").unwrap_or_default();
             let style: Option<String> = t.get("style").ok().flatten();
-            match style.as_deref().map(|s| (s, Style::from_name(s, roles))) {
-                None => vec![Piece::new(text, Style::Normal)],
-                Some((_, Some(st))) => vec![Piece::new(text, st)],
-                Some((bad, None)) => {
-                    vec![Piece::new(format!("unknown style `{bad}`"), Style::Urgent)]
-                }
-            }
+            // A role this theme lacks is drawn as normal, as a configured
+            // style is: the module may be written for another theme.
+            let st = style
+                .as_deref()
+                .map_or(Style::Normal, |s| Style::from_name_or_normal(s, roles, who));
+            vec![Piece::new(text, st)]
         }
         other => vec![Piece::new(
             format!("module returned a {}", other.type_name()),
@@ -7569,6 +7599,52 @@ mod tests {
         App::new(config, tx, 60, 6)
     }
 
+    /// A role the theme in use lacks (card c486): the configuration loads,
+    /// the module is drawn as normal, and one toast says so; a profile
+    /// switch to a theme that has it takes the toast down.
+    #[test]
+    fn a_role_the_theme_lacks_draws_normal_with_one_warning() {
+        let dir = std::env::temp_dir().join(format!("ranma-roles-app-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("themes")).unwrap();
+        std::fs::write(dir.join("themes").join("plain.toml"), "").unwrap();
+        std::fs::write(
+            dir.join("themes").join("rich.toml"),
+            "[roles.where]\nfg = \"#eeeeee\"\nbg = \"#222222\"\n",
+        )
+        .unwrap();
+        let src = r#"
+            ranma.set { theme = "plain" }
+            ranma.module("a", { style = "where", render = function() return { text = "A", style = "where" } end })
+            ranma.bar { left = { "a" }, center = {}, right = {} }
+            ranma.profile("rich", { theme = { base = "rich" } })
+        "#;
+        let config = crate::config::load_from(Some(&dir), None, Some(src)).unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut a = App::new(config, tx, 60, 6);
+        a.report_plugin_failures();
+        let said = |a: &App| {
+            a.toast_layout()
+                .iter()
+                .filter(|(t, _, _)| t.text.contains("drawn as normal"))
+                .map(|(t, _, _)| t.text.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(said(&a), ["theme plain has no `where`: a drawn as normal"]);
+        a.render_state_modules();
+        let pieces = a.bar_pieces(40);
+        let p = pieces.iter().find(|(_, p)| p.text == "A").unwrap();
+        assert_eq!(p.1.style, Style::Normal, "its own piece's style too");
+        // Said again at the next load, not twice.
+        a.report_plugin_failures();
+        assert_eq!(said(&a).len(), 1);
+        a.use_profile(Some("rich"));
+        assert!(said(&a).is_empty(), "{:?}", said(&a));
+        a.use_profile(None);
+        assert_eq!(said(&a).len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_group_is_one_pill_and_a_built_in_takes_a_style() {
         let mut a = themed(
@@ -7630,19 +7706,25 @@ mod tests {
             .1;
         assert_eq!(u.style, Style::Urgent);
         assert_eq!(u.ground, Some(crate::theme::Color::Rgb(0x22, 0x22, 0x22)));
-        // An unknown role is an error at load, for a module and a group.
+        // A role the theme lacks loads, for a module and a group: drawn as
+        // normal, and the one warning names the role and who used it.
         let dir = std::env::temp_dir().join(format!("ranma-groups-bad-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        for src in [
-            r#"ranma.module("cpu", { style = "nope" })"#,
-            r#"ranma.bar { left = { { "mode", style = "nope" } } }"#,
+        for (src, who) in [
+            (
+                r#"ranma.module("cpu", { style = "nope" }) ranma.bar { right = { "cpu" } }"#,
+                "cpu",
+            ),
+            (
+                r#"ranma.bar { left = { { "mode", style = "nope" } } }"#,
+                "group mode",
+            ),
         ] {
-            let err = format!(
-                "{:#}",
-                crate::config::load_from(Some(&dir), None, Some(src)).unwrap_err()
-            );
-            assert!(err.contains("`nope`"), "{err}");
+            let cfg = crate::config::load_from(Some(&dir), None, Some(src)).unwrap();
+            let w = cfg.role_warning().unwrap();
+            assert!(w.contains("has no `nope`"), "{w}");
+            assert!(w.ends_with(&format!("{who} drawn as normal")), "{w}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -8781,7 +8863,7 @@ mod tests {
         roles.insert("git".to_string(), git);
         let seg = |code: &str| {
             let v: Value = lua.load(code).eval().unwrap();
-            lua_segment(&v, &roles)
+            lua_segment(&v, &roles, "test")
         };
         let s = seg(r#"return { text = "main", style = "git" }"#);
         assert_eq!((s[0].text.as_str(), s[0].style), ("main", Style::Role(git)));
@@ -8789,12 +8871,10 @@ mod tests {
             seg(r#"return { text = "x", style = "dim" }"#)[0].style,
             Style::Dim
         );
-        // A name the theme does not have says so where the module would be.
+        // A name the theme does not have is drawn as normal (the journal
+        // says so), as a configured style the theme lacks is.
         let s = seg(r#"return { text = "x", style = "gti" }"#);
-        assert_eq!(
-            (s[0].text.as_str(), s[0].style),
-            ("unknown style `gti`", Style::Urgent)
-        );
+        assert_eq!((s[0].text.as_str(), s[0].style), ("x", Style::Normal));
     }
 
     #[test]
@@ -9707,8 +9787,8 @@ mod tests {
         );
         assert_eq!(
             find("odd").icon.as_ref().unwrap().style,
-            crate::bar::Style::Urgent,
-            "a style the theme does not have draws urgent, as a module's"
+            crate::bar::Style::Normal,
+            "a style the theme does not have draws normal, as a module's"
         );
         let err = |src: &str| {
             a.config.lua.set_app_data(crate::config::Runtime::default());

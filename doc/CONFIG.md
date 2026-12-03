@@ -1073,7 +1073,7 @@ ranma.module("where", { render = function() return "ws " .. ranma.state().worksp
 
 | Option | Meaning |
 | --- | --- |
-| `render` | A Lua function returning a string, or `{ text = "...", style = "..." }` with `style` one of `normal`, `dim`, `accent`, `urgent`, or a role the theme declares (`[roles.<name>]`, see [Themes](#themes)); a name the theme does not have is drawn as `unknown style` in the urgent style. `nil` hides the module. |
+| `render` | A Lua function returning a string, or `{ text = "...", style = "..." }` with `style` one of `normal`, `dim`, `accent`, `urgent`, or a role the theme declares (`[roles.<name>]`, see [Themes](#themes)); a name the theme in use does not have is drawn as `normal`, and the log says so once (see [A role the theme lacks](#a-role-the-theme-lacks)). `nil` hides the module. |
 | `exec` | A command run by `/bin/sh -c`, off ranma's own thread, killed (with anything it started) after `timeout` (5 seconds unless given). A slow command skips ticks instead of piling up. |
 | `timeout` | For `exec`: seconds a run may take before it is killed with what it started, 0.1-600; 5 by default. Longer for a slow network check, shorter for what should be instant. |
 | `format` | For `exec`: the text, with `%s` replaced by the output line. |
@@ -1137,6 +1137,30 @@ top = "   "
 goes before `title` and the badges after it (at the left side's end when
 `title` is not listed either). A warning that you are typing into several
 panes, or a plugin's mark, never vanishes because a name was left out.
+
+#### A role the theme lacks
+
+A `style`, `hover_style` or group `style` names a role, and a role is a
+reference into the theme: `[roles.where]` in sekai, nothing in sumi. A role
+the theme in use does not define is **drawn as `normal`**, never a config
+error, so switching to a theme that lacks some of your roles (in
+`choose_theme`, the settings panel, `settings.toml` or a profile's setup)
+goes through. Each load, and each profile switch, says it once, as a toast
+and in the log, naming the theme, the roles and who uses them:
+
+```
+theme sumi has no `time`, `where`: clock, session, title drawn as normal
+```
+
+It is checked against the theme in force once the load is done, a
+profile's setup included, so a `ranma.module` written before the setup's
+`ranma.set { theme = ... }` is checked against that theme. Only what the bar
+and title row in use show is named. `choose_theme` says it on a theme's row
+(``no `time`, `where`: drawn as normal``). A `{ text, style }` a `render`
+returns, and a toast's `icon_style`, fall back the same way, said in the log
+once per name until the next load. This is the one lenient exception to strict
+parsing: an unknown option, a wrong type or a malformed value is still an
+error naming it.
 
 **Your own pieces**: `ranma.title_piece(name, def)`, with exactly one of
 `render` and `text`:
@@ -1372,8 +1396,8 @@ one (a jump to the pane a message is about). They come from three places:
 
   `icon = "✓"` goes before the text, in the style `icon_style` names: a
   role the theme declares (`[roles.ok]`), or `normal`, `dim`, `accent`,
-  `urgent`; `accent` when unset. A name the theme does not have draws it in
-  `urgent`, and the log says which, as for a module. `detail` is a second,
+  `urgent`; `accent` when unset. A name the theme does not have draws it
+  `normal`, and the log says which, as for a module. `detail` is a second,
   quieter line under the text, in the bar's dim colour, two rows at most: where
   it happened rather than what. A command that finished out of sight, say:
 
@@ -2747,7 +2771,7 @@ colours only; a key set to a name shows the name there.
 | `colors.background_fg`, `background_bg` | the art's colours where it sets none: its text (unset, `bar_dim`) and the ground under the whole area (unset, the terminal's own) |
 | `panes.scrollbar` | `off`, `scrolled` (the default), `on`: a thumb on a pane's right border, over the rows it stands for, showing where the view is in its history (tmux's `pane-scrollbars`). `scrolled` only while the view is scrolled back (the wheel, copy mode); `on` whenever the pane has history. Drawn as the heavy line in the border's colour (`#` with `ascii`); a pane with no border has none. |
 | `palette.color0` - `color15`, `palette.foreground`, `palette.background` | `#rrggbb`: the colours programs in panes draw with (the sixteen ANSI colours, the default text and the default ground), under what a program sets itself (OSC 4, 10, 11) and over the host terminal's. One theme then colours nvim, btop and `ls` alike in kitty, Windows Terminal or Termux. Each is optional; unset, the host's colour shows. The 256-colour cube (16-255) and truecolor text are left as the program sent them. `background` is the pane's ground where the program leaves the default, and `panes.active_bg` / `inactive_bg` win over it. Needs a truecolor host terminal. |
-| `roles.<name>` | a style of the theme's own a module can ask for by name (`style = "git"`): `fg` (a colour; unset, plain text where it stands: `module_fg`, else `bar_fg`, on a ground, `bar_fg` elsewhere), `bg` (optional; unset, the module's own ground), `styles` (attributes, as `[styles]`), `left` and `right` (one character each, its own caps, drawn in `bg`) and `padding_left` / `padding_right` (`0`-`4` blanks inside them). A bar module (or a title piece or group) in a role with a `bg` is a pill of that ground: its caps, the role's own or else `bar.module_left` / `module_right`, are drawn in it, and so are the blanks, so each module can be a pill of its own colour. Not one of `normal`, `dim`, `accent`, `urgent`, which are `[colors]`'; a name is letters, digits, `_` and `-`. A theme that inherits has its parent's roles. |
+| `roles.<name>` | a style of the theme's own a module can ask for by name (`style = "git"`; one the theme in use lacks is drawn as `normal`, see [A role the theme lacks](#a-role-the-theme-lacks)): `fg` (a colour; unset, plain text where it stands: `module_fg`, else `bar_fg`, on a ground, `bar_fg` elsewhere), `bg` (optional; unset, the module's own ground), `styles` (attributes, as `[styles]`), `left` and `right` (one character each, its own caps, drawn in `bg`) and `padding_left` / `padding_right` (`0`-`4` blanks inside them). A bar module (or a title piece or group) in a role with a `bg` is a pill of that ground: its caps, the role's own or else `bar.module_left` / `module_right`, are drawn in it, and so are the blanks, so each module can be a pill of its own colour. Not one of `normal`, `dim`, `accent`, `urgent`, which are `[colors]`'; a name is letters, digits, `_` and `-`. A theme that inherits has its parent's roles. |
 | `styles.<role>` | text attributes, a list of `bold`, `dim`, `italic`, `underline`, `reverse`, `strikethrough`. Roles: `bar`, `dim`, `accent`, `urgent` (the module styles), `mode`, `ws_active`, `ws_occupied`, `ws_empty`, `ws_urgent`, `ws_activity`, `tab_active`, `tab_inactive`, `title`, `title_active` (a pane's border title, and the focused one's), `separator` (`bar.separator` and a group's; unset, `dim`'s), `picker_selected` (a picker's selected label; bold by default), `picker_title`, `picker_query`, `picker_current`, `picker_error` (a picker's title, typed query, mark of where you are, and the palette's error row; all but `picker_current` bold by default), `toast`. A list replaces the inherited one: `mode = []` takes the default bold away. |
 
 The toolbar and picker keys are optional: each follows the role it names when

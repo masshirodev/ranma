@@ -833,6 +833,9 @@ fn main() -> ExitCode {
         for w in &cfg.warnings {
             eprintln!("warning: {w}");
         }
+        if let Some(w) = cfg.role_warning() {
+            eprintln!("warning: {w}");
+        }
         println!("ok");
         return ExitCode::SUCCESS;
     }

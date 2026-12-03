@@ -1998,6 +1998,113 @@ impl Config {
         Ok(())
     }
 
+    /// The roles the bar and title row in use name and the theme in use does
+    /// not define, each with who named it, in the order the layout names
+    /// them. A role is a reference into the theme, and themes are meant to
+    /// be swapped, so a missing one is drawn as `normal` and said, never a
+    /// config error (DESIGN.md, "A role the theme lacks is drawn as normal").
+    /// Asked of the configuration as it is put in use (a load, a profile
+    /// switch), when the theme is final: a profile's setup may set it after
+    /// the `ranma.module` that names the role.
+    pub fn missing_roles(&self) -> Vec<(String, Vec<String>)> {
+        self.missing_roles_in(&self.theme)
+    }
+
+    /// [`Config::missing_roles`] against another theme: what `choose_theme`
+    /// says on a theme's row before it is chosen.
+    pub fn missing_roles_in(&self, theme: &Theme) -> Vec<(String, Vec<String>)> {
+        let roles = &theme.roles;
+        let mut out: Vec<(String, Vec<String>)> = Vec::new();
+        let mut note = |role: &str, who: String| {
+            if crate::bar::Style::from_name(role, roles).is_some() {
+                return;
+            }
+            match out.iter_mut().find(|(r, _)| r == role) {
+                Some((_, whos)) => {
+                    if !whos.contains(&who) {
+                        whos.push(who);
+                    }
+                }
+                None => out.push((role.to_string(), vec![who])),
+            }
+        };
+        let group_name = |names: &[String]| match names {
+            [] => "an empty group".to_string(),
+            [one] => format!("group {one}"),
+            [first, ..] => format!("group {first}…"),
+        };
+        let titlebar = self
+            .titlebar
+            .iter()
+            .flat_map(|t| [&t.left, &t.center, &t.right]);
+        for side in [&self.bar.left, &self.bar.center, &self.bar.right] {
+            for e in side {
+                if let TitleEntry::Group {
+                    pieces,
+                    style: Some(st),
+                    ..
+                } = e
+                {
+                    note(st, group_name(pieces));
+                }
+                for n in e.names() {
+                    if let Some(st) = self.module_styles.get(n) {
+                        note(st, n.clone());
+                    }
+                    if let Some(st) = self.module_hover_styles.get(n) {
+                        note(st, format!("{n} (hover)"));
+                    }
+                }
+            }
+        }
+        for side in titlebar {
+            for e in side {
+                if let TitleEntry::Group {
+                    pieces,
+                    style: Some(st),
+                    ..
+                } = e
+                {
+                    note(st, format!("title {}", group_name(pieces)));
+                }
+                for n in e.names() {
+                    let Some(def) = self.title_pieces.get(n) else {
+                        continue;
+                    };
+                    if let Some(st) = &def.style {
+                        note(st, format!("piece {n}"));
+                    }
+                    if let Some(st) = &def.hover_style {
+                        note(st, format!("piece {n} (hover)"));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// [`Config::missing_roles`] as the one warning a load gives: the theme,
+    /// the roles it lacks, and who is drawn as normal for it.
+    pub fn role_warning(&self) -> Option<String> {
+        let missing = self.missing_roles();
+        if missing.is_empty() {
+            return None;
+        }
+        let roles: Vec<String> = missing.iter().map(|(r, _)| format!("`{r}`")).collect();
+        let mut who: Vec<&str> = Vec::new();
+        for w in missing.iter().flat_map(|(_, w)| w) {
+            if !who.contains(&w.as_str()) {
+                who.push(w);
+            }
+        }
+        Some(format!(
+            "theme {} has no {}: {} drawn as normal",
+            self.theme.name,
+            roles.join(", "),
+            who.join(", ")
+        ))
+    }
+
     /// What a switch to a profile nobody declared says.
     pub fn unknown_profile(&self, name: &str) -> String {
         let mut known: Vec<&str> = self.profiles.keys().map(String::as_str).collect();
@@ -4469,45 +4576,9 @@ pub fn load_full(
         &theme::theme_dirs(config_dir),
         Some(&panel.theme),
     )?;
-    // A module's style, and a group's, name roles: the theme must have them.
-    {
-        let known = |st: &str| crate::bar::Style::from_name(st, &theme.roles).is_some();
-        for (m, st) in builder
-            .module_styles
-            .iter()
-            .chain(&builder.module_hover_styles)
-        {
-            if !known(st) {
-                anyhow::bail!(
-                    "ranma.module(\"{m}\"): style `{st}` is not a role of theme `{}` (normal, dim, accent, urgent, or its [roles])",
-                    builder.settings.theme
-                );
-            }
-        }
-        let groups = [&builder.bar.left, &builder.bar.center, &builder.bar.right]
-            .into_iter()
-            .chain(
-                builder
-                    .titlebar
-                    .iter()
-                    .flat_map(|t| [&t.left, &t.center, &t.right]),
-            )
-            .flatten()
-            .filter_map(|e| match e {
-                TitleEntry::Group {
-                    style: Some(st), ..
-                } => Some(st),
-                _ => None,
-            });
-        for st in groups {
-            if !known(st) {
-                anyhow::bail!(
-                    "a group's style `{st}` is not a role of theme `{}` (normal, dim, accent, urgent, or its [roles])",
-                    builder.settings.theme
-                );
-            }
-        }
-    }
+    // A module's style, a group's and a piece's name roles the theme may
+    // lack: not checked here, for the theme is not final until a profile is
+    // put in use. `Config::role_warning` says which are drawn as normal.
     // The profile to start in must be one: checked once every file has
     // declared its own (a plugin's profiles load after init.lua).
     if let Some(p) = &builder.settings.start_profile
@@ -5701,6 +5772,76 @@ mod tests {
             let e = format!("{e:#}");
             assert!(e.contains(needle), "{src}: {e}");
         }
+    }
+
+    /// A role is a reference into the theme, and themes are swapped: one the
+    /// theme in use lacks loads, drawn as normal, and one warning names the
+    /// theme, the roles and who used them (card c486). Checked against the
+    /// theme in force once the profile's setup has run, not at the call.
+    #[test]
+    fn a_role_the_theme_lacks_loads_and_is_said_once() {
+        let dir = config_tree(
+            "roles-missing",
+            &[
+                (
+                    "themes/plain.toml",
+                    "[colors]\nborder_active = \"#ff0000\"\n",
+                ),
+                (
+                    "themes/rich.toml",
+                    "[roles.where]\nfg = \"#eeeeee\"\n[roles.time]\nfg = \"#dddddd\"\n[roles.sys]\nfg = \"#cccccc\"\n[roles.lit]\nfg = \"#bbbbbb\"\n",
+                ),
+                (
+                    "init.lua",
+                    r#"
+                    ranma.set { theme = "plain" }
+                    ranma.module("clock", { style = "time", render = function() return "12:00" end })
+                    ranma.module("session", { style = "where" })
+                    ranma.module("title", { style = "where" })
+                    ranma.module("workspaces", { hover_style = "lit" })
+                    ranma.module("hidden", { style = "nope", render = function() return "" end })
+                    ranma.bar {
+                      left = { "clock", "session", "title" },
+                      center = { "workspaces" },
+                      right = { { "cpu", "mem", style = "sys" } },
+                    }
+                    ranma.title_piece("dir", { text = "d", style = "where", hover_style = "accent" })
+                    ranma.titlebar { left = { "title" }, center = { "dir" }, right = {} }
+                    ranma.profile("rich", { setup = function() ranma.set { theme = "rich" } end })
+                    "#,
+                ),
+            ],
+        );
+        let cfg = load_dir(Some(&dir), None).unwrap();
+        assert_eq!(cfg.theme.name, "plain", "the switch went through");
+        let missing = cfg.missing_roles();
+        let roles: Vec<&str> = missing.iter().map(|(r, _)| r.as_str()).collect();
+        assert_eq!(
+            roles,
+            ["time", "where", "lit", "sys"],
+            "a module not shown is not said"
+        );
+        assert_eq!(
+            cfg.role_warning().unwrap(),
+            "theme plain has no `time`, `where`, `lit`, `sys`: clock, session, title, piece dir, workspaces (hover), group cpu… drawn as normal"
+        );
+        // The profile's setup sets a theme with them: the check is against
+        // that one, though every ranma.module ran before it.
+        let rich = load_dir_as(Some(&dir), None, Some("rich")).unwrap();
+        assert_eq!(rich.theme.name, "rich");
+        assert_eq!(rich.role_warning(), None);
+        // Asked of another theme, as choose_theme's rows ask.
+        assert!(cfg.missing_roles_in(&rich.theme).is_empty());
+        // Strictness stays for everything else: an unknown option is still
+        // an error naming the offender.
+        std::fs::write(
+            dir.join("init.lua"),
+            r#"ranma.module("clock", { stlye = "time" })"#,
+        )
+        .unwrap();
+        let e = format!("{:#}", load_dir(Some(&dir), None).unwrap_err());
+        assert!(e.contains("stlye"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A profile's theme is checked at the ranma.profile call, so a caller

@@ -110,7 +110,11 @@ impl App {
                     let handle: Value = ranma.get::<Function>("pane")?.call(id)?;
                     f.call::<Value>(handle)
                 }) {
-                    Some(v) => lua_segment(&v, &self.config.theme.roles),
+                    Some(v) => lua_segment(
+                        &v,
+                        &self.config.theme.roles,
+                        &format!("ranma.title_piece(\"{name}\")"),
+                    ),
                     None => vec![Piece::new(format!("{name}: error"), Style::Urgent)],
                 };
                 if self.piece_values.get(&(name.clone(), id)) != Some(&seg) {
@@ -371,19 +375,15 @@ impl App {
                 let roles = &self.config.theme.roles;
                 let style_of = |s: &str| Style::from_name(s, roles);
                 let mut seg: Segment = match &def.text {
-                    Some(t) => {
-                        let st = match def.style.as_deref() {
-                            None => Some(Style::Normal),
-                            Some(s) => style_of(s),
-                        };
-                        match st {
-                            Some(st) => vec![Piece::new(t.clone(), st)],
-                            None => vec![Piece::new(
-                                format!("unknown style `{}`", def.style.as_deref().unwrap_or("")),
-                                Style::Urgent,
-                            )],
-                        }
-                    }
+                    // A role the theme lacks is normal, and the load's
+                    // warning names this piece (`Config::role_warning`).
+                    Some(t) => vec![Piece::new(
+                        t.clone(),
+                        def.style
+                            .as_deref()
+                            .and_then(style_of)
+                            .unwrap_or(Style::Normal),
+                    )],
                     None => self
                         .piece_values
                         .get(&(name.to_string(), id))

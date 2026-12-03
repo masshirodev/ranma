@@ -109,6 +109,38 @@ impl Style {
             _ => Style::Role(*roles.get(s)?),
         })
     }
+
+    /// [`Style::from_name`] for a name that is drawn: one the theme lacks is
+    /// `normal`, as a configured style the theme lacks is (DESIGN.md, "A
+    /// role the theme lacks is drawn as normal"), and the journal says so
+    /// once per name until the next load. `who` says whose it is there.
+    pub fn from_name_or_normal(
+        s: &str,
+        roles: &std::collections::BTreeMap<String, crate::theme::RoleDef>,
+        who: &str,
+    ) -> Style {
+        Style::from_name(s, roles).unwrap_or_else(|| {
+            let first = MISSING_SAID.with(|said| said.borrow_mut().insert(s.to_string()));
+            if first {
+                crate::journal::warn(format!(
+                    "{who}: style `{s}` is no role of the theme in use; drawn as normal"
+                ));
+            }
+            Style::Normal
+        })
+    }
+}
+
+thread_local! {
+    /// The style names [`Style::from_name_or_normal`] has said are missing
+    /// since the configuration in use was put in use.
+    static MISSING_SAID: std::cell::RefCell<std::collections::HashSet<String>> =
+        std::cell::RefCell::default();
+}
+
+/// A new configuration or theme: a name missing from it is said again.
+pub fn forget_missing_styles() {
+    MISSING_SAID.with(|said| said.borrow_mut().clear());
 }
 
 /// The mode module's sign that keys go to a ranma inside the focused pane.
