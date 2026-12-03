@@ -7663,8 +7663,7 @@ mod tests {
 
     /// A theme file in a fresh config directory, and an app using it.
     fn themed(tag: &str, theme: &str, user: &str) -> App {
-        let dir = std::env::temp_dir().join(format!("ranma-looks-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::scratch::dir(&format!("looks-{tag}"));
         std::fs::create_dir_all(dir.join("themes")).unwrap();
         std::fs::write(dir.join("themes").join("t.toml"), theme).unwrap();
         let src = format!("ranma.set {{ theme = \"t\" }}\n{user}");

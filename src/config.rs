@@ -7030,8 +7030,7 @@ mod tests {
     }
 
     fn config_tree(tag: &str, files: &[(&str, &str)]) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("ranma-plugins-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::scratch::dir(&format!("plugins-{tag}"));
         for (path, src) in files {
             let p = dir.join(path);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();

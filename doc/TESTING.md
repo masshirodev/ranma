@@ -107,6 +107,12 @@ Code that needs a pane with a process behind it (queries, copy mode, hints,
 rules on programs) opens real ones with `src/app/testing.rs`, which waits for
 what the process prints rather than sleeping a fixed time.
 
+A test that writes files takes its directory from `crate::scratch::dir(tag)`,
+never from `std::env::temp_dir()` by hand: it gives a fresh
+`$TMPDIR/ranma-<tag>-<pid>` and removes it when the test process exits. On a
+box where `/tmp` is a tmpfs, a directory left behind is memory held until the
+next reboot, and the hand-rolled helpers this replaced left about fifty a run.
+
 Branch coverage is not held, because stable Rust cannot measure it (`cargo
 llvm-cov --branch` needs nightly). Regions are LLVM's own unit, not branches,
 and are left off rather than stand in for them. Doctests are not measured on

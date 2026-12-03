@@ -480,9 +480,8 @@ mod tests {
         let config = crate::config::load_from(None, None, user).unwrap();
         let (tx, _rx) = std::sync::mpsc::channel();
         let mut a = App::new(config, tx, 120, 40);
-        let dir =
-            std::env::temp_dir().join(format!("ranma-app-layouts-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::scratch::dir(&format!("app-layouts-{tag}"));
+        std::fs::remove_dir(&dir).unwrap();
         a.layouts_dir = Some(dir);
         a
     }

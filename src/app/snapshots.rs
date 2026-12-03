@@ -406,9 +406,8 @@ mod tests {
         let config = crate::config::load_from(None, None, None).unwrap();
         let (tx, _rx) = std::sync::mpsc::channel();
         let a = App::new(config, tx, 120, 40);
-        let dir =
-            std::env::temp_dir().join(format!("ranma-app-restore-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::scratch::dir(&format!("app-restore-{tag}"));
+        std::fs::remove_dir(&dir).unwrap();
         (a, dir)
     }
 

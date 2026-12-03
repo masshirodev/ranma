@@ -558,8 +558,8 @@ mod tests {
     }
 
     fn tmp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("ranma-layouts-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::scratch::dir(&format!("layouts-{tag}"));
+        std::fs::remove_dir(&dir).unwrap();
         dir
     }
 

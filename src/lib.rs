@@ -45,6 +45,8 @@ pub mod pty;
 pub mod renames;
 pub mod render;
 pub mod restore;
+#[cfg(test)]
+pub(crate) mod scratch;
 pub mod screen;
 pub mod settings;
 pub mod snapshot;
