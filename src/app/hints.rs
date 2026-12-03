@@ -189,3 +189,112 @@ fn visible_rows(pane: &crate::pane::Pane) -> Vec<Row> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::copy::base64;
+    use crate::app::testing;
+
+    fn key(c: KeyCode) -> KeyEvent {
+        KeyEvent::from(c)
+    }
+
+    /// A pane with a real process that printed two links, focused.
+    fn app_with_links() -> (
+        App,
+        PaneId,
+        std::sync::mpsc::Receiver<crate::pane::AppEvent>,
+    ) {
+        let (mut a, events) = testing::app(None);
+        let id = testing::open_showing(
+            &mut a,
+            "printf 'see https://a.io/x and https://b.io/y'; exec cat",
+            "https://b.io/y",
+        );
+        (a, id, events)
+    }
+
+    fn copied(a: &App) -> Vec<String> {
+        a.host_out
+            .iter()
+            .filter_map(|s| s.strip_prefix(b"\x1b]52;c;".as_slice()))
+            .map(|s| {
+                String::from_utf8_lossy(s)
+                    .trim_end_matches('\x07')
+                    .to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_label_copies_its_link_and_a_wrong_one_says_so() {
+        let (mut a, id, _events) = app_with_links();
+        a.enter_hints();
+        let h = a.hint_state().unwrap();
+        assert_eq!(h.pane, id);
+        let targets: Vec<&str> = h.links.iter().map(|(_, l)| l.target.as_str()).collect();
+        assert_eq!(targets, ["https://a.io/x", "https://b.io/y"]);
+        let label = h.links[1].0.clone();
+        // Keys that are not letters, and a Backspace with nothing typed,
+        // leave hints as they were.
+        a.hint_key(&key(KeyCode::Char('1')));
+        a.hint_key(&key(KeyCode::Backspace));
+        a.hint_key(&key(KeyCode::Enter));
+        assert_eq!(a.hint_state().unwrap().typed, "");
+        // Two links: a label is one letter, picked as it is typed.
+        assert_eq!(label.chars().count(), 1);
+        for c in label.chars() {
+            a.hint_key(&key(KeyCode::Char(c)));
+        }
+        assert!(a.hint_state().is_none(), "picked: hints end");
+        assert_eq!(copied(&a), [base64(b"https://b.io/y")]);
+        assert_eq!(a.status.as_deref(), Some("copied https://b.io/y"));
+
+        // A label nobody has ends hints and says so.
+        a.enter_hints();
+        let used: Vec<char> = a
+            .hint_state()
+            .unwrap()
+            .links
+            .iter()
+            .filter_map(|(l, _)| l.chars().next())
+            .collect();
+        let stray = ('a'..='z').find(|c| !used.contains(c)).unwrap();
+        a.hint_key(&key(KeyCode::Char(stray)));
+        assert!(a.hint_state().is_none());
+        assert_eq!(a.status, Some(format!("no link labelled {stray}")));
+        // Escape leaves without picking.
+        a.enter_hints();
+        a.hint_key(&key(KeyCode::Esc));
+        assert!(a.hint_state().is_none());
+        assert_eq!(copied(&a).len(), 1);
+    }
+
+    #[test]
+    fn capitals_open_and_from_afar_copy_instead_saying_why() {
+        let (mut a, _id, _events) = app_with_links();
+        // Over SSH, opening would happen on the server: it copies.
+        a.client_remote = true;
+        a.enter_hints();
+        let label = a.hint_state().unwrap().links[0].0.to_uppercase();
+        for c in label.chars() {
+            a.hint_key(&key(KeyCode::Char(c)));
+        }
+        assert_eq!(copied(&a), [base64(b"https://a.io/x")]);
+        let status = a.status.clone().unwrap();
+        assert!(
+            status.contains("opening would happen on the server"),
+            "{status}"
+        );
+    }
+
+    #[test]
+    fn no_links_no_hints() {
+        let (mut a, _events) = testing::app(None);
+        a.enter_hints();
+        assert!(a.hint_state().is_none(), "no pane");
+        a.hint_key(&key(KeyCode::Char('a')));
+        assert!(a.hint_state().is_none());
+    }
+}

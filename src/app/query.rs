@@ -472,18 +472,7 @@ mod tests {
         assert_eq!(rx.try_recv(), Ok(Ok("0\n".into())));
     }
 
-    /// Poll `f` until it holds, for a pane's output that arrives on its own
-    /// thread; false after five seconds.
-    fn eventually(mut f: impl FnMut() -> bool) -> bool {
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while std::time::Instant::now() < end {
-            if f() {
-                return true;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        f()
-    }
+    use crate::app::testing::eventually;
 
     fn infos(a: &mut App) -> Vec<PaneInfo> {
         serde_json::from_str(&ask(a, Query::Panes).unwrap()).unwrap()
@@ -497,11 +486,7 @@ mod tests {
     /// panes with real processes behind them.
     #[test]
     fn a_real_pane_is_opened_listed_typed_into_captured_and_closed() {
-        let config = crate::config::load_from(None, None, None).unwrap();
-        // Held: the panes' threads send their events here.
-        let (tx, _events) = std::sync::mpsc::channel();
-        let mut a = App::new(config, tx, 80, 24);
-        a.layouts_dir = None;
+        let (mut a, _events) = crate::app::testing::app(None);
         let cat = open(
             &mut a,
             crate::ipc::OpenSpec {

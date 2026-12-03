@@ -364,28 +364,14 @@ mod tests {
     /// with a process, once that process is seen; and only once.
     #[test]
     fn a_program_rule_applies_once_the_program_runs() {
-        let config = crate::config::load_from(
-            None,
-            None,
-            Some(r#"ranma.rule { program = "cat", name = "kitten" }"#),
-        )
-        .unwrap();
-        let (tx, _events) = std::sync::mpsc::channel();
-        let mut a = App::new(config, tx, 80, 24);
-        a.layouts_dir = None;
-        let (reply, answer) = std::sync::mpsc::channel();
-        let spec = crate::ipc::OpenSpec {
-            command: Some("cat".into()),
-            ..Default::default()
-        };
-        a.answer(crate::ipc::Query::Open(spec), reply);
-        let id: PaneId = answer.recv().unwrap().unwrap().trim().parse().unwrap();
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while a.panes[&id].label() != "kitten" && std::time::Instant::now() < end {
+        let (mut a, _events) =
+            super::super::testing::app(Some(r#"ranma.rule { program = "cat", name = "kitten" }"#));
+        let id = super::super::testing::open(&mut a, "cat");
+        let named = super::super::testing::eventually(|| {
             a.apply_late_rules();
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        assert_eq!(a.panes[&id].label(), "kitten");
+            a.panes[&id].label() == "kitten"
+        });
+        assert!(named, "{}", a.panes[&id].label());
         // Renamed by hand, it keeps the new name: the rule has had its turn.
         a.rename_pane(id, "mine");
         a.apply_late_rules();

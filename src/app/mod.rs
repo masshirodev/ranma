@@ -49,6 +49,8 @@ mod settings;
 mod slotsel;
 mod snapshots;
 mod switch;
+#[cfg(test)]
+mod testing;
 mod themes;
 mod titlepieces;
 mod touch;
