@@ -1047,4 +1047,140 @@ ranma.bind("y", function() end)"#,
                 .any(|l| l.contains(" y ") && l.ends_with("<lua function>"))
         );
     }
+
+    // ---- the switchers, driven by keys -----------------------------------------
+
+    use crate::app::session::Session;
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    /// Sessions `main` (workspace 1: panes 1, 2) and `ai` (workspace 2: 3),
+    /// with no processes behind them: switching is bookkeeping.
+    fn two_sessions() -> App {
+        let (mut a, _events) = crate::app::testing::app(None);
+        for id in [1, 2] {
+            let ws = a.workspaces.get_mut(&1).unwrap();
+            ws.tree
+                .insert(id, None, None, crate::layout::Placement::Dwindle);
+            ws.focused = Some(1);
+        }
+        let mut ai = Session::new("ai");
+        ai.workspaces.clear();
+        let mut ws = crate::workspace::Workspace::default();
+        ws.tree
+            .insert(3, None, None, crate::layout::Placement::Dwindle);
+        ws.focused = Some(3);
+        ai.workspaces.insert(2, ws);
+        ai.current = 2;
+        a.sessions.push(ai);
+        a
+    }
+
+    fn keys(a: &mut App, text: &str) {
+        for c in text.chars() {
+            a.picker_key(&KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+    }
+
+    fn press(a: &mut App, code: KeyCode) {
+        a.picker_key(&KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    fn rows(a: &App) -> Vec<(String, String, bool)> {
+        a.picker
+            .as_ref()
+            .unwrap()
+            .visible()
+            .iter()
+            .map(|it| (it.label.clone(), it.detail.clone(), it.current))
+            .collect()
+    }
+
+    #[test]
+    fn the_pane_switcher_lists_every_session_and_goes_where_the_pane_is() {
+        let mut a = two_sessions();
+        a.open_pane_switcher();
+        let row = |l: &str, d: &str, c: bool| (l.to_string(), d.to_string(), c);
+        assert_eq!(
+            rows(&a),
+            [
+                row("pane 1", "main · 1", true),
+                row("pane 2", "main · 1", false),
+                row("pane 3", "ai · 2", false),
+            ]
+        );
+        // Typed to narrow, Enter to go: the other session, its workspace,
+        // the pane focused.
+        keys(&mut a, "3");
+        press(&mut a, KeyCode::Enter);
+        assert!(a.picker.is_none());
+        assert_eq!(
+            (a.session_name(), a.current, a.focused()),
+            ("ai", 2, Some(3))
+        );
+        // Escape closes without going anywhere.
+        a.open_pane_switcher();
+        press(&mut a, KeyCode::Esc);
+        assert!(a.picker.is_none());
+        assert_eq!(a.session_name(), "ai");
+    }
+
+    #[test]
+    fn the_session_switcher_switches_and_renames() {
+        let mut a = two_sessions();
+        a.open_session_switcher();
+        let labels: Vec<String> = rows(&a).into_iter().map(|r| r.0).collect();
+        assert_eq!(labels, ["main", "ai"]);
+        assert_eq!(rows(&a)[0].1, "2 panes · current");
+        assert_eq!(rows(&a)[1].1, "1 pane");
+        keys(&mut a, "ai");
+        press(&mut a, KeyCode::Enter);
+        assert_eq!(a.session_name(), "ai");
+
+        // ctrl+r on a session renames it, through a prompt holding its name.
+        a.open_session_switcher();
+        a.picker_key(&KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+        let p = a.picker.as_ref().unwrap();
+        assert!(matches!(p.kind, Kind::RenameSession(_)));
+        a.picker_key(&KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        keys(&mut a, "agents");
+        press(&mut a, KeyCode::Enter);
+        assert!(a.sessions.iter().any(|s| s.name == "agents"));
+        assert!(a.status.as_deref().is_some_and(|s| s.contains("to agents")));
+    }
+
+    #[test]
+    fn workspaces_and_panes_are_named_through_a_prompt() {
+        let mut a = two_sessions();
+        a.open_rename_workspace();
+        keys(&mut a, "build");
+        press(&mut a, KeyCode::Enter);
+        assert_eq!(a.workspaces[&1].name.as_deref(), Some("build"));
+        // The prompt starts from the name; emptied, it clears it.
+        a.open_rename_workspace();
+        assert_eq!(a.picker.as_ref().unwrap().query, "build");
+        a.picker_key(&KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        press(&mut a, KeyCode::Enter);
+        assert_eq!(a.workspaces[&1].name, None);
+    }
+
+    #[test]
+    fn a_workspace_is_sent_to_another_session_from_its_picker() {
+        let mut a = two_sessions();
+        a.open_move_workspace();
+        let p = a.picker.as_ref().unwrap();
+        // It starts on a session that is not this one.
+        assert!(!p.visible()[p.selected].current);
+        press(&mut a, KeyCode::Enter);
+        assert_eq!(a.session_name(), "ai", "it follows the workspace");
+        assert!(a.active().contains(1) && a.active().contains(2));
+        assert!(
+            !a.sessions.iter().any(|s| s.name == "main"),
+            "main had no panes left"
+        );
+        // An empty workspace has nothing to send, and says so.
+        a.switch_workspace(5);
+        a.open_move_workspace();
+        assert!(a.picker.is_none());
+        assert_eq!(a.status.as_deref(), Some("workspace 5 is empty"));
+    }
 }
