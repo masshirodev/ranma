@@ -1073,13 +1073,69 @@ mod tests {
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
         );
+        // The window manager's side: answers queries, status and upgrade the
+        // way the event loop does, and passes every other event on.
+        let (events_tx, events) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for ev in rx {
+                match ev {
+                    AppEvent::Query(Query::Panes, reply) => {
+                        let _ = reply.send(Ok("[]".into()));
+                    }
+                    AppEvent::Query(_, reply) => {
+                        let _ = reply.send(Err("not here".into()));
+                    }
+                    AppEvent::Status(reply) => {
+                        let _ = reply.send(crate::proto::Status {
+                            name: "t".into(),
+                            attached: false,
+                            clients: 0,
+                            panes: 2,
+                            sessions: vec!["main".into()],
+                            last_active: 0,
+                            build: "b".into(),
+                        });
+                    }
+                    AppEvent::Upgrade { reply, written } => {
+                        let _ = reply.send(Err("no new build".into()));
+                        let _ = written.recv();
+                    }
+                    other => {
+                        let _ = events_tx.send(other);
+                    }
+                }
+            }
+        });
         // SAFETY: tests in this module do not read RANMA_SOCKET concurrently.
         unsafe { std::env::set_var(ENV, &path) };
         send(&toast_request("hello", false, None)).unwrap();
-        assert!(matches!(rx.recv().unwrap(), AppEvent::Toast { .. }));
+        assert!(matches!(events.recv().unwrap(), AppEvent::Toast { .. }));
         let err = format!("{:#}", send("action\nfly").unwrap_err());
         assert!(err.contains("fly"), "{err}");
+        // A query is answered with its body, or the window manager's error.
+        assert_eq!(send_to(&path, "panes\n").unwrap(), "[]");
+        let err = format!("{:#}", send_to(&path, "capture\n1\n0\n").unwrap_err());
+        assert_eq!(err, "not here");
+        // `status` and `upgrade` are lines of their own.
+        let st = status(&path).unwrap();
+        assert_eq!((st.name.as_str(), st.panes), ("t", 2));
+        let err = format!("{:#}", send_to(&path, "upgrade\n").unwrap_err());
+        assert_eq!(err, "no new build");
+        // A live ranma's socket is never taken over.
+        let (tx2, _rx2) = std::sync::mpsc::channel();
+        let err = format!("{:#}", listen_at(tx2, path.clone()).err().unwrap());
+        assert!(err.contains("already listening"), "{err}");
         drop(guard);
+        assert!(!path.exists());
+        assert!(send_to(&path, "panes\n").is_err(), "nobody listens");
+        // One nobody answers on is left from a crash, and is replaced.
+        drop(UnixListener::bind(&path).unwrap());
+        assert!(path.exists());
+        let (tx3, rx3) = std::sync::mpsc::channel();
+        let again = listen_at(tx3, path.clone()).unwrap();
+        send_to(&path, &toast_request("back", false, None)).unwrap();
+        assert!(matches!(rx3.recv().unwrap(), AppEvent::Toast { .. }));
+        drop(again);
         assert!(!path.exists());
     }
 }
