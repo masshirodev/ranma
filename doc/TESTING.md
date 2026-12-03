@@ -74,19 +74,33 @@ at 80×24.
 
 ## Coverage — `cargo llvm-cov`
 
-**The floor is 80%** for lines and functions, held by `.githooks/pre-push`
-and CI with `cargo llvm-cov --workspace --fail-under-lines 80
---fail-under-functions 80`, and recorded as `floor` in `.hajime.json`, whose
+**The floor is 83%** for lines and functions, held by `.githooks/pre-push`
+and CI with `cargo llvm-cov --workspace --fail-under-lines 83
+--fail-under-functions 83`, and recorded as `floor` in `.hajime.json`, whose
 check fails any commit that lowers it. A change that lowers coverage adds
 tests in the same commit; the floor is not lowered to make a push pass. It
-rises with the code: once both figures clear the next whole number, raise it
-in all three places together.
+rises with the code: once both figures clear the next whole number by about
+0.3 points (functions move by a few hundredths between runs, on paths that
+depend on timing, and a floor at the edge fails pushes at random), raise it
+everywhere it is written, together: `.hajime.json`, `.githooks/pre-push`,
+`.github/workflows/ci.yml`, `AGENTS.md`, this section, `CONTRIBUTING.md` and
+`README.md`.
 
 It was set on 2026-10-28 at what the suite already held: lines 80.61%,
 functions 80.19% (regions 79.70%). The thinnest modules then were `tmux.rs`
 (lines 50%), `update.rs` (82%) and `toast.rs` (84%); the rest of the gap is
 spread thin, much of it the terminal and server paths the smoke drives but
 does not measure.
+
+Raised since:
+
+| Date       | Floor | Lines  | Functions | Regions | What brought it                  |
+| ---------- | ----- | ------ | --------- | ------- | -------------------------------- |
+| 2026-12-03 | 83%   | 83.82% | 83.49%    | 83.09%  | the tmux shim's commands, tested |
+
+The tmux shim shows the way to test code that talks to the server: its
+commands reach ranma, the caller's environment and the log only through a
+small trait (`Host` in `src/tmux.rs`), and the tests answer it from a table.
 
 Branch coverage is not held, because stable Rust cannot measure it (`cargo
 llvm-cov --branch` needs nightly). Regions are LLVM's own unit, not branches,

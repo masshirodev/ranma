@@ -33,24 +33,31 @@ pub const VERSION: &str = "3.4";
 
 /// Called as `tmux`: answer, or pass the call to the real tmux.
 pub fn main_as_tmux(args: Vec<String>) -> ExitCode {
-    let ours = std::env::var(ipc::ENV).ok().filter(|s| !s.is_empty());
+    let ours = std::env::var(ipc::ENV).ok();
     let tmux_env = std::env::var("TMUX").unwrap_or_default();
-    let names_us = |s: &str| ours.as_deref().is_some_and(|o| o == s);
-    let (global, _) = split_global(&args);
-    let for_us = match (&global.socket_path, &global.socket_name) {
-        (_, Some(_)) => false,
-        (Some(p), None) => names_us(p),
-        (None, None) => names_us(tmux_env.split(',').next().unwrap_or("")),
-    };
-    if !for_us {
+    if !is_for_us(&args, ours.as_deref(), &tmux_env) {
         return real_tmux(&args);
     }
     run(&args)
 }
 
+/// Whether a `tmux` call is for the ranma whose socket is `ours`: its `-S`
+/// names that socket, or, with no `-S`, its `TMUX` does. A `-L` names a
+/// server of the real tmux's, and outside ranma nothing is ours.
+fn is_for_us(args: &[String], ours: Option<&str>, tmux_env: &str) -> bool {
+    let ours = ours.filter(|s| !s.is_empty());
+    let names_us = |s: &str| ours.is_some_and(|o| o == s);
+    let (global, _) = split_global(args);
+    match (&global.socket_path, &global.socket_name) {
+        (_, Some(_)) => false,
+        (Some(p), None) => names_us(p),
+        (None, None) => names_us(tmux_env.split(',').next().unwrap_or("")),
+    }
+}
+
 /// `ranma tmux ARGS`: the shim asked for by name, from any ranma pane.
 pub fn run(args: &[String]) -> ExitCode {
-    match run_inner(args) {
+    match run_inner(args, &mut Live) {
         Ok(out) => {
             print!("{out}");
             ExitCode::SUCCESS
@@ -230,6 +237,41 @@ fn split_commands(words: &[String]) -> Vec<&[String]> {
         .collect()
 }
 
+// ---- what the shim reaches outside itself -------------------------------------
+
+/// Everything the commands reach beyond their arguments: the ranma they talk
+/// to, the caller's pane and environment, and the log. A trait so the
+/// commands are tested against a ranma that answers from a table, with no
+/// socket, no environment and no file.
+trait Host {
+    /// One request to the ranma the caller runs in; its answer's body.
+    fn send(&mut self, request: &str) -> Result<String>;
+    /// The pane the call came from.
+    fn caller(&self) -> Result<PaneId>;
+    /// The environment a pane the call opens is given.
+    fn env(&self) -> Vec<(String, String)>;
+    /// Record a call that was not answered in full.
+    fn log(&mut self, cmd: &[String], outcome: &str, detail: &[String]);
+}
+
+/// The real one: `RANMA_SOCKET`, the process environment, the cache dir.
+struct Live;
+
+impl Host for Live {
+    fn send(&mut self, request: &str) -> Result<String> {
+        ipc::send(request)
+    }
+    fn caller(&self) -> Result<PaneId> {
+        caller_pane()
+    }
+    fn env(&self) -> Vec<(String, String)> {
+        caller_env()
+    }
+    fn log(&mut self, cmd: &[String], outcome: &str, detail: &[String]) {
+        log(cmd, outcome, detail)
+    }
+}
+
 // ---- the state the shim sees ---------------------------------------------------
 
 /// The caller's session, as tmux would show it.
@@ -241,9 +283,9 @@ struct View {
 }
 
 impl View {
-    fn load() -> Result<View> {
-        let caller = caller_pane()?;
-        let body = ipc::send("panes\n")?;
+    fn load(host: &mut dyn Host) -> Result<View> {
+        let caller = host.caller()?;
+        let body = host.send("panes\n")?;
         let all: Vec<PaneInfo> = serde_json::from_str(body.trim()).context("reading the panes")?;
         let session = all
             .iter()
@@ -351,6 +393,12 @@ impl View {
 /// not with whatever the ranma server was started with. Left out: what ranma
 /// sets for each pane itself, and what describes one shell, not a world.
 fn caller_env() -> Vec<(String, String)> {
+    pane_env(std::env::vars_os())
+}
+
+fn pane_env(
+    vars: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> Vec<(String, String)> {
     const PER_PANE: [&str; 11] = [
         "TERM",
         "COLORTERM",
@@ -364,22 +412,21 @@ fn caller_env() -> Vec<(String, String)> {
         "_",
         "COLUMNS",
     ];
-    std::env::vars_os()
-        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+    vars.filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
         .filter(|(k, _)| !PER_PANE.contains(&k.as_str()) && k != "LINES")
         .collect()
 }
 
 fn caller_pane() -> Result<PaneId> {
-    let from_tmux = std::env::var("TMUX_PANE")
-        .ok()
-        .and_then(|p| p.strip_prefix('%').and_then(|n| n.parse().ok()));
+    pane_from(|k| std::env::var(k).ok())
+}
+
+/// `TMUX_PANE` (`%N`) first, as a program that drives tmux may have set it
+/// for a pane it opened, then ranma's own `RANMA_PANE`.
+fn pane_from(var: impl Fn(&str) -> Option<String>) -> Result<PaneId> {
+    let from_tmux = var("TMUX_PANE").and_then(|p| p.strip_prefix('%').and_then(|n| n.parse().ok()));
     from_tmux
-        .or_else(|| {
-            std::env::var("RANMA_PANE")
-                .ok()
-                .and_then(|p| p.parse().ok())
-        })
+        .or_else(|| var("RANMA_PANE").and_then(|p| p.parse().ok()))
         .context("no pane: neither TMUX_PANE nor RANMA_PANE is set")
 }
 
@@ -580,28 +627,28 @@ enum Outcome {
     Partial,
 }
 
-fn run_inner(args: &[String]) -> Result<String> {
+fn run_inner(args: &[String], host: &mut dyn Host) -> Result<String> {
     let (global, rest) = split_global(args);
     if global.version && rest.is_empty() {
         return Ok(format!("tmux {VERSION}\n"));
     }
     if rest.is_empty() {
         let e = anyhow!("the ranma tmux shim does not start sessions (tmux with no command)");
-        log(args, "refused", &[e.to_string()]);
+        host.log(args, "refused", &[e.to_string()]);
         return Err(e);
     }
     let mut out = String::new();
     for cmd in split_commands(rest) {
         let (name, words) = cmd.split_first().expect("not empty");
         let mut notes = Vec::new();
-        match command(name, words, &mut notes, &mut out) {
+        match command(name, words, &mut notes, &mut out, host) {
             Ok(Outcome::Ok) if notes.is_empty() => {}
             Ok(o) => {
                 let what = match o {
                     Outcome::Ignored => "ignored",
                     _ => "partial",
                 };
-                log(cmd, what, &notes);
+                host.log(cmd, what, &notes);
             }
             Err(e) => {
                 let msg = e.to_string();
@@ -610,7 +657,7 @@ fn run_inner(args: &[String]) -> Result<String> {
                 } else {
                     e.context(name.clone())
                 };
-                log(cmd, "error", &[format!("{e:#}")]);
+                host.log(cmd, "error", &[format!("{e:#}")]);
                 return Err(e);
             }
         }
@@ -623,6 +670,7 @@ fn command(
     words: &[String],
     notes: &mut Vec<String>,
     out: &mut String,
+    host: &mut dyn Host,
 ) -> Result<Outcome> {
     let unknown_vars = |notes: &mut Vec<String>, u: Vec<String>| {
         for v in u {
@@ -648,7 +696,7 @@ fn command(
             if p.has('l') || p.has('p') {
                 notes.push("size (-l/-p) left to ranma's layout".into());
             }
-            let view = View::load()?;
+            let view = View::load(host)?;
             let target = view.resolve_pane(p.value('t'))?;
             let side = match (p.has('h'), p.has('b')) {
                 (true, false) => crate::action::Dir::Right,
@@ -656,19 +704,20 @@ fn command(
                 (false, false) => crate::action::Dir::Down,
                 (false, true) => crate::action::Dir::Up,
             };
-            let id: PaneId = ipc::send(&ipc::open_request(&OpenSpec {
-                beside: Some((target, side)),
-                background: p.has('d'),
-                cwd: p.value('c').map(PathBuf::from),
-                command: ipc::command_line(&p.args),
-                env: caller_env(),
-                ..Default::default()
-            }))?
-            .trim()
-            .parse()
-            .context("reading the new pane's id")?;
+            let id: PaneId = host
+                .send(&ipc::open_request(&OpenSpec {
+                    beside: Some((target, side)),
+                    background: p.has('d'),
+                    cwd: p.value('c').map(PathBuf::from),
+                    command: ipc::command_line(&p.args),
+                    env: host.env(),
+                    ..Default::default()
+                }))?
+                .trim()
+                .parse()
+                .context("reading the new pane's id")?;
             if p.has('P') {
-                let view = View::load()?;
+                let view = View::load(host)?;
                 let fmt = p
                     .value('F')
                     .unwrap_or("#{session_name}:#{window_index}.#{pane_index}");
@@ -689,12 +738,12 @@ fn command(
                     "respawn-pane needs -k: ranma cannot tell whether the pane's program still runs"
                 );
             }
-            let view = View::load()?;
+            let view = View::load(host)?;
             let pane = view.resolve_pane(p.value('t'))?;
-            ipc::send(&ipc::pane_request(
+            host.send(&ipc::pane_request(
                 pane,
                 &PaneOp::Respawn {
-                    env: caller_env(),
+                    env: host.env(),
                     command: ipc::command_line(&p.args),
                     cwd: p.value('c').map(PathBuf::from),
                 },
@@ -703,14 +752,14 @@ fn command(
         }
         "send-keys" | "send" => {
             let p = parse_flags(name, words, "l", "t")?;
-            let view = View::load()?;
+            let view = View::load(host)?;
             let pane = view.resolve_pane(p.value('t'))?;
             for w in &p.args {
                 let input = match (p.has('l'), tmux_key(w)) {
                     (false, Some(chord)) => SendInput::Keys(vec![chord]),
                     _ => SendInput::Text(w.clone()),
                 };
-                ipc::send(&ipc::send_request(pane, &input))?;
+                host.send(&ipc::send_request(pane, &input))?;
             }
             Ok(Outcome::Ok)
         }
@@ -737,9 +786,9 @@ fn command(
                     Err(_) => bail!("-S: `{s}` is not a line"),
                 },
             };
-            let view = View::load()?;
+            let view = View::load(host)?;
             let pane = view.resolve_pane(p.value('t'))?;
-            out.push_str(&ipc::send(&format!("capture\n{pane}\n{history}\n"))?);
+            out.push_str(&host.send(&format!("capture\n{pane}\n{history}\n"))?);
             Ok(if notes.is_empty() {
                 Outcome::Ok
             } else {
@@ -748,7 +797,7 @@ fn command(
         }
         "display-message" | "display" => {
             let p = parse_flags(name, words, "p", "tF")?;
-            let view = View::load()?;
+            let view = View::load(host)?;
             let pane = view.resolve_pane(p.value('t'))?;
             let fmt = p
                 .value('F')
@@ -762,13 +811,13 @@ fn command(
                 out.push('\n');
             } else if !text.is_empty() {
                 // tmux shows it on the status line; ranma's toasts are that here.
-                ipc::send(&ipc::toast_request(&text, false, None))?;
+                host.send(&ipc::toast_request(&text, false, None))?;
             }
             Ok(Outcome::Ok)
         }
         "list-panes" | "lsp" => {
             let p = parse_flags(name, words, "as", "tF")?;
-            let view = View::load()?;
+            let view = View::load(host)?;
             let ids: Vec<&PaneInfo> = if p.has('a') || p.has('s') {
                 view.panes.iter().collect()
             } else {
@@ -787,7 +836,7 @@ fn command(
         }
         "list-windows" | "lsw" => {
             let p = parse_flags(name, words, "a", "tF")?;
-            let view = View::load()?;
+            let view = View::load(host)?;
             if let Some(t) = p.value('t')
                 && t.trim_start_matches('=') != view.session
             {
@@ -810,7 +859,7 @@ fn command(
         }
         "list-sessions" | "ls" => {
             let p = parse_flags(name, words, "", "F")?;
-            let view = View::load()?;
+            let view = View::load(host)?;
             let fmt = p
                 .value('F')
                 .unwrap_or("#{session_name}: #{session_windows} windows (attached)");
@@ -822,7 +871,7 @@ fn command(
         }
         "has-session" | "has" => {
             let p = parse_flags(name, words, "", "t")?;
-            let view = View::load()?;
+            let view = View::load(host)?;
             match p.value('t').map(|t| t.trim_start_matches('=')) {
                 None => Ok(Outcome::Ok),
                 Some(t) if t.split(':').next() == Some(view.session.as_str()) => Ok(Outcome::Ok),
@@ -831,14 +880,14 @@ fn command(
         }
         "kill-pane" | "killp" => {
             let p = parse_flags(name, words, "", "t")?;
-            let view = View::load()?;
+            let view = View::load(host)?;
             let pane = view.resolve_pane(p.value('t'))?;
-            ipc::send(&ipc::pane_request(pane, &PaneOp::Close))?;
+            host.send(&ipc::pane_request(pane, &PaneOp::Close))?;
             Ok(Outcome::Ok)
         }
         "select-pane" | "selectp" => {
             let p = parse_flags(name, words, "", "tTP")?;
-            let view = View::load()?;
+            let view = View::load(host)?;
             let pane = view.resolve_pane(p.value('t'))?;
             if p.has('P') {
                 notes.push("-P (style) ignored".into());
@@ -846,10 +895,10 @@ fn command(
             match p.value('T') {
                 // tmux's -T names the pane and leaves focus alone.
                 Some(title) => {
-                    ipc::send(&ipc::pane_request(pane, &PaneOp::Rename(title.into())))?;
+                    host.send(&ipc::pane_request(pane, &PaneOp::Rename(title.into())))?;
                 }
                 None if !p.has('P') => {
-                    ipc::send(&ipc::pane_request(pane, &PaneOp::Focus))?;
+                    host.send(&ipc::pane_request(pane, &PaneOp::Focus))?;
                 }
                 None => {}
             }
@@ -931,11 +980,16 @@ fn log(cmd: &[String], outcome: &str, detail: &[String]) {
     else {
         return;
     };
-    let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("tmux-shim.log");
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1 << 20) {
-        let _ = std::fs::rename(&path, dir.join("tmux-shim.log.1"));
-    }
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    append_log(&dir, &log_line(cmd, outcome, detail, secs));
+}
+
+/// The log's line for one call: its words that are flags, a count of the
+/// rest, so a pane's text never reaches the log.
+fn log_line(cmd: &[String], outcome: &str, detail: &[String], secs: u64) -> String {
     let mut words = Vec::new();
     let mut hidden = 0;
     for (i, w) in cmd.iter().enumerate() {
@@ -948,16 +1002,23 @@ fn log(cmd: &[String], outcome: &str, detail: &[String]) {
     if hidden > 0 {
         words.push(format!("<{hidden} not logged>"));
     }
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let line = serde_json::json!({
+    serde_json::json!({
         "time": secs,
         "argv": words,
         "outcome": outcome,
         "detail": detail,
-    });
+    })
+    .to_string()
+}
+
+/// Append a line to `dir/tmux-shim.log`, private to the user, moving a log
+/// past 1 MiB aside to `.1` first so it never grows without end.
+fn append_log(dir: &Path, line: &str) {
+    let _ = std::fs::create_dir_all(dir);
+    let path = dir.join("tmux-shim.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1 << 20) {
+        let _ = std::fs::rename(&path, dir.join("tmux-shim.log.1"));
+    }
     use std::os::unix::fs::OpenOptionsExt;
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
@@ -1118,5 +1179,635 @@ mod tests {
         assert_eq!(k("hello"), None);
         assert_eq!(k("q"), None);
         assert_eq!(k("C-"), None);
+    }
+
+    // ---- the commands, against a ranma that answers from a table ----------------
+
+    /// A ranma with the panes of `view()` (plus one in another session), that
+    /// records every request and every log line.
+    struct Fake {
+        caller: Option<PaneId>,
+        panes: Vec<PaneInfo>,
+        sent: Vec<String>,
+        logged: Vec<(Vec<String>, String, Vec<String>)>,
+        /// The id an `open` answers with; the pane is added to `panes`.
+        next_id: PaneId,
+        /// Answered to `capture`.
+        screen: String,
+        /// Every request fails with this, when set.
+        down: Option<String>,
+    }
+
+    fn fake() -> Fake {
+        let mut panes = view().panes;
+        let mut other = info(9, 1, true);
+        other.session = "other".into();
+        panes.push(other);
+        Fake {
+            caller: Some(1),
+            panes,
+            sent: Vec::new(),
+            logged: Vec::new(),
+            next_id: 12,
+            screen: "$ ls\nfile\n".into(),
+            down: None,
+        }
+    }
+
+    impl Host for Fake {
+        fn send(&mut self, request: &str) -> Result<String> {
+            if let Some(e) = &self.down {
+                bail!("{e}");
+            }
+            self.sent.push(request.to_string());
+            Ok(match request.lines().next().unwrap_or("") {
+                "panes" => serde_json::to_string(&self.panes).unwrap(),
+                "open" => {
+                    let id = self.next_id;
+                    self.panes.push(info(id, 1, false));
+                    format!("{id}\n")
+                }
+                "capture" => self.screen.clone(),
+                _ => String::new(),
+            })
+        }
+        fn caller(&self) -> Result<PaneId> {
+            self.caller.context("no pane")
+        }
+        fn env(&self) -> Vec<(String, String)> {
+            vec![("CLAUDE_CONFIG_DIR".into(), "/p".into())]
+        }
+        fn log(&mut self, cmd: &[String], outcome: &str, detail: &[String]) {
+            self.logged
+                .push((cmd.to_vec(), outcome.to_string(), detail.to_vec()));
+        }
+    }
+
+    impl Fake {
+        /// The requests after the `panes` reads.
+        fn actions(&self) -> Vec<&str> {
+            self.sent
+                .iter()
+                .map(String::as_str)
+                .filter(|r| *r != "panes\n")
+                .collect()
+        }
+    }
+
+    fn call(f: &mut Fake, args: &[&str]) -> Result<String> {
+        run_inner(&w(args), f)
+    }
+
+    #[test]
+    fn version_answers_without_ranma_and_a_bare_call_is_refused() {
+        let mut f = fake();
+        f.down = Some("no ranma".into());
+        assert_eq!(call(&mut f, &["-V"]).unwrap(), format!("tmux {VERSION}\n"));
+        let e = call(&mut f, &["-2"]).unwrap_err();
+        assert!(format!("{e:#}").contains("does not start sessions"), "{e}");
+        assert_eq!(f.logged.len(), 1);
+        assert_eq!(f.logged[0].1, "refused");
+    }
+
+    #[test]
+    fn split_window_opens_beside_its_target_with_the_callers_environment() {
+        // What Claude Code sends for a teammate, and the id it reads back.
+        let mut f = fake();
+        let out = call(
+            &mut f,
+            &[
+                "split-window",
+                "-d",
+                "-t",
+                "%4",
+                "-h",
+                "-c",
+                "/w",
+                "-P",
+                "-F",
+                "#{pane_id}",
+                "--",
+                "claude",
+                "--team",
+            ],
+        )
+        .unwrap();
+        assert_eq!(out, "%12\n");
+        let expect = ipc::open_request(&OpenSpec {
+            beside: Some((4, crate::action::Dir::Right)),
+            background: true,
+            cwd: Some("/w".into()),
+            command: Some("'claude' '--team'".into()),
+            env: vec![("CLAUDE_CONFIG_DIR".into(), "/p".into())],
+            ..Default::default()
+        });
+        assert_eq!(f.actions(), vec![expect.as_str()]);
+        // A size is left to the layout, which is logged as partial.
+        assert!(f.logged.is_empty(), "{:?}", f.logged);
+    }
+
+    #[test]
+    fn split_window_sides_follow_h_and_b() {
+        for (flags, side) in [
+            (&["-h"][..], "right"),
+            (&["-h", "-b"][..], "left"),
+            (&[][..], "down"),
+            (&["-b"][..], "up"),
+        ] {
+            let mut f = fake();
+            let mut args = vec!["splitw"];
+            args.extend_from_slice(flags);
+            assert_eq!(call(&mut f, &args).unwrap(), "", "{flags:?}");
+            assert!(
+                f.actions()[0].contains(&format!("beside=1 {side}\n")),
+                "{flags:?}: {}",
+                f.actions()[0]
+            );
+            assert!(!f.actions()[0].contains("background="), "{flags:?}");
+        }
+    }
+
+    #[test]
+    fn split_window_default_print_format_and_what_it_refuses() {
+        let mut f = fake();
+        assert_eq!(call(&mut f, &["split-window", "-P"]).unwrap(), "main:1.2\n");
+        let mut f = fake();
+        call(&mut f, &["split-window", "-l", "30%"]).unwrap();
+        assert_eq!(f.logged.len(), 1);
+        assert_eq!(f.logged[0].1, "partial");
+        assert!(f.logged[0].2[0].contains("size"), "{:?}", f.logged);
+        for flag in ["-f", "-I", "-Z", "-eX=1"] {
+            let mut f = fake();
+            let e = call(&mut f, &["split-window", flag]).unwrap_err();
+            assert!(format!("{e:#}").contains("not supported"), "{flag}: {e}");
+            assert!(f.sent.is_empty(), "{flag}: nothing is sent");
+            assert_eq!(f.logged[0].1, "error");
+        }
+        // An answer that is not an id is an error, not a pane %0.
+        let mut f = fake();
+        f.next_id = 12;
+        struct Garbled(Fake);
+        impl Host for Garbled {
+            fn send(&mut self, r: &str) -> Result<String> {
+                let a = self.0.send(r)?;
+                Ok(if r.starts_with("open") {
+                    "what\n".into()
+                } else {
+                    a
+                })
+            }
+            fn caller(&self) -> Result<PaneId> {
+                self.0.caller()
+            }
+            fn env(&self) -> Vec<(String, String)> {
+                Vec::new()
+            }
+            fn log(&mut self, c: &[String], o: &str, d: &[String]) {
+                self.0.log(c, o, d)
+            }
+        }
+        let e = run_inner(&w(&["split-window"]), &mut Garbled(f)).unwrap_err();
+        assert!(format!("{e:#}").contains("new pane's id"), "{e:#}");
+    }
+
+    #[test]
+    fn respawn_pane_needs_k_and_replaces_the_process() {
+        let mut f = fake();
+        let e = call(&mut f, &["respawn-pane", "-t", "%4"]).unwrap_err();
+        assert!(format!("{e:#}").contains("needs -k"), "{e}");
+        let e = call(&mut f, &["respawnp", "-k", "-e", "A=1"]).unwrap_err();
+        assert!(format!("{e:#}").contains("-e"), "{e}");
+        assert!(f.actions().is_empty());
+        call(&mut f, &["respawnp", "-k", "-t", "%4", "-c", "/w", "top"]).unwrap();
+        let expect = ipc::pane_request(
+            4,
+            &PaneOp::Respawn {
+                env: vec![("CLAUDE_CONFIG_DIR".into(), "/p".into())],
+                command: Some("top".into()),
+                cwd: Some("/w".into()),
+            },
+        );
+        assert_eq!(f.actions(), vec![expect.as_str()]);
+    }
+
+    #[test]
+    fn send_keys_sends_key_names_as_keys_and_the_rest_as_text() {
+        let mut f = fake();
+        call(
+            &mut f,
+            &["send-keys", "-t", "%4", "echo hi", "Enter", "C-c"],
+        )
+        .unwrap();
+        let key = |k: &str| SendInput::Keys(vec![k.parse().unwrap()]);
+        assert_eq!(
+            f.actions(),
+            vec![
+                ipc::send_request(4, &SendInput::Text("echo hi".into())).as_str(),
+                ipc::send_request(4, &key("return")).as_str(),
+                ipc::send_request(4, &key("ctrl+c")).as_str(),
+            ]
+        );
+        // -l: every word literally, key names too.
+        let mut f = fake();
+        call(&mut f, &["send", "-l", "Enter"]).unwrap();
+        assert_eq!(
+            f.actions(),
+            vec![ipc::send_request(1, &SendInput::Text("Enter".into())).as_str()]
+        );
+    }
+
+    #[test]
+    fn capture_pane_prints_the_screen_and_reads_its_start_line() {
+        let mut f = fake();
+        assert_eq!(
+            call(&mut f, &["capture-pane", "-p", "-t", "%4"]).unwrap(),
+            "$ ls\nfile\n"
+        );
+        assert_eq!(f.actions(), vec!["capture\n4\n0\n"]);
+        assert!(f.logged.is_empty());
+        for (start, history) in [("-", 1_000_000), ("-200", 200), ("0", 0)] {
+            let mut f = fake();
+            call(&mut f, &["capturep", "-p", "-S", start]).unwrap();
+            assert_eq!(
+                f.actions(),
+                vec![format!("capture\n1\n{history}\n").as_str()]
+            );
+        }
+        // What it does not honour is done anyway, and logged as partial.
+        let mut f = fake();
+        call(&mut f, &["capturep", "-pJ", "-S", "5", "-E", "10"]).unwrap();
+        assert_eq!(f.actions(), vec!["capture\n1\n0\n"]);
+        assert_eq!(f.logged.len(), 1);
+        assert_eq!(f.logged[0].1, "partial");
+        assert_eq!(f.logged[0].2.len(), 3, "{:?}", f.logged[0].2);
+        // No buffers, and a start that is not a line.
+        let mut f = fake();
+        assert!(
+            call(&mut f, &["capture-pane"])
+                .unwrap_err()
+                .to_string()
+                .contains("paste buffers")
+        );
+        let e = call(&mut f, &["capture-pane", "-p", "-S", "top"]).unwrap_err();
+        assert!(format!("{e:#}").contains("not a line"), "{e}");
+        assert!(f.actions().is_empty());
+    }
+
+    #[test]
+    fn display_message_prints_with_p_and_toasts_without() {
+        let mut f = fake();
+        let out = call(
+            &mut f,
+            &["display-message", "-p", "-t", "%7", "#{window_index} #{x}"],
+        )
+        .unwrap();
+        assert_eq!(out, "3 \n");
+        assert_eq!(f.logged.len(), 1, "an unknown variable is logged");
+        assert_eq!(f.logged[0].1, "partial");
+        assert_eq!(f.logged[0].2, vec!["unknown format variable x".to_string()]);
+        // -F wins over the arguments.
+        let mut f = fake();
+        assert_eq!(
+            call(&mut f, &["display", "-p", "-F", "#D", "ignored"]).unwrap(),
+            "%1\n"
+        );
+        let mut f = fake();
+        assert_eq!(
+            call(&mut f, &["display", "hello", "#{pane_id}"]).unwrap(),
+            ""
+        );
+        assert_eq!(
+            f.actions(),
+            vec![ipc::toast_request("hello %1", false, None).as_str()]
+        );
+        // An empty message shows nothing.
+        let mut f = fake();
+        call(&mut f, &["display", ""]).unwrap();
+        assert!(f.actions().is_empty());
+    }
+
+    #[test]
+    fn list_panes_lists_a_window_or_the_whole_session() {
+        let mut f = fake();
+        assert_eq!(
+            call(&mut f, &["list-panes"]).unwrap(),
+            "0: [80x24] %1 (active)\n1: [80x24] %4\n"
+        );
+        assert_eq!(
+            call(&mut f, &["lsp", "-t", "@3", "-F", "#D"]).unwrap(),
+            "%7\n"
+        );
+        // -a and -s: the session, never another one (%9 is in `other`).
+        assert_eq!(
+            call(&mut f, &["lsp", "-a", "-F", "#D"]).unwrap(),
+            "%1\n%4\n%7\n"
+        );
+        assert_eq!(
+            call(&mut f, &["lsp", "-s", "-F", "#D"]).unwrap(),
+            "%1\n%4\n%7\n"
+        );
+        assert!(call(&mut f, &["lsp", "-t", "@5"]).is_err());
+    }
+
+    #[test]
+    fn list_windows_and_sessions_show_only_the_callers_session() {
+        let mut f = fake();
+        assert_eq!(
+            call(&mut f, &["list-windows"]).unwrap(),
+            "1: zsh* (2 panes)\n3: zsh (1 panes)\n"
+        );
+        assert_eq!(
+            call(&mut f, &["lsw", "-t", "=main", "-F", "#{window_id}"]).unwrap(),
+            "@1\n@3\n"
+        );
+        let e = call(&mut f, &["lsw", "-t", "other"]).unwrap_err();
+        assert!(
+            format!("{e:#}").contains("can't find session: other"),
+            "{e}"
+        );
+        assert_eq!(
+            call(&mut f, &["ls"]).unwrap(),
+            "main: 2 windows (attached)\n"
+        );
+        assert_eq!(
+            call(&mut f, &["list-sessions", "-F", "#S"]).unwrap(),
+            "main\n"
+        );
+    }
+
+    #[test]
+    fn has_session_knows_only_the_callers() {
+        let mut f = fake();
+        assert_eq!(call(&mut f, &["has-session"]).unwrap(), "");
+        assert_eq!(call(&mut f, &["has", "-t", "=main"]).unwrap(), "");
+        assert_eq!(call(&mut f, &["has", "-t", "main:1"]).unwrap(), "");
+        let e = call(&mut f, &["has", "-t", "other"]).unwrap_err();
+        assert_eq!(format!("{e:#}"), "has: can't find session: other");
+    }
+
+    #[test]
+    fn kill_and_select_pane_act_on_their_target() {
+        let mut f = fake();
+        call(&mut f, &["kill-pane", "-t", "%4"]).unwrap();
+        call(&mut f, &["selectp", "-t", ":1.1"]).unwrap();
+        call(&mut f, &["select-pane", "-t", "%7", "-T", "lead"]).unwrap();
+        assert_eq!(
+            f.actions(),
+            vec![
+                ipc::pane_request(4, &PaneOp::Close).as_str(),
+                ipc::pane_request(4, &PaneOp::Focus).as_str(),
+                // -T names it and leaves focus where it was.
+                ipc::pane_request(7, &PaneOp::Rename("lead".into())).as_str(),
+            ]
+        );
+        assert!(f.logged.is_empty());
+        // -P alone (a style) changes nothing, and says so.
+        let mut f = fake();
+        call(&mut f, &["select-pane", "-P", "bg=red"]).unwrap();
+        assert!(f.actions().is_empty());
+        assert_eq!(f.logged[0].1, "partial");
+        assert!(
+            call(&mut fake(), &["kill-pane", "-t", "%9"]).is_err(),
+            "another session's pane"
+        );
+    }
+
+    #[test]
+    fn layout_and_options_are_accepted_and_logged_as_ignored() {
+        let mut f = fake();
+        call(
+            &mut f,
+            &["select-layout", "tiled", ";", "set", "-g", "mouse", "on"],
+        )
+        .unwrap();
+        assert!(f.sent.is_empty(), "ranma owns the layout");
+        let outcomes: Vec<&str> = f.logged.iter().map(|l| l.1.as_str()).collect();
+        assert_eq!(outcomes, vec!["ignored", "ignored"]);
+    }
+
+    #[test]
+    fn session_commands_and_unknown_ones_fail_naming_themselves() {
+        for cmd in ["new-session", "attach", "kill-server", "detach"] {
+            let mut f = fake();
+            let e = call(&mut f, &[cmd]).unwrap_err();
+            assert!(format!("{e:#}").starts_with(cmd), "{e}");
+            assert_eq!(f.logged[0].1, "error");
+        }
+        let e = call(&mut fake(), &["break-pane"]).unwrap_err();
+        assert_eq!(format!("{e:#}"), "unknown command: break-pane");
+        // An error from inside a command is given its name.
+        let e = call(&mut fake(), &["kill-pane", "-t", "%99"]).unwrap_err();
+        assert_eq!(format!("{e:#}"), "kill-pane: can't find pane: %99");
+    }
+
+    #[test]
+    fn a_failing_command_stops_the_ones_after_it() {
+        let mut f = fake();
+        let r = call(
+            &mut f,
+            &["kill-pane", "-t", "%99", ";", "kill-pane", "-t", "%4"],
+        );
+        assert!(r.is_err());
+        assert!(f.actions().is_empty(), "{:?}", f.actions());
+        // Output of every command is joined, in order.
+        let mut f = fake();
+        let out = call(&mut f, &["display", "-p", "a", ";", "display", "-p", "b"]).unwrap();
+        assert_eq!(out, "a\nb\n");
+    }
+
+    #[test]
+    fn without_a_pane_or_a_ranma_nothing_is_done() {
+        let mut f = fake();
+        f.caller = None;
+        assert!(call(&mut f, &["list-panes"]).is_err());
+        let mut f = fake();
+        f.caller = Some(42);
+        let e = call(&mut f, &["list-panes"]).unwrap_err();
+        assert!(format!("{e:#}").contains("can't find pane: %42"), "{e:#}");
+        let mut f = fake();
+        f.down = Some("connecting to ranma".into());
+        let e = call(&mut f, &["kill-pane"]).unwrap_err();
+        assert!(format!("{e:#}").contains("connecting to ranma"), "{e:#}");
+    }
+
+    // ---- routing, environment, the log ------------------------------------------
+
+    #[test]
+    fn a_call_is_ours_only_when_its_socket_names_this_ranma() {
+        let ours = Some("/run/ranma/s");
+        let tmux = "/run/ranma/s,123,0";
+        assert!(is_for_us(&w(&["ls"]), ours, tmux));
+        assert!(is_for_us(
+            &w(&["-S", "/run/ranma/s", "ls"]),
+            ours,
+            "/tmp/tmux-1000/default,1,0"
+        ));
+        // A real tmux's server, by TMUX, -S or -L.
+        assert!(!is_for_us(&w(&["ls"]), ours, "/tmp/tmux-1000/default,1,0"));
+        assert!(!is_for_us(&w(&["-S", "/tmp/x", "ls"]), ours, tmux));
+        assert!(!is_for_us(&w(&["-L", "work", "ls"]), ours, tmux));
+        // Outside ranma, nothing is ours, an empty socket included.
+        assert!(!is_for_us(&w(&["ls"]), None, tmux));
+        assert!(!is_for_us(&w(&["ls"]), Some(""), ","));
+    }
+
+    #[test]
+    fn the_caller_is_tmux_pane_first_then_ranma_pane() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
+        assert_eq!(
+            pane_from(env(&[("TMUX_PANE", "%5"), ("RANMA_PANE", "2")])).unwrap(),
+            5
+        );
+        assert_eq!(pane_from(env(&[("RANMA_PANE", "2")])).unwrap(), 2);
+        // A TMUX_PANE that is not `%N` falls through.
+        assert_eq!(
+            pane_from(env(&[("TMUX_PANE", "5"), ("RANMA_PANE", "2")])).unwrap(),
+            2
+        );
+        assert!(pane_from(env(&[])).is_err());
+    }
+
+    #[test]
+    fn a_new_pane_gets_the_callers_world_without_its_per_pane_variables() {
+        use std::ffi::OsString;
+        let vars = [
+            ("CLAUDE_CONFIG_DIR", "/p"),
+            ("PATH", "/shim:/usr/bin"),
+            ("TMUX", "/s,1,0"),
+            ("TMUX_PANE", "%1"),
+            ("RANMA_PANE", "1"),
+            ("PWD", "/x"),
+            ("LINES", "24"),
+            ("COLUMNS", "80"),
+            ("TERM", "xterm"),
+        ]
+        .map(|(k, v)| (OsString::from(k), OsString::from(v)));
+        let got: Vec<String> = pane_env(vars.into_iter())
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(got, vec!["CLAUDE_CONFIG_DIR", "PATH", "TMUX"]);
+    }
+
+    #[test]
+    fn the_log_keeps_flags_and_counts_the_text() {
+        let line = log_line(
+            &w(&[
+                "send-keys",
+                "-t",
+                "%1",
+                "rm -rf secret",
+                "Enter",
+                "--long-option",
+            ]),
+            "partial",
+            &w(&["why"]),
+            7,
+        );
+        let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(v["time"], 7);
+        assert_eq!(v["outcome"], "partial");
+        assert_eq!(v["detail"], serde_json::json!(["why"]));
+        assert_eq!(
+            v["argv"],
+            serde_json::json!(["send-keys", "-t", "<4 not logged>"])
+        );
+        assert!(!line.contains("secret"));
+        let bare = log_line(&w(&["ls"]), "error", &[], 0);
+        assert!(!bare.contains("not logged"), "{bare}");
+    }
+
+    #[test]
+    fn the_log_appends_privately_and_rotates_past_a_mebibyte() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ranma-tmux-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("tmux-shim.log");
+        append_log(&dir, "one");
+        append_log(&dir, "two");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\ntwo\n");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        std::fs::write(&path, vec![b'x'; (1 << 20) + 1]).unwrap();
+        append_log(&dir, "three");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "three\n");
+        assert_eq!(
+            std::fs::metadata(dir.join("tmux-shim.log.1"))
+                .unwrap()
+                .len(),
+            (1 << 20) + 1
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn more_targets_and_formats() {
+        let v = view();
+        // `=` pins an exact name, a session alone is its current window.
+        assert_eq!(v.resolve_window(Some("=main:3")).unwrap(), 3);
+        assert_eq!(v.resolve_window(Some("main:")).unwrap(), 1);
+        assert_eq!(v.resolve_window(Some("3")).unwrap(), 3);
+        assert_eq!(v.resolve_window(None).unwrap(), 1);
+        assert_eq!(v.resolve_pane(Some("")).unwrap(), 1);
+        assert_eq!(v.resolve_pane(Some("main:3")).unwrap(), 7);
+        assert!(v.resolve_pane(Some("%x")).is_err());
+        assert!(v.resolve_window(Some("main:x")).is_err());
+        // A window with no focused pane means its first.
+        let mut v = view();
+        v.panes[2].focused = false;
+        assert_eq!(v.resolve_pane(Some("@3")).unwrap(), 7);
+        let p = v.pane(7).unwrap().clone();
+        let mut u = Vec::new();
+        let f = |fmt: &str, u: &mut Vec<String>| format_pane(&v, &p, fmt, u);
+        assert_eq!(
+            f("#{window_name}", &mut u),
+            "ranma",
+            "no name, no focused program"
+        );
+        assert_eq!(
+            f(
+                "#{pane_current_path}|#{pane_current_command}|#{pane_pid}|#T|#F|#{session_windows}",
+                &mut u
+            ),
+            "/tmp|zsh|107|t7||2"
+        );
+        assert_eq!(
+            f("#{window_width}x#{client_height} #{version}", &mut u),
+            format!("80x24 {VERSION}")
+        );
+        assert_eq!(
+            f("#{pane_dead}#{pane_in_mode}#{session_attached}", &mut u),
+            "001"
+        );
+        // `#` before anything else is kept, and so is a trailing one.
+        assert_eq!(f("#x #", &mut u), "#x #");
+        assert_eq!(f("#{?#{==:#{pane_id},%7},me,you}", &mut u), "me");
+        assert_eq!(f("#{?pane_active,a}", &mut u), "", "no else is nothing");
+        assert!(u.is_empty(), "{u:?}");
+        // A named workspace is the window's name.
+        let mut p = p.clone();
+        p.workspace_name = Some("agents".into());
+        assert_eq!(format_pane(&v, &p, "#W", &mut u), "agents");
+    }
+
+    #[test]
+    fn more_key_names() {
+        let k = |s: &str| tmux_key(s).map(|c| c.to_string());
+        assert_eq!(k("S-Tab"), Some("shift+tab".into()));
+        assert_eq!(k("PPage"), Some("pageup".into()));
+        assert_eq!(k("NPage"), Some("pagedown".into()));
+        assert_eq!(k("DC"), Some("delete".into()));
+        assert_eq!(k("C-F12"), Some("ctrl+f12".into()));
+        for name in ["Escape", "Space", "Up", "Down", "Right", "Home", "End"] {
+            assert!(k(name).is_some(), "{name}");
+        }
+        assert_eq!(k("Fx"), None);
     }
 }

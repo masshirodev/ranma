@@ -62,9 +62,9 @@ fi
 if [ -n "$SKIP_TESTS" ]; then
 	skip "unit tests + coverage"
 else
-	step "unit tests + coverage (80% floor)"
-	if ! cargo llvm-cov --workspace --quiet --fail-under-lines 80 --fail-under-functions 80; then
-		fail "a test failed or coverage fell below 80% (cargo install cargo-llvm-cov if it is missing)"
+	step "unit tests + coverage (83% floor)"
+	if ! cargo llvm-cov --workspace --quiet --fail-under-lines 83 --fail-under-functions 83; then
+		fail "a test failed or coverage fell below 83% (cargo install cargo-llvm-cov if it is missing)"
 		exit 1
 	fi
 	ok "unit tests passed above the floor"
