@@ -2255,6 +2255,70 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Each optional role falls back to the one its doc names, so a theme
+    /// that predates it looks as it did; and once set, it wins.
+    #[test]
+    fn optional_roles_fall_back_to_the_role_they_name() {
+        // Every role a colour of its own, so a wrong fallback shows.
+        let mut j = serde_json::to_value(load("default", &[]).unwrap().colors).unwrap();
+        for (i, v) in j.as_object_mut().unwrap().values_mut().enumerate() {
+            *v = if v.is_null() {
+                serde_json::Value::Null
+            } else {
+                serde_json::json!(i)
+            };
+        }
+        let c: Colors = serde_json::from_value(j.clone()).unwrap();
+        let role = |k: &str| -> Color { serde_json::from_value(j[k].clone()).unwrap() };
+        type Get = fn(&Colors) -> Color;
+        let table: [(&str, Get, &str); 17] = [
+            ("picker_fg", Colors::picker_fg, "toast_fg"),
+            ("picker_bg", Colors::picker_bg, "toast_bg"),
+            ("picker_border", Colors::picker_border, "bar_dim"),
+            ("picker_dim", Colors::picker_dim, "bar_dim"),
+            ("picker_accent", Colors::picker_accent, "picker_selected_bg"),
+            ("picker_error", Colors::picker_error, "bar_urgent"),
+            ("background_fg", Colors::background_fg, "bar_dim"),
+            ("ws_activity", Colors::ws_activity, "bar_accent"),
+            ("toolbar_bg", Colors::toolbar_bg, "bar_bg"),
+            ("button_fg", Colors::button_fg, "tab_inactive_fg"),
+            ("button_bg", Colors::button_bg, "tab_inactive_bg"),
+            // Pressed is the face reversed, through the face's own fallback.
+            (
+                "button_pressed_fg",
+                Colors::button_pressed_fg,
+                "tab_inactive_bg",
+            ),
+            (
+                "button_pressed_bg",
+                Colors::button_pressed_bg,
+                "tab_inactive_fg",
+            ),
+            (
+                "button_active_fg",
+                Colors::button_active_fg,
+                "tab_active_fg",
+            ),
+            (
+                "button_active_bg",
+                Colors::button_active_bg,
+                "tab_active_bg",
+            ),
+            ("button_latched_fg", Colors::button_latched_fg, "mode_fg"),
+            ("button_latched_bg", Colors::button_latched_bg, "mode_bg"),
+        ];
+        for (key, get, fallback) in table {
+            assert!(j[key].is_null(), "{key} is unset in the default theme");
+            assert_eq!(get(&c), role(fallback), "{key} falls back to {fallback}");
+            let mut set = j.clone();
+            set[key] = serde_json::json!("#010203");
+            let c: Colors = serde_json::from_value(set).unwrap();
+            assert_eq!(get(&c), Color::Rgb(1, 2, 3), "{key}, set, is its own");
+        }
+        // A disabled label is dim unless the theme says otherwise.
+        assert_eq!(c.button_disabled_fg(), role("bar_dim"));
+    }
+
     #[test]
     fn builtin_default_loads() {
         let t = load("default", &[]).unwrap();
