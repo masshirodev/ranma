@@ -137,11 +137,13 @@ impl Toasts {
     }
 
     /// A toast that stays until it is changed or dismissed (a job's
-    /// progress): its id, for `set`.
+    /// progress): its id, for `set`. Blank text pushes nothing and gets 0,
+    /// an id no toast has, so a `set` on it fails and the caller pushes again
+    /// rather than rewriting the toast pushed before.
     pub fn push_sticky(&mut self, text: impl Into<String>, now: Instant) -> u64 {
         // A day stands in for "until changed": the job changes it long before.
-        self.push(text, Level::Normal, Duration::from_secs(86_400), now);
-        self.next_id
+        self.push(text, Level::Normal, Duration::from_secs(86_400), now)
+            .unwrap_or(0)
     }
 
     /// Change a toast in place: its text, its level, and how long it has
@@ -417,6 +419,42 @@ mod tests {
         assert_eq!(t.layout(SCREEN, 0).len(), 1);
         assert!(t.expire(now + Duration::from_secs(6)));
         assert!(t.is_empty());
+    }
+
+    #[test]
+    fn a_sticky_toast_stays_until_it_is_changed() {
+        let now = Instant::now();
+        let mut t = Toasts::default();
+        let id = t.push_sticky("updating", now);
+        assert_eq!(id, t.last_id());
+        assert!(
+            !t.expire(now + Duration::from_secs(3600)),
+            "an hour on, still there"
+        );
+        // `set` rewrites it in place and gives it a new deadline from now.
+        let later = now + Duration::from_secs(10);
+        assert!(t.set(id, "updated", Level::Urgent, Duration::from_secs(2), later));
+        let shown = t.layout(SCREEN, 0);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].0.text, "updated");
+        assert_eq!(shown[0].0.level, Level::Urgent);
+        assert_eq!(t.next_expiry(), Some(later + Duration::from_secs(2)));
+        assert!(t.expire(later + Duration::from_secs(3)));
+        // Gone, `set` says so, and the caller pushes a new one.
+        assert!(!t.set(id, "again", Level::Normal, DEFAULT_TIMEOUT, later));
+    }
+
+    #[test]
+    fn a_blank_sticky_toast_never_takes_over_the_one_before() {
+        let now = Instant::now();
+        let mut t = Toasts::default();
+        let other = t
+            .push("someone else's", Level::Normal, DEFAULT_TIMEOUT, now)
+            .unwrap();
+        let id = t.push_sticky("  ", now);
+        assert_ne!(id, other);
+        assert!(!t.set(id, "progress", Level::Normal, DEFAULT_TIMEOUT, now));
+        assert_eq!(t.layout(SCREEN, 0)[0].0.text, "someone else's");
     }
 
     #[test]
