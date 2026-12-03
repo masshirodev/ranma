@@ -6428,6 +6428,68 @@ mod tests {
         assert!(err.contains("nope"), "{err}");
     }
 
+    /// Every strict refusal names what it refused and who refused it, so a
+    /// typo in a config is found from the message alone.
+    #[test]
+    fn refusals_name_the_offender() {
+        for (src, needles) in [
+            (
+                "ranma.set { layout = 'spiral' }",
+                &["unknown layout `spiral`"][..],
+            ),
+            ("ranma.set { leader = 'ctrl+qq' }", &["leader `ctrl+qq`"]),
+            (
+                "ranma.set { outer_leader = 'hyper+x' }",
+                &["outer_leader `hyper+x`"],
+            ),
+            ("ranma.unbind('ctlr+q')", &["ranma.unbind: key `ctlr+q`"]),
+            (
+                "ranma.unbind('ctlr+q', { mode = 'copy' })",
+                &["ranma.unbind: key `ctlr+q`"],
+            ),
+            (
+                "ranma.mouse('triple@pane', 'close_pane')",
+                &["ranma.mouse:", "triple"],
+            ),
+            (
+                "ranma.mouse('double@border', 'fly')",
+                &["ranma.mouse: `fly`"],
+            ),
+            ("ranma.json.encode(function() end)", &["ranma.json.encode"]),
+            (
+                "ranma.toolbar('t', { position = 'left', buttons = {} })",
+                &["ranma.toolbar(\"t\")", "top, bottom or beside"],
+            ),
+            (
+                "ranma.toolbar('t', { size = 'huge', buttons = {} })",
+                &["ranma.toolbar(\"t\")", "normal or large"],
+            ),
+            (
+                "ranma.toolbar('t', { show = true })",
+                &["`buttons` is required"],
+            ),
+        ] {
+            let err = format!("{:#}", with_user(src).unwrap_err());
+            for n in needles {
+                assert!(err.contains(n), "{src}: {n:?} not in {err}");
+            }
+        }
+    }
+
+    /// Declared again, a toolbar is replaced, and whether it shows is the
+    /// later word's.
+    #[test]
+    fn a_toolbar_declared_again_replaces_the_first() {
+        let cfg = with_user(
+            r#"ranma.toolbar("t", { show = true, buttons = { { "+", "new_pane" } } })
+               ranma.toolbar("t", { buttons = { { "x", "close_pane" }, { "+", "new_pane" } } })"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.toolbars.len(), 1);
+        assert_eq!(cfg.toolbars[0].0, "t");
+        assert!(cfg.toolbars_shown.is_empty(), "{:?}", cfg.toolbars_shown);
+    }
+
     #[test]
     fn global_binds_are_separate_and_alt_arrows_are_default() {
         let cfg = load_from(None, None, None).unwrap();
