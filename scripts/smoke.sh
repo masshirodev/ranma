@@ -27,6 +27,30 @@ wait_count() { # pattern, count
   done
   return 1
 }
+# Until a check holds, read every quarter second for up to TRIES tries. A
+# step that reads the screen once after a fixed sleep fails when the box is
+# busy enough that the frame comes later than the sleep (cards c454, c478);
+# this waits for the frame and fails only when it never comes. A check that
+# something does NOT happen keeps its sleep: there is nothing to wait for.
+poll() { # tries, command...
+  local n=$1
+  shift
+  for _ in $(seq 1 "$n"); do "$@" && return 0; sleep 0.25; done
+  return 1
+}
+# Whether the output of FUNC (screen, bar, a session's capture) matches;
+# the rest are grep's arguments. `hides` is the opposite, to wait for a
+# thing to go.
+# Captured, then matched: not piped into `grep -q` (see `ours` for why).
+shows() {
+  local f=$1 out
+  shift
+  out=$("$f" 2>/dev/null) || true
+  grep -q "$@" <<<"$out"
+}
+hides() { ! shows "$@"; }
+# Whether tmux's buffer (where OSC 52 from ranma lands) holds exactly TEXT.
+buffer_is() { [ "$(T show-buffer 2>/dev/null)" = "$1" ]; }
 
 # An empty config dir: the smoke test checks the defaults, not the user's config.
 CFG=$(mktemp -d)
@@ -79,20 +103,64 @@ ranma_pids() {
     [ "$c" = ranma ] && echo "$p"
   done
 }
-# The server process of this test (the client is a separate, thinner process).
-server_pid() {
-  for p in $(ranma_pids); do
-    if proc_cmd "$p" | grep -q ' server ' &&
-      proc_env "$p" | grep -qx "XDG_RUNTIME_DIR=$RT"; then
-      echo "$p"
-    fi
-  done | tail -1
+proc_ppid() {
+  if [ -r "/proc/$1/stat" ]; then
+    local s
+    read -r s 2>/dev/null <"/proc/$1/stat" || return 0
+    s=${s##*) } # past the name, which may hold spaces or parentheses
+    set -- $s
+    echo "$2"
+  else
+    ps -o ppid= -p "$1" 2>/dev/null | tr -d ' '
+  fi
+}
+# Whether process PID is one of this test's ranmas. Read into a variable and
+# matched there, never piped into `grep -q`: grep quits at the first match, and
+# under pipefail the writer still writing (tr, whose environment comes in 8 KB
+# pieces, more than one for most) is killed by SIGPIPE and the match reads as a
+# miss. With every core busy, 22 calls in 300 found no server (card c478).
+ours() { # PID
+  local e
+  e=$(proc_env "$1" 2>/dev/null) || return 1
+  grep -qx "XDG_RUNTIME_DIR=$RT" <<<"$e"
+}
+# Whether process PID is the server NAME, by its arguments: `server --name
+# NAME`, followed by nothing or by the `--resume` an upgrade adds. Not any
+# ranma whose command holds " server ": a client is a different process, and
+# so is the next server along (`attach 2`, a nested ranma's).
+is_server() { # PID NAME
+  local c
+  c=$(proc_cmd "$1" 2>/dev/null) || return 1
+  case " $c " in *" server --name $2 "*) ;; *) return 1 ;; esac
+  ours "$1"
+}
+# The process of server NAME (default 1) of this test. Its child between fork
+# and exec (a shell or a bar command starting) has its parent's name, command
+# and environment, and a higher pid: it is told apart by its parent being the
+# server. Nothing printed unless exactly one process is the server, polled for
+# up to five seconds so a process in passing does not decide it.
+server_pid() { # [NAME]
+  local name=${1:-1} p found
+  for _ in $(seq 1 20); do
+    found=()
+    for p in $(ranma_pids); do
+      is_server "$p" "$name" || continue
+      is_server "$(proc_ppid "$p")" "$name" && continue
+      found+=("$p")
+    done
+    [ "${#found[@]}" -eq 1 ] && { echo "${found[0]}"; return 0; }
+    sleep 0.25
+  done
+  return 0
 }
 cleanup() {
   T kill-server 2>/dev/null || true
+  # tmux leaves its socket behind when the server is killed.
+  [ -n "${TSOCK:-}" ] && rm -f "$TSOCK"
   # Servers outlive their terminals by design; the test's must not outlive it.
+  # A server missed here runs on after the test, its runtime dir gone.
   for p in $(ranma_pids); do
-    proc_env "$p" | grep -qx "XDG_RUNTIME_DIR=$RT" && kill "$p"
+    if ours "$p"; then kill "$p" 2>/dev/null || true; fi
   done
   # /tmp is often a tmpfs, so what a run leaves there is memory until reboot.
   rm -rf "$CFG" "$RT" "$CACHE" "$STATE" "$DATA" "${TCONF:-}" "${MCFG:-}" "${PCFG:-}" "${FAKE:-}" "${LAZY:-}"
@@ -103,8 +171,12 @@ trap cleanup EXIT
 # starts and asks for them (setting them after new-session is a race).
 TCONF=$(mktemp)
 echo "set -g window-style 'fg=#cdd6f4,bg=#1e1e2e'" > "$TCONF"
-T -f "$TCONF" new-session -d -s s -x 120 -y 30 \
+# In /, not the checkout: the panes' titles name their directory, and a
+# checkout deep enough (a worktree under ~/projects/worktrees) left the badge
+# step no room on the border, so it failed by where it was run from.
+T -f "$TCONF" new-session -d -s s -x 120 -y 30 -c / \
   "$ENV PS1='$ ' $BIN; echo RANMA_EXIT=\$?; sleep 30"
+TSOCK=$(T display -p '#{socket_path}')
 
 bar() { screen | tail -1; }
 # Let OSC 52 from ranma land in tmux's buffer, so a copy can be read back.
@@ -120,8 +192,8 @@ bar | grep -Eq '[0-9]{2}:[0-9]{2} *$' || fail "no clock module in the bar"
 
 # Split: leader, then t.
 T send-keys -t s C-b t
-sleep 0.5
-[ "$(screen | head -1 | grep -o '╭' | wc -l)" -eq 2 ] || fail "expected two panes side by side"
+side_by_side() { [ "$(screen | head -1 | grep -o '╭' | wc -l)" -eq 2 ]; }
+poll 20 side_by_side || fail "expected two panes side by side"
 
 # A float opens straight into the floating layer: the tiles beside it keep
 # their sizes, from `ranma open --float` and from `ranma.open` alike. In the
@@ -137,24 +209,32 @@ SH
 T send-keys -t s "clear; bash $CFG/float.sh" Enter
 wait_for 'FLOATS_' 24 || fail "the float check did not finish"
 screen | grep -q 'FLOATS_OK' || fail "opening a float resized the tiles: $(screen | grep -o 'FLOATS_BAD.*')"
-for _ in $(seq 1 20); do [ "$(screen | head -1 | grep -o '╭' | wc -l)" -eq 2 ] && ! screen | grep -q 'sleep 3' && break; sleep 0.25; done
+# Until both floats are gone, asked of the server: they carry no title to
+# read off the screen, and one still open lies over the border the drag step
+# presses (which passed only because the steps between took over 3 seconds).
+panes_json() { $ENV RANMA_SOCKET="$RT/ranma/1.sock" "$BIN" panes --json; }
+poll 40 hides panes_json '"floating":true' || fail "the floats did not close when their command ended"
+poll 20 side_by_side || fail "the two tiles did not come back after the floats"
 T send-keys -t s clear Enter; sleep 0.3
 
 # WM mode shows in the bar; Esc and Enter both leave it.
 T send-keys -t s C-b
 wait_for ' WM ' || fail "WM mode indicator missing"
-T send-keys -t s Escape; sleep 0.3
-bar | grep -q ' WM ' && fail "Esc did not leave WM mode"
-T send-keys -t s C-b Enter; sleep 0.3
-bar | grep -q ' WM ' && fail "Enter did not leave WM mode"
+T send-keys -t s Escape
+poll 20 hides bar ' WM ' || fail "Esc did not leave WM mode"
+# WM mode first, or the poll below could pass before the leader was read.
+T send-keys -t s C-b
+wait_for ' WM ' || fail "WM mode indicator missing the second time"
+T send-keys -t s Enter
+poll 20 hides bar ' WM ' || fail "Enter did not leave WM mode"
 
 # The which-key hint: a pause in WM mode shows it on the bar; Esc takes it
 # away with WM mode.
-T send-keys -t s C-b; sleep 1
-screen | grep -q '╭ ctrl+b' || fail "a pause in WM mode did not show the which-key hint"
-screen | grep -q '? all keys' || fail "the hint has no footer"
-T send-keys -t s Escape; sleep 0.3
-screen | grep -q '╭ ctrl+b' && fail "the hint stayed after leaving WM mode"
+T send-keys -t s C-b
+wait_for '╭ ctrl+b' || fail "a pause in WM mode did not show the which-key hint"
+wait_for '? all keys' 8 || fail "the hint has no footer"
+T send-keys -t s Escape
+poll 20 hides screen '╭ ctrl+b' || fail "the hint stayed after leaving WM mode"
 
 # Alt+Left is a global bind: focus moves without the leader. Typing lands left.
 T send-keys -t s M-Left; sleep 0.3
@@ -184,8 +264,7 @@ col=$(( $(printf '%s' "$prefix" | wc -m) + 2 ))
 for e in "0;$col;${row}M" "32;$((col + 5));${row}M" "32;$((col + 10));${row}M" "0;$((col + 10));${row}m"; do
   T send-keys -t s -l $'\e[<'"$e"; sleep 0.1
 done
-sleep 0.3
-[ "$(T show-buffer 2>/dev/null)" = "selectme-ok" ] || fail "mouse selection was not copied ($(T show-buffer 2>/dev/null))"
+poll 20 buffer_is selectme-ok || fail "mouse selection was not copied ($(T show-buffer 2>/dev/null))"
 
 # Typing reaches the focused pane; tabs do not leave stale cells behind.
 T send-keys -t s 'printf "1234567890\n"; printf "ab\tZ\n"' Enter
@@ -193,12 +272,12 @@ wait_for 'ab      Z' || fail "tab rendering or input passthrough"
 
 # Synchronized input (in the x folder): both panes marked, one line typed reaches both; then
 # unmarked, the next line reaches the focused pane only.
-T send-keys -t s C-b x a Left x a Escape; sleep 0.3
-bar | grep -q '⇉ sync 2' || fail "marking two panes did not show in the bar ($(bar))"
+T send-keys -t s C-b x a Left x a Escape
+poll 20 shows bar '⇉ sync 2' || fail "marking two panes did not show in the bar ($(bar))"
 T send-keys -t s 'echo sync''ed-both' Enter
 wait_count '│synced-both' 2 || fail "synchronized input did not reach both panes"
-T send-keys -t s C-b x A Escape; sleep 0.3
-bar | grep -q 'sync' && fail "sync_clear left panes marked"
+T send-keys -t s C-b x A Escape
+poll 20 hides bar 'sync' || fail "sync_clear left panes marked"
 T send-keys -t s 'echo only''-one' Enter
 wait_count '│only-one' 1 || fail "unmarked, typing reached no pane"
 # Then long enough for a second copy to have arrived, were there one.
@@ -207,10 +286,10 @@ sleep 0.5
 T send-keys -t s C-b Right Escape; sleep 0.3
 
 # Workspaces: 2 appears in the bar while current, and goes when left empty.
-T send-keys -t s C-b 2 Escape; sleep 0.3
-bar | grep -Eq ' 1(:[a-z]+)?  2(:[a-z]+)? ' || fail "workspace 2 not shown in the bar"
-T send-keys -t s C-b 1 Escape; sleep 0.3
-bar | grep -q ' 2 ' && fail "empty workspace 2 still in the bar"
+T send-keys -t s C-b 2 Escape
+poll 20 shows bar -E ' 1(:[a-z]+)?  2(:[a-z]+)? ' || fail "workspace 2 not shown in the bar"
+T send-keys -t s C-b 1 Escape
+poll 20 hides bar ' 2 ' || fail "empty workspace 2 still in the bar"
 # Enter, and the keypad's Enter, on an empty workspace open a shell there.
 for enter in Enter KPEnter; do
   T send-keys -t s C-b 3 Escape; sleep 0.3
@@ -354,9 +433,8 @@ ranma.on("config_reload", function() ranma.defer(10, function() ranma.emit("smok
 LUA
 sleep 1
 T send-keys -t s "printf '\\033]133;C\\007\\033]7;file://smokehost/tmp/a%%20b\\007\\033]2;smoke-title\\007\\a'; for i in 1 2 3; do echo burst; done" Enter
-sleep 1.5
 for want in "started " "cwd /tmp/a b host=smokehost" "title" "bell visible=true" "idle" "user 7"; do
-  grep -qF "$want" "$EVLOG" 2>/dev/null || fail "plugin event missing: '$want' (log: $(tr '\n' '|' < "$EVLOG" 2>/dev/null))"
+  poll 20 grep -qF "$want" "$EVLOG" 2>/dev/null || fail "plugin event missing: '$want' (log: $(tr '\n' '|' < "$EVLOG" 2>/dev/null))"
 done
 # `ranma health` names the plugin and its hooks; `ranma lua` evaluates in the
 # running configuration and shows what came back.
@@ -409,24 +487,27 @@ ranma.bind("f7", function()
 end, { global = true })
 LUA
 sleep 1
-T send-keys -t s 'clear; stty size' Enter; sleep 0.3
+T send-keys -t s 'clear; stty size' Enter
+wait_for '^│[0-9][0-9]* [0-9][0-9]*' || fail "stty size printed nothing"
 before=$(screen | grep -oE '^│[0-9]+ [0-9]+' | head -1)
 T send-keys -t s F5
 wait_for '─ agents ─' 8 || fail "a plugin's screen did not open"
 bar | grep -q ' AGENTS ' || fail "the bar does not show the screen's chip ($(bar))"
 T send-keys -t s a
 wait_for 'answered api' 4 || fail "a row key did not reach the plugin"
-T send-keys -t s Escape; sleep 0.3
-screen | grep -q '─ agents ─' && fail "Esc did not close the plugin's screen"
-T send-keys -t s 'clear; stty size' Enter; sleep 0.3
+T send-keys -t s Escape
+poll 20 hides screen '─ agents ─' || fail "Esc did not close the plugin's screen"
+T send-keys -t s 'clear; echo sized; stty size' Enter
+wait_for '^│sized' || fail "stty size printed nothing after the screen closed"
+wait_for '^│[0-9][0-9]* [0-9][0-9]*' || fail "stty size printed nothing after the screen closed"
 [ "$(screen | grep -oE '^│[0-9]+ [0-9]+' | head -1)" = "$before" ] || fail "the pane under a plugin's screen was resized"
 # A tooltip on a link pane:link_at found whole, gone on the next key.
 T send-keys -t s 'echo see https://smoke.example/page here' Enter; sleep 0.3
 T send-keys -t s F7
 wait_for 'smoke-tip' 4 || fail "the tooltip did not show"
 screen | grep -q '│ https://smoke.example/page *│' || fail "the tooltip does not carry the whole link"
-T send-keys -t s ' '; sleep 0.3
-screen | grep -q 'smoke-tip' && fail "a key did not take the tooltip down"
+T send-keys -t s ' '
+poll 20 hides screen 'smoke-tip' || fail "a key did not take the tooltip down"
 T send-keys -t s BSpace
 
 # A watch hears a prompt that appears after it was set.
@@ -458,8 +539,10 @@ wait_for '╭ shimmed' 20 || fail "the tmux shim did not open and name a pane"
 wait_for 'respawned-ok' 12 || fail "respawn-pane did not replace the pane's process"
 # It runs with the environment of the command the shim was started for, and
 # TMUX_PANE names the pane itself.
-screen | grep -q '│from-caller' || fail "the shim's pane did not get its caller's environment"
-screen | grep -q '│%[0-9]' || fail "the shim's pane has no TMUX_PANE of its own"
+# Waited for, not read once: they are printed by two more processes after
+# respawned-ok, which a busy box draws a frame or more later (card c454).
+wait_for '│from-caller' 12 || fail "the shim's pane did not get its caller's environment"
+wait_for '│%[0-9]' 12 || fail "the shim's pane has no TMUX_PANE of its own"
 wait_for 'tmux 3.4' 20 || fail "the shim's pane was not killed, or tmux -V failed"
 screen | grep -q '╭ shimmed' && fail "kill-pane left the shim's pane open"
 
@@ -526,7 +609,8 @@ for _ in $(seq 1 20); do bar | grep -q 'where:far' && break; sleep 0.25; done
 bar | grep -q 'where:far' || fail "the outer bar does not show the inner's module ($(bar))"
 bar | grep -q 'where:desk' && fail "the outer bar shows its own module beside the inner's ($(bar))"
 rm "$CFG/plugin/where.lua"; sleep 0.5
-screen | sed '$d' | grep -q '│ 1[: ]' && fail "the inner ranma still draws its own bar"
+above_bar() { screen | sed '$d'; }
+poll 20 hides above_bar '│ 1[: ]' || fail "the inner ranma still draws its own bar"
 # The terminal window losing focus is not the inner losing the outer's focus:
 # the outer still shows its workspaces, so the inner must not draw its bar
 # over its bottom row too (two bars, one above the other).
@@ -540,8 +624,8 @@ T send-keys -t s -l $'\e[I'; sleep 0.4
 T send-keys -t s C-M-b; sleep 0.3; T send-keys -t s 2; sleep 0.3; T send-keys -t s Escape
 for _ in $(seq 1 20); do bar | grep -Eq ' 1:[a-z]+\[1\] ' && break; sleep 0.25; done
 bar | grep -Eq ' 1:[a-z]+\[1\] ' || fail "a collapsed holder does not count the inner's workspaces ($(bar))"
-T send-keys -t s M-1; sleep 0.6
-bar | grep -q ' \[1' || fail "going back did not expand the holder again ($(bar))"
+T send-keys -t s M-1
+poll 20 shows bar ' \[1' || fail "going back did not expand the holder again ($(bar))"
 # The outer's scratchpad over the inner changes nothing under it: the pane
 # keeps no border (framing it resized the inner) and the inner keeps its focus
 # (told it lost it, the inner drew its own bar). Leaving the scratchpad's shell
@@ -598,8 +682,8 @@ T send-keys -t s exit Enter
 for _ in $(seq 1 20); do bar | grep -q ' \[1' && break; sleep 0.25; done
 bar | grep -q ' \[1' || fail "closing the pane beside it did not give the inner its workspaces back ($(bar))"
 label >/dev/null && fail "the inner ranma alone again still carries the label"
-T send-keys -t s C-b; sleep 0.2; T send-keys -t s DC; sleep 0.3; T send-keys -t s y; sleep 1
-bar | grep -q ' ⧉' && fail "the inner ranma did not quit"
+T send-keys -t s C-b; sleep 0.2; T send-keys -t s DC; sleep 0.3; T send-keys -t s y
+poll 20 hides bar ' ⧉' || fail "the inner ranma did not quit"
 
 # The daemon: a second terminal gets its own server (the first one is shown),
 # detaching and closing the terminal both leave it running, and the next
@@ -609,33 +693,40 @@ sleep 0.3
 # As if over SSH: the title names this host.
 T send-keys -t d "$ENV SSH_CONNECTION='10.0.0.1 1 10.0.0.2 22' $BIN" Enter
 dscreen() { T capture-pane -p -t d; }
-for _ in $(seq 1 40); do dscreen | grep -q '╭' && break; sleep 0.25; done
-T display -p -t d '#{pane_title}' | grep -q "^⧉ ranma@$HOST" ||
-  fail "the title of an SSH client does not name the host ($(T display -p -t d '#{pane_title}'))"
-T send-keys -t d 'echo daemon-marker' Enter; sleep 0.4
-T send-keys -t d C-b d; sleep 0.8
-dscreen | grep -q '\[ranma 2: detached\]' || fail "leader d did not detach server 2 ($(dscreen | tail -3))"
-T send-keys -t d "clear; $ENV $BIN" Enter; sleep 1.5
-dscreen | grep -q 'daemon-marker' || fail "reattaching did not bring back server 2's screen"
+dtitle() { T display -p -t d '#{pane_title}'; }
+poll 40 shows dtitle "^⧉ ranma@$HOST" ||
+  fail "the title of an SSH client does not name the host ($(dtitle))"
+poll 40 shows dscreen -E '[$#] *│$' || fail "server 2's shell showed no prompt ($(dscreen | head -3))"
+T send-keys -t d 'echo daemon-marker' Enter
+# The marker as typed, not only as printed: here the first key typed into
+# server 2 is lost (`cho daemon-marker`), which is not understood yet.
+poll 20 shows dscreen 'daemon-marker' || fail "typing did not reach server 2 ($(dscreen | head -3))"
+T send-keys -t d C-b d
+poll 20 shows dscreen '\[ranma 2: detached\]' || fail "leader d did not detach server 2 ($(dscreen | tail -3))"
+T send-keys -t d "clear; $ENV $BIN" Enter
+poll 40 shows dscreen 'daemon-marker' || fail "reattaching did not bring back server 2's screen"
 # The server switcher: from a new server 3, leader S and pick 2 moves this
 # terminal there without leaving it; detaching then names the server reached.
-T send-keys -t d C-b d; sleep 0.8
+T send-keys -t d C-b d
+poll 20 shows dscreen '\[ranma 2: detached\]' || fail "leader d did not detach server 2 again ($(dscreen | tail -3))"
 T send-keys -t d "clear; $ENV $BIN attach 3" Enter
 for _ in $(seq 1 40); do dscreen | grep -q '╭' && break; sleep 0.25; done
 dscreen | grep -q 'daemon-marker' && fail "server 3 started with server 2's screen"
-T send-keys -t d C-b S; sleep 0.8
-dscreen | grep -q '─ servers ─' && dscreen | grep -q 'move here' ||
+T send-keys -t d C-b S
+switcher() { shows dscreen '─ servers ─' && shows dscreen 'move here'; }
+poll 20 switcher ||
   fail "leader S did not open the server switcher ($(dscreen | tail -3))"
-T send-keys -t d 2; sleep 0.3; T send-keys -t d Enter; sleep 1.5
-dscreen | grep -q 'daemon-marker' || fail "picking server 2 did not bring its screen"
-T send-keys -t d 'echo switched-marker' Enter; sleep 0.4
-dscreen | grep -q 'switched-marker' || fail "keys did not follow the terminal to server 2"
-T send-keys -t d C-b d; sleep 0.8
-dscreen | grep -q '\[ranma 2: detached\]' || fail "after the switch, detaching did not name server 2 ($(dscreen | tail -3))"
+T send-keys -t d 2; sleep 0.3; T send-keys -t d Enter
+poll 40 shows dscreen 'daemon-marker' || fail "picking server 2 did not bring its screen"
+T send-keys -t d 'echo switched-marker' Enter
+poll 20 shows dscreen 'switched-marker' || fail "keys did not follow the terminal to server 2"
+T send-keys -t d C-b d
+poll 20 shows dscreen '\[ranma 2: detached\]' || fail "after the switch, detaching did not name server 2 ($(dscreen | tail -3))"
 $ENV $BIN ls | grep -q '^3 *detached' || fail "the server left behind did not stay, detached ($($ENV $BIN ls))"
 $ENV $BIN kill 3; sleep 0.5
 T kill-session -t d; sleep 0.8
-$ENV $BIN ls | grep -q '^2 *detached' || fail "server 2 did not survive its terminal closing ($($ENV $BIN ls))"
+servers() { $ENV $BIN ls 2>/dev/null; }
+poll 20 shows servers '^2 *detached' || fail "server 2 did not survive its terminal closing ($($ENV $BIN ls))"
 
 # After a reboot: a fresh server finds the snapshot a server of its name left,
 # sets it aside, and asks. Enter brings the panes back with each command typed
@@ -695,10 +786,10 @@ for _ in $(seq 1 40); do e2 | grep -q 'daemon-marker' && break; sleep 0.25; done
 e2 | grep -q 'daemon-marker' || fail "a second terminal attaching did not get the screen ($(e2 | tail -3))"
 e1 | grep -q 'taken over' && fail "attaching by name took the server from the first terminal"
 $ENV $BIN ls | grep -q '^2 *attached×2' || fail "ls does not count both terminals ($($ENV $BIN ls))"
-T send-keys -t e2 'clear; echo W$(tput cols)W' Enter; sleep 0.8
-e1 | grep -Eq 'W7[0-9]W' || fail "the first terminal did not see the second one's typing at its size ($(e1 | grep W))"
-T send-keys -t e1 'clear; echo W$(tput cols)W' Enter; sleep 0.8
-e1 | grep -Eq 'W9[0-9]W' || fail "typing in the first terminal did not take the screen back to its size ($(e1 | grep W))"
+T send-keys -t e2 'clear; echo W$(tput cols)W' Enter
+poll 20 shows e1 -E 'W7[0-9]W' || fail "the first terminal did not see the second one's typing at its size ($(e1 | grep W))"
+T send-keys -t e1 'clear; echo W$(tput cols)W' Enter
+poll 20 shows e1 -E 'W9[0-9]W' || fail "typing in the first terminal did not take the screen back to its size ($(e1 | grep W))"
 # The smaller terminal, not driving, sees the screen cut off at its edge. With
 # autowrap on, every row too long for it ran onto the next and scrolled the
 # top border away.
@@ -708,15 +799,15 @@ e2 | head -1 | grep -q '^╭' || fail "a smaller terminal wraps the driver's row
 # showing it in a corner, its own bar row empty.
 T send-keys -t e2 -l $'\e[<35;20;10M'; sleep 0.8
 e1 | tail -1 | grep -q '[0-9]:[0-9]' || fail "the pointer moving over the other terminal took the screen ($(e1 | tail -1))"
-T send-keys -t e2 C-b d; sleep 0.8
-e2 | grep -q '\[ranma 2: detached\]' || fail "leader d in the second terminal did not detach it ($(e2 | tail -3))"
+T send-keys -t e2 C-b d
+poll 20 shows e2 '\[ranma 2: detached\]' || fail "leader d in the second terminal did not detach it ($(e2 | tail -3))"
 e1 | grep -q '╭' || fail "the second terminal detaching took the first one with it"
 $ENV $BIN ls | grep -q '^2 *attached ' || fail "one terminal left, ls does not say attached ($($ENV $BIN ls))"
-T send-keys -t e2 "clear; $ENV $BIN attach --steal 2" Enter; sleep 1.5
-e1 | grep -q '\[ranma 2: taken over by another terminal\]' || fail "--steal did not send the first terminal away ($(e1 | tail -3))"
+T send-keys -t e2 "clear; $ENV $BIN attach --steal 2" Enter
+poll 40 shows e1 '\[ranma 2: taken over by another terminal\]' || fail "--steal did not send the first terminal away ($(e1 | tail -3))"
 T kill-session -t e1; T kill-session -t e2; sleep 0.8
-$ENV $BIN kill 2; sleep 0.8
-$ENV $BIN ls | grep -q '^2 ' && fail "ranma kill 2 left it running"
+$ENV $BIN kill 2
+poll 20 hides servers '^2 ' || fail "ranma kill 2 left it running"
 
 # A resize that arrives in the same instant as input is still a resize.
 # crossterm drops the signal when one wakeup has both, and an outer ranma
@@ -765,10 +856,10 @@ for _ in $(seq 1 40); do m1 | grep -q '╭' && break; sleep 0.25; done
 T send-keys -t m2 "$MENV RANMA_MOBILE=1 $BIN attach 4" Enter
 sleep 1.5
 m2 | grep -q '✕' && fail "a phone joining took the screen ($(m2 | tail -3))"
-T send-keys -t m2 'echo phone' Enter; sleep 1
-m2 | grep -q '≡.*✕' || fail "typing on the phone did not bring the touch toolbar ($(m2 | tail -4))"
-T send-keys -t m1 'echo desk' Enter; sleep 1
-m1 | grep -q '✕' && fail "typing at the desk did not take the touch toolbar away ($(m1 | tail -3))"
+T send-keys -t m2 'echo phone' Enter
+poll 20 shows m2 '≡.*✕' || fail "typing on the phone did not bring the touch toolbar ($(m2 | tail -4))"
+T send-keys -t m1 'echo desk' Enter
+poll 20 hides m1 '✕' || fail "typing at the desk did not take the touch toolbar away ($(m1 | tail -3))"
 T kill-session -t m1; T kill-session -t m2; sleep 0.8
 $ENV $BIN kill 4; sleep 0.5
 rm -rf "$MCFG"
@@ -875,8 +966,8 @@ rm -r "$FAKE"
 # Help lists the binds and filters them.
 T send-keys -t s C-b '?'; sleep 0.3
 wait_for '? keys   : commands' || fail "help did not open"
-T send-keys -t s 'copy_m'; sleep 0.3
-screen | grep -q 'ctrl+b \[ *copy_mode' || fail "help did not filter to copy_mode"
+T send-keys -t s 'copy_m'
+wait_for 'ctrl+b \[ *copy_mode' 20 || fail "help did not filter to copy_mode"
 T send-keys -t s Escape; sleep 0.3
 
 # Search the history and copy the match to the clipboard (OSC 52).
@@ -884,8 +975,8 @@ T send-keys -t s 'echo needle-7x; seq 1 50' Enter; sleep 0.5
 T send-keys -t s C-b /; sleep 0.2
 T send-keys -t s 'needle-7'; sleep 0.3
 T send-keys -t s Enter; sleep 0.2
-T send-keys -t s y; sleep 0.4
-[ "$(T show-buffer 2>/dev/null)" = "needle-7" ] || fail "search + yank did not reach the clipboard"
+T send-keys -t s y
+poll 20 buffer_is needle-7 || fail "search + yank did not reach the clipboard"
 
 # Anchored, up in the scrollback: alacritty's own search gave up on `^` past
 # the first line it read, so this found nothing. 150 also ends 1150 and
@@ -894,8 +985,8 @@ T send-keys -t s 'seq 1 1600' Enter; sleep 0.8
 T send-keys -t s C-b /; sleep 0.2
 T send-keys -t s '^150$'; sleep 0.5
 T send-keys -t s Enter; sleep 0.2
-T send-keys -t s y; sleep 0.4
-[ "$(T show-buffer 2>/dev/null)" = "150" ] || fail "an anchored search did not reach the scrollback ($(T show-buffer 2>/dev/null))"
+T send-keys -t s y
+poll 20 buffer_is 150 || fail "an anchored search did not reach the scrollback ($(T show-buffer 2>/dev/null))"
 
 # A match on the pane's bottom row (the line just typed): the prompt moves to
 # the top row instead of covering it, and the prompt's row holds the query
@@ -910,28 +1001,28 @@ screen | grep -Eq '[/?]bottom-mark +[│|]' || fail "the line under the search p
 T send-keys -t s Escape; sleep 0.3
 
 # A new session, then its only shell exits: the session ends, main comes back.
-T send-keys -t s C-b N; sleep 0.8
-bar | grep -q '^2 ' || fail "new session not shown in the bar"
+T send-keys -t s C-b N
+poll 20 shows bar '^2 ' || fail "new session not shown in the bar"
 T send-keys -t s 'exit' Enter
 wait_for 'session 2 ended' || fail "an emptied session did not end"
 bar | grep -Eq '^ 1[: ]' || fail "not back on main after the session ended"
 
 # The pane menu: a right click in a shell opens it at the pointer; picking
 # Float floats the pane, and Tile from the same menu puts it back.
-T send-keys -t s -l $'\e[<2;30;10M'; sleep 0.1; T send-keys -t s -l $'\e[<2;30;10m'; sleep 0.4
-screen | grep -Eq '│▌? *Float' || fail "a right click did not open the pane menu"
+T send-keys -t s -l $'\e[<2;30;10M'; sleep 0.1; T send-keys -t s -l $'\e[<2;30;10m'
+poll 20 shows screen -E '│▌? *Float' || fail "a right click did not open the pane menu"
 T send-keys -t s Enter; sleep 0.5
-T send-keys -t s -l $'\e[<2;30;10M'; sleep 0.1; T send-keys -t s -l $'\e[<2;30;10m'; sleep 0.4
-screen | grep -Eq '│▌? *Tile' || fail "the menu of a floated pane does not offer Tile"
+T send-keys -t s -l $'\e[<2;30;10M'; sleep 0.1; T send-keys -t s -l $'\e[<2;30;10m'
+poll 20 shows screen -E '│▌? *Tile' || fail "the menu of a floated pane does not offer Tile"
 T send-keys -t s Enter; sleep 0.5
 
 # URL hints: a link printed in the pane gets a label; typing it copies the link.
 T send-keys -t s 'clear; echo "docs at https://example.com/smoke-link, see"' Enter; sleep 0.4
-T send-keys -t s C-b o; sleep 0.4
-bar | grep -q ' LINK ' || fail "hints did not open ($(bar))"
+T send-keys -t s C-b o
+poll 20 shows bar ' LINK ' || fail "hints did not open ($(bar))"
 screen | grep -q 'docs at attps://' || fail "no label over the link"
-T send-keys -t s a; sleep 0.4
-[ "$(T show-buffer 2>/dev/null)" = "https://example.com/smoke-link" ] ||
+T send-keys -t s a
+poll 20 buffer_is https://example.com/smoke-link ||
   fail "typing the label did not copy the link ($(T show-buffer 2>/dev/null))"
 bar | grep -q ' LINK ' && fail "hints stayed open after a pick"
 
@@ -939,6 +1030,7 @@ bar | grep -q ' LINK ' && fail "hints stayed open after a pick"
 # shell, its screen and its state, and the terminal stays attached.
 T send-keys -t s 'UPG=kept-across; echo before-upgrade' Enter; sleep 0.4
 PID0=$(server_pid)
+[ -n "$PID0" ] || fail "no ranma server process found before the upgrade"
 $ENV $BIN upgrade 1 >/dev/null || fail "ranma upgrade failed"
 wait_for 'ranma upgraded' 20 || fail "no toast after the upgrade"
 # The pane keeps its title (the prompt's `user@host:dir`), read before any
@@ -951,7 +1043,8 @@ wait_for 'ranma upgraded' 20 || fail "no toast after the upgrade"
 PANES="$ENV RANMA_SOCKET=$RT/ranma/1.sock $BIN panes"
 $PANES | grep -q "$USER@" ||
   fail "the pane's title was lost across the upgrade ($($PANES 2>&1 | tr '\n' ' '))"
-[ "$(server_pid)" = "$PID0" ] || fail "the upgrade changed the server's process"
+PID1=$(server_pid)
+[ "$PID1" = "$PID0" ] || fail "the upgrade changed the server's process ($PID0 before, '$PID1' after)"
 screen | grep -q 'before-upg' || fail "the screen was not kept across the upgrade"
 T send-keys -t s 'echo "after-$UPG"' Enter
 wait_for 'after-kept-across' 10 || fail "the shell did not survive the upgrade"
@@ -979,21 +1072,21 @@ wait_for 'lazy-' 10 || fail "the lazy program did not start"
 LAZY_SIZE=$(screen | grep -o 'lazy-[0-9]*x[0-9]*' | head -1)
 $ENV $BIN upgrade 1 >/dev/null || fail "ranma upgrade with a full-screen program failed"
 sleep 1.5
-screen | grep -q -- "$LAZY_SIZE" ||
+poll 20 shows screen -- "$LAZY_SIZE" ||
   fail "a full-screen program was not redrawn at its size after the upgrade (want $LAZY_SIZE)"
 T send-keys -t s C-c; sleep 0.3
 rm -f "$LAZY"
 
 # Resize the host: both panes follow.
 T resize-window -t s -x 90 -y 24
-sleep 0.5
-[ "$(screen | head -1 | wc -m)" -le 91 ] || fail "layout did not follow the host resize"
+narrow() { [ "$(screen | head -1 | wc -m)" -le 91 ]; }
+poll 20 narrow || fail "layout did not follow the host resize"
 # An upgrade after a resize comes back at the size the terminal has now, not
 # the one it attached with: drawn at the old size, borders doubled and text
 # went missing at the edges.
 $ENV $BIN upgrade 1 >/dev/null || fail "ranma upgrade after a resize failed"
 sleep 1.5
-[ "$(screen | head -1 | wc -m)" -le 91 ] || fail "the upgrade drew at the size before the resize"
+poll 20 narrow || fail "the upgrade drew at the size before the resize"
 bar | grep -Eq '^ 1[: ]' || fail "the bar is not on the last row after the upgrade ($(bar))"
 
 # Closing both shells ends ranma cleanly.

@@ -254,8 +254,43 @@ yours), all removed when it ends. It checks what unit tests cannot see:
 
 It uses an empty `RANMA_CONFIG_DIR`, so it tests the defaults, not your config,
 and private `XDG_RUNTIME_DIR`/`XDG_CACHE_HOME`, so its servers can never meet
-yours; it kills any it leaves on exit.
+yours; it kills any it leaves on exit. Its panes start in `/`, not in the
+checkout: their titles name their directory, and from a checkout as deep as
+`~/projects/worktrees/<name>` the badge step had no room left on the border.
 About 15 seconds. Run it when a change touches `app`, `pane`, `render` or `input`.
+
+### Waiting, not sleeping
+
+A step that does something and then reads the screen **waits for what it
+expects**, with `wait_for` (a pattern on the screen) or `poll TRIES CHECK`
+(any check: `shows bar ' WM '`, `hides screen 'smoke-tip'`, `buffer_is
+needle-7`, `shows dscreen ...` for another session), read every quarter
+second. A fixed `sleep` and one read is the smoke's usual flake: it passes on
+an idle box and fails when the box is busy enough that the frame comes after
+the sleep (cards c454 and c478, 2026-11-05 and 06). A `sleep` stays only
+where the check is that something does **not** happen (a restored command
+not run, a click on the bar reaching no program), since there is nothing to
+wait for there.
+
+Two traps the helpers avoid, and a new step should too:
+
+- **No `| grep -q` on a process's environment under `pipefail`.** grep
+  quits at the first match, and the writer still writing the rest is killed
+  by SIGPIPE, so the pipeline fails and the match reads as a miss. Against
+  a live server with a 12 KB environment and every core busy, the old
+  `server_pid` found nothing on 22 calls in 300, which is how the idle-CPU
+  step found no server (c478). `ours`,
+  `is_server` and `shows` read into a variable first and match that.
+- **A process is found by what it is, not by elimination.** `server_pid
+  NAME` takes the process whose arguments are `server --name NAME`, of this
+  run's runtime dir, whose parent is not that server too (a child between
+  fork and exec carries its parent's name, arguments and environment), and
+  answers only when exactly one is left. It used to take the last of every
+  ranma with ` server ` in its command.
+
+A failure names the step that waited and what it waited for; the screen it
+prints is the one at the moment it gave up. When the screen shows what the
+step wanted, the step read too early: make it wait, do not lengthen a sleep.
 
 ## Against the last release — `scripts/compat.sh`
 

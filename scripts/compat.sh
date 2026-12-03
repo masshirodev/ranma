@@ -44,10 +44,19 @@ ranma_pids() {
 WORK=$(mktemp -d)
 SOCK="ranma-compat-$$"
 T() { tmux -L "$SOCK" "$@"; }
+# Whether process PID is one of this run's ranmas. Read into a variable and
+# matched there, never piped into `grep -q`: grep quits at the first match, and
+# under pipefail tr, still writing the rest of a long environment, is killed by
+# SIGPIPE and the match reads as a miss (smoke.sh's card c478).
+ours() { # PID
+  local e
+  e=$(tr '\0' '\n' < "/proc/$1/environ" 2>/dev/null) || return 1
+  grep -qx "XDG_RUNTIME_DIR=$WORK/rt" <<<"$e"
+}
 cleanup() {
   T kill-server 2>/dev/null || true
   for p in $(ranma_pids); do
-    tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -qx "XDG_RUNTIME_DIR=$WORK/rt" && kill "$p"
+    if ours "$p"; then kill "$p" 2>/dev/null || true; fi
   done
   # /tmp is often a tmpfs: what a run leaves there is memory until reboot.
   rm -rf "$WORK"
@@ -100,13 +109,27 @@ ENV="env -u SSH_CONNECTION -u SSH_TTY -u SSH_CLIENT -u RANMA -u RANMA_SOCKET XDG
 # (as a package manager does) and `ranma upgrade`.
 BIN="$WORK/bin/ranma"
 put() { cp "$1" "$BIN.new" && mv -f "$BIN.new" "$BIN"; }
+# The process of server 1, by its arguments (`server --name 1`, and the
+# `--resume` an upgrade adds), not any command holding " server ". Its child
+# between fork and exec looks the same, so one whose parent is the server
+# is passed over.
+is_server() { # PID
+  local c
+  c=$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null) || return 1
+  case " $c " in *" server --name 1 "*) ;; *) return 1 ;; esac
+  ours "$1"
+}
 server_pid() {
+  local p s
   for p in $(ranma_pids); do
-    if tr '\0' ' ' < "/proc/$p/cmdline" | grep -q ' server ' &&
-      tr '\0' '\n' < "/proc/$p/environ" | grep -qx "XDG_RUNTIME_DIR=$WORK/rt"; then
-      echo "$p"
-    fi
-  done | head -1
+    is_server "$p" || continue
+    read -r s 2>/dev/null <"/proc/$p/stat" || continue
+    s=${s##*) }
+    set -- $s
+    is_server "$2" && continue
+    echo "$p"
+    return 0
+  done
 }
 
 # Whether server NAME runs the build of binary BIN: `ranma ls` marks a
