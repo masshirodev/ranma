@@ -1647,6 +1647,51 @@ fn path_rects(root: &Node, path: &[usize], area: Rect, gap: u16) -> Vec<Rect> {
 mod tests {
     use super::*;
 
+    /// The scrolling layout's columns: 1 over 2, then 3.
+    fn strip_of_two_columns() -> Tree {
+        let mut t = Tree::default();
+        t.strip_open(1, None, false, 0.5);
+        t.strip_open(2, Some(1), false, 0.5);
+        t.strip_open(3, Some(2), false, 0.5);
+        assert!(t.consume_or_expel(2, false, 0.5), "2 joins 1's column");
+        assert_eq!(t.column_panes(0), [1, 2]);
+        assert_eq!(t.columns().len(), 2);
+        t
+    }
+
+    #[test]
+    fn a_strip_column_reorders_resizes_and_equalizes_its_panes() {
+        let mut t = strip_of_two_columns();
+        assert!(t.move_in_column(2, false));
+        assert_eq!(t.column_panes(0), [2, 1]);
+        assert!(!t.move_in_column(2, false), "at the top already");
+        assert!(t.move_in_column(2, true));
+        assert!(!t.move_in_column(2, true), "at the bottom already");
+        assert!(!t.move_in_column(3, true), "alone in its column");
+        assert_eq!(t.column_panes(0), [1, 2]);
+
+        // A border moved down gives the upper pane more rows.
+        let col = Rect::new(0, 0, 40, 24);
+        let heights = |t: &Tree| -> Vec<u16> {
+            let sub = Tree {
+                root: Some(t.columns()[0].0.clone()),
+                ..Tree::default()
+            };
+            sub.layout(col, 0).into_iter().map(|(_, r)| r.h).collect()
+        };
+        assert_eq!(heights(&t), [12, 12]);
+        assert!(t.resize_in_column(1, true, 3, col, 0));
+        assert_eq!(heights(&t), [15, 9]);
+        assert!(!t.resize_in_column(99, true, 3, col, 0), "no such pane");
+
+        // Equalize: every column back to one width, the panes equal again.
+        t.set_column_weight(1, 0.8);
+        assert!(t.strip_equalize(0.5));
+        assert_eq!(heights(&t), [12, 12]);
+        assert_eq!([t.column_weight(0), t.column_weight(1)], [Some(0.5); 2]);
+        assert!(!t.strip_equalize(0.5), "nothing left to change");
+    }
+
     const AREA: Rect = Rect {
         x: 0,
         y: 0,
