@@ -25,8 +25,8 @@ jobs:
       # The suite under coverage, failing below the floor in .hajime.json
       # (doc/TESTING.md, "Coverage"). It skips doctests on stable, so they
       # run on their own.
-      - name: Tests, 83% floor
-        run: cargo llvm-cov --workspace --locked --fail-under-lines 83 --fail-under-functions 83
+      - name: Tests, 84% floor
+        run: cargo llvm-cov --workspace --locked --fail-under-lines 84 --fail-under-functions 84
       - run: cargo test --locked --doc
       # The smoke test drives the release build in a private headless tmux.
       - name: Smoke

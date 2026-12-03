@@ -471,4 +471,227 @@ mod tests {
         a.pane_ended(4);
         assert_eq!(rx.try_recv(), Ok(Ok("0\n".into())));
     }
+
+    /// Poll `f` until it holds, for a pane's output that arrives on its own
+    /// thread; false after five seconds.
+    fn eventually(mut f: impl FnMut() -> bool) -> bool {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < end {
+            if f() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        f()
+    }
+
+    fn infos(a: &mut App) -> Vec<PaneInfo> {
+        serde_json::from_str(&ask(a, Query::Panes).unwrap()).unwrap()
+    }
+
+    fn open(a: &mut App, spec: crate::ipc::OpenSpec) -> PaneId {
+        ask(a, Query::Open(spec)).unwrap().trim().parse().unwrap()
+    }
+
+    /// What `ranma open`, `panes`, `send`, `capture` and `pane` do, on
+    /// panes with real processes behind them.
+    #[test]
+    fn a_real_pane_is_opened_listed_typed_into_captured_and_closed() {
+        let config = crate::config::load_from(None, None, None).unwrap();
+        // Held: the panes' threads send their events here.
+        let (tx, _events) = std::sync::mpsc::channel();
+        let mut a = App::new(config, tx, 80, 24);
+        a.layouts_dir = None;
+        let cat = open(
+            &mut a,
+            crate::ipc::OpenSpec {
+                command: Some("cat".into()),
+                name: Some("echo".into()),
+                ..Default::default()
+            },
+        );
+        let list = infos(&mut a);
+        assert_eq!(list.len(), 1);
+        let i = &list[0];
+        assert_eq!((i.id, i.workspace, i.title.as_str()), (cat, 1, "echo"));
+        assert!(i.focused && i.workspace_shown && !i.floating, "{i:?}");
+        assert!(i.pid > 0 && i.cols > 0 && i.rows > 0, "{i:?}");
+
+        // Typed text: the newline is Enter, so the tty echoes it and cat
+        // answers it.
+        let typed = ask(
+            &mut a,
+            Query::Send {
+                pane: cat,
+                input: SendInput::Text("hello\n".into()),
+            },
+        );
+        assert_eq!(typed, Ok(String::new()));
+        let capture = |a: &mut App| {
+            ask(
+                a,
+                Query::Capture {
+                    pane: cat,
+                    history: 0,
+                },
+            )
+            .unwrap()
+        };
+        assert!(
+            eventually(|| capture(&mut a) == "hello\nhello\n"),
+            "{:?}",
+            capture(&mut a)
+        );
+        // Keys go as their bytes: ^D ends cat's input, and it exits.
+        let keys = SendInput::Keys(vec!["ctrl+d".parse().unwrap()]);
+        assert_eq!(
+            ask(
+                &mut a,
+                Query::Send {
+                    pane: cat,
+                    input: keys
+                }
+            ),
+            Ok(String::new())
+        );
+
+        // A second pane, beside it; renamed, focused back, respawned.
+        let sh = open(
+            &mut a,
+            crate::ipc::OpenSpec {
+                command: Some("printf one; exec cat".into()),
+                beside: Some((cat, crate::action::Dir::Right)),
+                ..Default::default()
+            },
+        );
+        assert_ne!(sh, cat);
+        let rename = PaneOp::Rename("two".into());
+        assert_eq!(
+            ask(
+                &mut a,
+                Query::Pane {
+                    pane: sh,
+                    op: rename
+                }
+            ),
+            Ok(String::new())
+        );
+        let focus = PaneOp::Focus;
+        assert_eq!(
+            ask(
+                &mut a,
+                Query::Pane {
+                    pane: cat,
+                    op: focus
+                }
+            ),
+            Ok(String::new())
+        );
+        let list = infos(&mut a);
+        let by_id = |id: PaneId| list.iter().find(|p| p.id == id).unwrap().clone();
+        assert_eq!(by_id(sh).title, "two");
+        assert!(by_id(cat).focused && !by_id(sh).focused);
+        let shot = |a: &mut App| {
+            ask(
+                a,
+                Query::Capture {
+                    pane: sh,
+                    history: 0,
+                },
+            )
+            .unwrap()
+        };
+        assert!(
+            eventually(|| shot(&mut a).contains("one")),
+            "{:?}",
+            shot(&mut a)
+        );
+        let respawn = PaneOp::Respawn {
+            command: Some("printf two; exec cat".into()),
+            cwd: None,
+            env: vec![("RANMA_TEST_VAR".into(), "x".into())],
+        };
+        assert_eq!(
+            ask(
+                &mut a,
+                Query::Pane {
+                    pane: sh,
+                    op: respawn
+                }
+            ),
+            Ok(String::new())
+        );
+        assert!(
+            eventually(|| shot(&mut a).starts_with("two")),
+            "a fresh process on a fresh screen: {:?}",
+            shot(&mut a)
+        );
+        assert_eq!(by_id(sh).title, "two", "the name stays");
+        assert_eq!(
+            infos(&mut a).iter().find(|p| p.id == sh).unwrap().title,
+            "two"
+        );
+
+        // The shown workspace as a layout call, named after it.
+        let l = ask(&mut a, Query::DumpLayout(None)).unwrap();
+        assert!(l.contains("workspace-1"), "{l}");
+
+        // Closed: gone from the list, and every query on it says so.
+        let close = PaneOp::Close;
+        assert_eq!(
+            ask(
+                &mut a,
+                Query::Pane {
+                    pane: sh,
+                    op: close
+                }
+            ),
+            Ok(String::new())
+        );
+        assert!(infos(&mut a).iter().all(|p| p.id != sh));
+        for q in [
+            Query::Capture {
+                pane: sh,
+                history: 0,
+            },
+            Query::Send {
+                pane: sh,
+                input: SendInput::Text("x".into()),
+            },
+            Query::Pane {
+                pane: sh,
+                op: PaneOp::Focus,
+            },
+        ] {
+            let e = ask(&mut a, q).unwrap_err();
+            assert!(e.starts_with(&format!("no pane {sh}")), "{e}");
+        }
+    }
+
+    #[test]
+    fn lua_and_health_answer_on_the_socket() {
+        let mut a = app();
+        assert_eq!(ask(&mut a, Query::Lua("1 + 1".into())), Ok("2\n".into()));
+        assert_eq!(
+            ask(&mut a, Query::Lua("local x = 1".into())),
+            Ok(String::new())
+        );
+        let e = ask(&mut a, Query::Lua("error('nope')".into())).unwrap_err();
+        assert!(e.contains("nope"), "{e}");
+        assert!(a.status.is_none(), "the asker has the error, not the bar");
+        let h = ask(&mut a, Query::Health).unwrap();
+        assert!(h.starts_with("config   built-in defaults only\n"), "{h}");
+        for line in [
+            "\nhooks    ",
+            "\nevents   none\n",
+            "\ntimers   ",
+            "\njobs     0 running\n",
+        ] {
+            assert!(h.contains(line), "{line:?} in\n{h}");
+        }
+        // Nothing tiled, nothing to save; a layout nobody declared.
+        let e = ask(&mut a, Query::DumpLayout(None)).unwrap_err();
+        assert!(e.contains("no tiled panes"), "{e}");
+        assert!(ask(&mut a, Query::DumpLayout(Some("no-such".into()))).is_err());
+    }
 }
