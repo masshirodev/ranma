@@ -566,6 +566,40 @@ mod tests {
     }
 
     #[test]
+    fn a_handle_reads_a_link_its_cursor_and_its_screen() {
+        let cfg = load_from(None, None, None).unwrap();
+        // A link on the first row; the cursor after the `$ ` of the last.
+        let a = pane(1, "go to https://x.io/a now\r\n$ ");
+        let b = pane(2, "\x1b[?1049hfull screen\x1b[?25l");
+        let (out, _) = call(
+            &cfg,
+            &[(1, &a), (2, &b)],
+            r#"
+            local p = ranma.pane()
+            local l = p:link_at(0, 9)
+            assert(l and l.url == "https://x.io/a", l and l.url)
+            assert(l.line == 0 and l.col == 6 and l.span == 14, l.col .. " " .. l.span)
+            assert(l.text == "https://x.io/a")
+            assert(p:link_at(0, 1) == nil, "no link at `go`")
+            assert(p:link_at(99, 0) == nil, "past the screen")
+            local c = p:cursor()
+            assert(c.line == 1 and c.col == 2, c.line .. " " .. c.col)
+            assert(c.visible and c.shape == "block", c.shape)
+            -- Trimmed, but never short of the cursor: the space is kept.
+            assert(c.text == "$ ", c.text)
+            assert(c.input == nil, "no prompt marks, no input span")
+            assert(#p:marks() == 0, "no shell marks")
+            assert(not p:alt_screen())
+            local q = ranma.pane(2)
+            assert(q:alt_screen())
+            assert(not q:cursor().visible, "hidden by the program")
+            return "done"
+            "#,
+        );
+        assert_eq!(out.unwrap().as_string().unwrap().to_str().unwrap(), "done");
+    }
+
+    #[test]
     fn acting_on_a_pane_is_queued_in_order_with_actions() {
         let cfg = load_from(None, None, None).unwrap();
         let a = pane(1, "x");
