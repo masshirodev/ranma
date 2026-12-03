@@ -1205,6 +1205,10 @@ pub struct Profile {
     /// reload (DESIGN.md, "A profile's setup is one more layer").
     #[serde(skip)]
     setup: Option<Rc<RegistryKey>>,
+    /// What its setup's `ranma.set`s set, in the load made for it: with its
+    /// `set` and `theme`, what the settings panel says the profile sets.
+    #[serde(skip)]
+    setup_set: toml::Table,
 }
 
 /// One declared profile, as `ranma.profiles()` answers: made once per load,
@@ -1220,6 +1224,26 @@ pub struct ProfileEntry {
 }
 
 impl Profile {
+    /// What it sets, for the settings panel: its `set` as declared, its
+    /// setup's `ranma.set`s over that, and its `theme` keys, the file it
+    /// is built over (`theme.base`) as the `theme` setting.
+    fn layer(&self, name: &str) -> crate::options::ProfileLayer {
+        let mut set = match self.declared.get("set").map(toml::Value::try_from) {
+            Some(Ok(toml::Value::Table(t))) => t,
+            _ => toml::Table::new(),
+        };
+        crate::options::merge(&mut set, self.setup_set.clone());
+        let mut theme = self.theme.clone().unwrap_or_default();
+        if let Some(base) = theme.remove("base") {
+            set.insert("theme".into(), base);
+        }
+        crate::options::ProfileLayer {
+            name: name.to_string(),
+            set,
+            theme,
+        }
+    }
+
     fn pieces(&self) -> impl Iterator<Item = &String> {
         self.titlebar
             .iter()
@@ -1789,6 +1813,9 @@ struct Builder {
     /// Every `ranma.set` so far, merged as TOML: what the settings panel
     /// reads values from (`crate::options`).
     set_table: toml::Table,
+    /// While a profile's setup runs: what its `ranma.set`s set, so the
+    /// settings panel can say the profile sets it (card c485).
+    setup_set: Option<toml::Table>,
     /// `set_table` as the built-in defaults left it, plus each plugin
     /// option's default.
     default_set: toml::Table,
@@ -1995,6 +2022,8 @@ impl Config {
         self.toolbars_shown = toolbars;
         self.profile = name.map(str::to_string);
         self.profile_layout = profile_layout;
+        let layer = name.and_then(|n| Some(self.profiles.get(n)?.layer(n)));
+        self.values.0.borrow_mut().layers.profile = layer;
         Ok(())
     }
 
@@ -4474,20 +4503,29 @@ pub fn load_full(
             .map(|k| (name, k))
     });
     if let Some((name, key)) = setup {
-        let kept = lua
-            .app_data_ref::<Builder>()
-            .expect("builder installed above")
-            .set_table
-            .clone();
+        let kept = {
+            let mut b = lua
+                .app_data_mut::<Builder>()
+                .expect("builder installed above");
+            b.setup_set = Some(toml::Table::new());
+            b.set_table.clone()
+        };
         let f: Function = lua
             .registry_value(&key)
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         watchdog
             .run(LOAD_BUDGET, || f.call::<()>(()))
             .map_err(|e| anyhow::anyhow!("ranma.profile(\"{name}\") setup: {e}"))?;
-        lua.app_data_mut::<Builder>()
-            .expect("builder installed above")
-            .set_table = kept;
+        let mut b = lua
+            .app_data_mut::<Builder>()
+            .expect("builder installed above");
+        b.set_table = kept;
+        let set = b.setup_set.take().unwrap_or_default();
+        // The setup may have declared the profile again; it is the one in
+        // the builder now that is put in use.
+        if let Some(p) = b.profiles.get_mut(name) {
+            p.setup_set = set;
+        }
     }
 
     let mut builder = lua
@@ -4885,6 +4923,10 @@ fn apply_set(b: &mut Builder, mut t: toml::Table, who: &str) -> Result<(), Strin
         .try_into()
         .map_err(|e| format!("{who}: {e}"))?;
     apply_settings(&mut b.settings, patch, who)?;
+    if let Some(rec) = &mut b.setup_set {
+        crate::options::merge(rec, t.clone());
+        crate::options::merge(rec, plugin.clone());
+    }
     crate::options::merge(&mut b.set_table, t);
     crate::options::merge(&mut b.set_table, plugin);
     Ok(())
@@ -5841,6 +5883,69 @@ mod tests {
         .unwrap();
         let e = format!("{:#}", load_dir(Some(&dir), None).unwrap_err());
         assert!(e.contains("stlye"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What the profile in use sets, for the settings panel (card c485):
+    /// its `set`, its setup's `ranma.set`s, and its theme keys, a
+    /// `theme.base` as the `theme` setting. None while no profile is in use.
+    #[test]
+    fn the_profile_in_use_says_what_it_sets() {
+        let dir = config_tree(
+            "profile-layer",
+            &[
+                ("themes/red.toml", "[colors]\nborder_active = \"#ff0000\"\n"),
+                (
+                    "init.lua",
+                    r#"
+                    ranma.profile("main", {
+                      set = { mouse_wheel_lines = 7 },
+                      setup = function() ranma.set { theme = "red", buffers_kept = 9 } end,
+                    })
+                    ranma.profile("frame", { theme = { base = "red", gaps = { inner = 2 } } })
+                    "#,
+                ),
+            ],
+        );
+        let layer = |c: &Config| c.values.0.borrow().layers.profile.clone();
+        let mut cfg = load_dir(Some(&dir), None).unwrap();
+        assert_eq!(layer(&cfg), None);
+        cfg.use_profile(Some("frame")).unwrap();
+        let l = layer(&cfg).unwrap();
+        assert_eq!(l.name, "frame");
+        assert_eq!(l.set.get("theme").and_then(|v| v.as_str()), Some("red"));
+        assert_eq!(
+            crate::options::get(&l.theme, "gaps.inner"),
+            Some(&toml::Value::Integer(2))
+        );
+        cfg.use_profile(None).unwrap();
+        assert_eq!(layer(&cfg), None);
+        // A setup's ranma.set is recorded in the load made for it, and is
+        // not the file's: the panel goes on reading init.lua's values.
+        let main = Config::in_profile_from(
+            load_dir(Some(&dir), None).unwrap(),
+            Some(&dir),
+            None,
+            "main",
+        );
+        assert_eq!(main.theme.name, "red");
+        let l = layer(&main).unwrap();
+        assert_eq!(l.name, "main");
+        assert_eq!(l.set.get("theme").and_then(|v| v.as_str()), Some("red"));
+        assert_eq!(l.set.get("buffers_kept"), Some(&toml::Value::Integer(9)));
+        assert_eq!(
+            l.set.get("mouse_wheel_lines"),
+            Some(&toml::Value::Integer(7))
+        );
+        assert!(
+            main.values
+                .0
+                .borrow()
+                .layers
+                .file_set
+                .get("buffers_kept")
+                .is_none_or(|v| v != &toml::Value::Integer(9))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

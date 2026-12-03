@@ -2495,6 +2495,28 @@ Decided:
 - Under `theme_colors = "outer"`, a pane's own colours still win over the
   outer's: they were asked for about that pane.
 
+### The settings panel says when the profile in use has the last word (2026-12-03)
+
+The owner picked sumi in the settings panel, saw it previewed, saved, and
+watched it revert. `settings.toml` did get `theme = "sumi"`, but the profile
+in use ran `ranma.set { theme = "sekai" }` in its setup, and a profile's setup
+runs after init.lua and `settings.toml` ("A profile's setup is one more
+layer"). The order is right: a profile is a whole look, and has the last word.
+The bug was that the panel previewed and saved a value it could know would not
+take, and even marked it `◆`, "the panel's value wins" (card c485).
+
+The panel now knows what the profile in use sets: its `set`, its `theme` keys
+(`theme.base` as the `theme` setting), and what its setup `ranma.set`s,
+recorded during the load made for it (`Profile::setup_set`), handed over in
+`Layers::profile` when the profile is put in use. An option the profile sets
+to something else is marked `▲` (not `◆`, which would be false), its source
+line ends with the profile's value as the one in force, and a line above it
+says the saved value won't take while that profile is in use. An edit to it is
+not previewed, since the preview would show what a save cannot give; saving
+still writes it, for when the profile is not in use, and a toast says so.
+`choose_theme` does the same on `Enter`. The panel never writes into the
+profile's files: they are the owner's code, and the profile is meant to win.
+
 ### A role the theme lacks is drawn as normal (2026-12-03)
 
 A module's `style` (`"where"`, `"time"`) names a role in the theme's

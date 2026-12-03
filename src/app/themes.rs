@@ -120,6 +120,29 @@ impl App {
         });
         match saved {
             Ok(file) => {
+                // The profile in use sets the theme after settings.toml:
+                // saved, it waits, and the reload the write sets off puts
+                // the profile's back. Said, not left to look like a revert.
+                let profile = self
+                    .config
+                    .values
+                    .borrow()
+                    .layers
+                    .profile
+                    .as_ref()
+                    .and_then(|p| Some((p.name.clone(), p.set.get("theme")?.as_str()?.to_string())))
+                    .filter(|(_, t)| *t != name);
+                if let Some((p, theirs)) = profile {
+                    let msg = format!(
+                        "profile {p} sets theme to {theirs}; {name} is saved but won't take while {p} is in use"
+                    );
+                    crate::journal::warn(&msg);
+                    self.toast(
+                        msg,
+                        crate::toast::Level::Normal,
+                        Some(std::time::Duration::from_secs(15)),
+                    );
+                }
                 self.config.values.borrow_mut().layers.panel_set = file.set;
                 self.emit_option_change(
                     "theme",

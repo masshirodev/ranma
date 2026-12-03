@@ -282,6 +282,10 @@ fn wrap(text: &str, w: i32, max: usize) -> Vec<String> {
 /// A value or unset.
 pub type V = Option<Value>;
 
+/// The mark of an option the profile in use sets to something else: what
+/// is saved here waits until that profile is not in use (card c485).
+pub const PROFILE_MARK: &str = "▲";
+
 /// An option, its value in each layer, and the edit not yet saved.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -291,6 +295,9 @@ pub struct Entry {
     pub panel: V,
     /// `Some` once edited: the value it will have when saved.
     pub pend: Option<V>,
+    /// The profile in use sets it, to this: applied after `settings.toml`,
+    /// so a value saved here waits until that profile is not in use.
+    pub profile: Option<(String, Value)>,
 }
 
 impl Entry {
@@ -312,11 +319,13 @@ impl Entry {
         self.pend.as_ref().is_some_and(|p| *p != self.saved())
     }
 
-    /// `*` unsaved, `◆` the panel's value wins over a file's, `•` differs
-    /// from the default.
+    /// `*` unsaved, `▲` the profile in use sets something else, `◆` the
+    /// panel's value wins over a file's, `•` differs from the default.
     pub fn mark(&self) -> &'static str {
         if self.unsaved() {
             "*"
+        } else if self.overridden() {
+            PROFILE_MARK
         } else if self.panel.is_some() && self.file.is_some() && self.panel != self.file {
             "◆"
         } else if self.saved() != self.def {
@@ -324,6 +333,33 @@ impl Entry {
         } else {
             ""
         }
+    }
+
+    /// The profile in use sets it to something other than what is saved
+    /// here (or than the edit), so what is saved here does not take while
+    /// that profile is in use.
+    pub fn overridden(&self) -> bool {
+        self.profile
+            .as_ref()
+            .is_some_and(|(_, v)| Some(v) != self.eff().as_ref())
+    }
+
+    /// What the panel says of an option the profile in use sets otherwise.
+    pub fn profile_note(&self) -> Option<String> {
+        if !self.overridden() {
+            return None;
+        }
+        let (name, v) = self.profile.as_ref()?;
+        let what = if self.unsaved() {
+            "saving this keeps it"
+        } else {
+            "this is saved"
+        };
+        Some(format!(
+            "profile {name} sets {} to {}; {what}, but it won't take while {name} is in use",
+            self.opt.key,
+            fmt_value(&self.opt, &Some(v.clone()))
+        ))
     }
 
     /// The file a value of it is written in by hand.
@@ -345,6 +381,7 @@ pub fn entries(options: &[Opt], layers: &Layers) -> Vec<Entry> {
             file: layers.value(o, Layer::File),
             panel: layers.value(o, Layer::Panel),
             pend: None,
+            profile: layers.profile_value(o),
         })
         .collect()
 }
@@ -689,6 +726,8 @@ fn draw_row(s: &mut Grid, x0: i32, y: i32, cw: i32, e: &Entry, sel: bool, ctx: R
     if wide {
         let src = if e.pend.is_some() && e.unsaved() {
             "unsaved"
+        } else if e.overridden() {
+            "profile"
         } else if e.panel.is_some() {
             "panel"
         } else if e.file.is_some() {
@@ -1718,13 +1757,31 @@ impl Panel {
                     .strip_prefix("colors.")
                     .filter(|r| r.starts_with("picker_selected") || r.starts_with("toast"));
                 let sample = panel_role.is_some() && sel.unsaved();
+                // The profile in use sets it otherwise: said where the eye
+                // is, above where the value comes from (card c485), on as
+                // many lines as leave the description one.
+                let note = sel.profile_note().map(|n| {
+                    let room = (d as usize).saturating_sub(1 + usize::from(sample)).max(1);
+                    wrap(&n, cw, room)
+                });
+                let note_rows = note.as_ref().map_or(0, Vec::len);
                 let dl = wrap(
                     &sel.opt.desc,
                     cw,
-                    if sample { d as usize - 1 } else { d as usize },
+                    (d as usize)
+                        .saturating_sub(usize::from(sample) + note_rows)
+                        .max(1),
                 );
                 for (i, ln) in dl.iter().enumerate() {
                     s.put(x0, desc_top + i as i32, ln, st("toast_fg"));
+                }
+                if let Some(lines) = &note {
+                    let top = desc_top + d - i32::from(sample) - lines.len() as i32;
+                    for (i, ln) in lines.iter().enumerate() {
+                        let yy = top + i as i32;
+                        s.fill(x0, yy, cw, 1, St::default());
+                        s.put(x0, yy, ln, st("bar_accent").bold());
+                    }
                 }
                 if let (true, Some(role)) = (sample, panel_role) {
                     let yy = desc_top + d - 1;
@@ -1775,6 +1832,7 @@ impl Panel {
                     );
                 }
                 // Where the value comes from.
+                let profile_label = sel.profile.as_ref().map(|(n, _)| format!("profile {n}"));
                 let mut parts: Vec<(&str, String, bool)> = vec![(
                     "default",
                     fmt_value(&sel.opt, &sel.def),
@@ -1789,6 +1847,14 @@ impl Panel {
                 }
                 if sel.panel.is_some() {
                     parts.push(("panel", fmt_value(&sel.opt, &sel.panel), true));
+                }
+                // The profile in use has the last word: its value is the
+                // one in force, whatever the layers under it say.
+                if let (Some((_, v)), Some(label)) = (&sel.profile, &profile_label) {
+                    for p in &mut parts {
+                        p.2 = false;
+                    }
+                    parts.push((label, fmt_value(&sel.opt, &Some(v.clone())), true));
                 }
                 let mut cx = x0;
                 for (i, (label, v, on)) in parts.iter().enumerate() {
@@ -1816,11 +1882,13 @@ impl Panel {
                         st("bar_accent").bold(),
                     );
                     if wide {
-                        s.put(cx + 1, prov_y, "unsaved", st("bar_dim"));
+                        cx = s.put(cx + 1, prov_y, "unsaved", st("bar_dim"));
                     }
                 }
-                if wide {
-                    let kt = format!("{} · {}", sel.opt.key, type_text(&sel.opt));
+                // The key and type at the right, where the line leaves room:
+                // a profile's part can reach it.
+                let kt = format!("{} · {}", sel.opt.key, type_text(&sel.opt));
+                if wide && (sel.profile.is_none() || cx + 2 <= x0 + cw - len(&kt)) {
                     s.put(x0 + cw - len(&kt), prov_y, &kt, st("bar_dim"));
                 }
                 if let Some(e) = &self.error {
@@ -1877,12 +1945,17 @@ impl Panel {
             s.set(px, my, hch, st("border_inactive"));
             px += 1;
         }
-        let marks = [
+        let mut marks = vec![
             ("•", "differs from the default", false),
             ("◆", "the panel’s value wins over", true),
             ("", "init.lua or the theme", false),
             ("*", "changed, not saved yet", true),
         ];
+        // Only while a profile in use sets something: the card's last free
+        // row, so the card is the handoff's when no profile does.
+        if self.entries.iter().any(|e| e.profile.is_some()) {
+            marks.push((PROFILE_MARK, "the profile in use sets it", true));
+        }
         for (i, (m, what, accent)) in marks.iter().enumerate() {
             if !m.is_empty() {
                 s.put(
@@ -2061,6 +2134,7 @@ mod tests {
                 file,
                 panel,
                 pend: None,
+                profile: None,
             })
         };
         let e = |c: &[&str]| Kind::Enum(c.iter().map(|s| s.to_string()).collect());
@@ -2735,6 +2809,56 @@ mod tests {
         ] {
             check_scene(&sc, BorderStyle::Rounded, " · rounded", 200, 50);
         }
+    }
+
+    /// An option the profile in use sets otherwise (card c485): its own
+    /// mark, the profile in the source line as the value in force, the note
+    /// above it, and the mark's line on the keys-and-marks card.
+    #[test]
+    fn an_option_the_profile_sets_says_so() {
+        let mut p = panel_for(&scene("t", "border.style"), "rounded");
+        let text = |p: &Panel| {
+            let g = p.draw(
+                200,
+                50,
+                Some(49),
+                &Lines::of(BorderStyle::Rounded, None),
+                BorderStyle::Rounded,
+            );
+            (0..50)
+                .map(|y| g.text(0, 200, y))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let plain = text(&p);
+        assert!(!plain.contains("profile main"));
+        let e = p
+            .entries
+            .iter_mut()
+            .find(|e| e.opt.key == "border.style")
+            .unwrap();
+        e.panel = s("thick");
+        e.profile = Some(("main".into(), Value::String("double".into())));
+        assert_eq!(e.mark(), PROFILE_MARK);
+        let shown = text(&p);
+        assert!(shown.contains("profile main double"), "{shown}");
+        assert!(
+            shown.contains("profile main sets border.style to double; this is saved, but it won"),
+            "{shown}"
+        );
+        // The same value as the profile's: nothing waits, nothing said.
+        let e = p
+            .entries
+            .iter_mut()
+            .find(|e| e.opt.key == "border.style")
+            .unwrap();
+        e.panel = s("double");
+        assert_ne!(e.mark(), PROFILE_MARK);
+        assert_eq!(e.profile_note(), None);
+        p.help = true;
+        assert!(text(&p).contains("▲  the profile in use sets it"));
+        p.entries.iter_mut().for_each(|e| e.profile = None);
+        assert!(!text(&p).contains("the profile in use sets it"));
     }
 
     #[test]

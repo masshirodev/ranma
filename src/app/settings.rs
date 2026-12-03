@@ -215,7 +215,15 @@ impl App {
         let mut theme = st_panel_theme(self);
         let mut unset_theme: Vec<String> = Vec::new();
         let mut unset_set: Vec<String> = Vec::new();
-        for e in st.panel.entries.iter().filter(|e| e.pend.is_some()) {
+        // An option the profile in use sets is not shown live: the profile
+        // has the last word, so the preview would show what a save cannot
+        // give (card c485). The panel says so on the option instead.
+        for e in st
+            .panel
+            .entries
+            .iter()
+            .filter(|e| e.pend.is_some() && e.profile.is_none())
+        {
             let v = e.eff();
             match (e.opt.home, v, e.opt.plugin) {
                 (Home::Init, Some(v), true) => crate::options::set(&mut plugin, &e.opt.key, v),
@@ -319,6 +327,23 @@ impl App {
             .iter()
             .map(|e| (e.opt.key.clone(), e.eff()))
             .collect();
+        // Saved, and said plainly when it cannot take: the profile in use
+        // sets it, after settings.toml.
+        let waiting: Vec<String> = st
+            .panel
+            .unsaved()
+            .iter()
+            .filter(|e| e.overridden())
+            .map(|e| e.opt.key.clone())
+            .collect();
+        let profile = self
+            .config
+            .values
+            .borrow()
+            .layers
+            .profile
+            .as_ref()
+            .map(|p| p.name.clone());
         {
             let mut v = self.config.values.borrow_mut();
             v.layers.panel_set = file.set;
@@ -336,7 +361,22 @@ impl App {
         } else {
             self.refresh_settings_panel();
         }
-        self.status = Some(format!("saved {}", path.display()));
+        self.status = Some(match (profile, waiting.is_empty()) {
+            (Some(name), false) => {
+                let msg = format!(
+                    "saved; profile {name} sets {}, so the saved value won't take while {name} is in use",
+                    waiting.join(", ")
+                );
+                crate::journal::warn(format!("settings: {msg}"));
+                self.toast(
+                    msg.clone(),
+                    crate::toast::Level::Normal,
+                    Some(std::time::Duration::from_secs(15)),
+                );
+                msg
+            }
+            _ => format!("saved {}", path.display()),
+        });
     }
 
     fn settings_error(&mut self, msg: &str) {

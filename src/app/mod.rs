@@ -7373,6 +7373,60 @@ mod tests {
         }
     }
 
+    /// An option the profile in use sets (card c485): the panel marks it,
+    /// says the profile's value and that a saved value won't take, and
+    /// does not preview an edit the profile would undo.
+    #[test]
+    fn the_settings_panel_says_what_the_profile_in_use_sets() {
+        use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+        let mut a = app(Some(
+            r#"
+            ranma.set { mouse_wheel_lines = 3 }
+            ranma.profile("desk", { set = { mouse_wheel_lines = 9 } })
+            "#,
+        ));
+        a.screen = crate::layout::Rect::new(0, 0, 160, 50);
+        a.run_action("profile desk".parse().unwrap());
+        assert_eq!(a.config.settings.mouse_wheel_lines, 9);
+        a.run_action(Action::Settings);
+        let st = a.settings.as_mut().unwrap();
+        st.panel.sel = "mouse_wheel_lines".into();
+        let e = st.panel.selected().unwrap().clone();
+        assert_eq!(e.profile, Some(("desk".into(), toml::Value::Integer(9))));
+        assert_eq!(e.mark(), crate::settings::PROFILE_MARK);
+        let rows = screen(&a).join("\n");
+        assert!(rows.contains("profile desk 9"), "{rows}");
+        assert!(
+            rows.contains("profile desk sets mouse_wheel_lines to 9; this is saved"),
+            "{rows}"
+        );
+        // An edit is not shown live: the profile would put 9 back.
+        a.settings_input(Event::Key(KeyEvent::new(
+            KeyCode::Char('l'),
+            KeyModifiers::NONE,
+        )));
+        let e = a
+            .settings
+            .as_ref()
+            .unwrap()
+            .panel
+            .selected()
+            .unwrap()
+            .clone();
+        assert!(e.unsaved(), "{e:?}");
+        assert_eq!(a.config.settings.mouse_wheel_lines, 9);
+        assert!(e.profile_note().unwrap().contains("saving this keeps it"));
+        // Without the profile, nothing is said.
+        a.settings = None;
+        a.run_action("profile none".parse().unwrap());
+        a.run_action(Action::Settings);
+        let st = a.settings.as_mut().unwrap();
+        st.panel.sel = "mouse_wheel_lines".into();
+        let e = st.panel.selected().unwrap();
+        assert_eq!(e.profile, None);
+        assert_eq!(e.profile_note(), None);
+    }
+
     #[test]
     fn a_profiles_layout_wins_over_a_workspaces_own_until_it_goes() {
         let mut a = app(Some(

@@ -44,6 +44,12 @@ commit log has the detail.
   title piece's style, a group's, a `{ text, style }` a module returns (drawn
   as `unknown style` in urgent) and a toast's `icon_style` (urgent).
   `choose_theme` says on a theme's row which roles it would draw as normal.
+- The settings panel says when the profile in use sets an option (in its
+  `set`, its `theme` keys or its setup's `ranma.set`): a `▲` mark, the
+  profile's value in the source line, and a line saying a saved value won't
+  take while that profile is in use. Such an edit is not previewed. It
+  previewed and saved a value the profile put straight back, marked `◆`.
+  `choose_theme` says so on `Enter` too.
 
 ## [0.5.0] - 2026-11-05
 

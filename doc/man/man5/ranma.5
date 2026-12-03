@@ -615,7 +615,7 @@ ranma's log in a float, in the pager or the editor (\fBlogs_open\fR), at its end
 The shown session's workspaces, filterable, the current one marked \fB●\fR, each with how many panes it has (and the scratchpad, when it has any); picking one goes there. A name no workspace has offers \fBnew workspace: NAME\fR, which opens an empty one by that name.
 .TP
 \fBchoose_theme\fR
-Every theme (the built\-in and \fB~/.config/ranma/themes/*.toml\fR), the one in use marked \fB●\fR. Each is shown as the selection reaches it (arrows, the wheel, the pointer, typing); \fBEnter\fR keeps it, writing \fBtheme\fR to \fBsettings.toml\fR, and \fBEsc\fR (or closing the picker any other way) puts the old one back. A theme that would not load says why on its row and is not shown. \fBleader y t\fR.
+Every theme (the built\-in and \fB~/.config/ranma/themes/*.toml\fR), the one in use marked \fB●\fR. Each is shown as the selection reaches it (arrows, the wheel, the pointer, typing); \fBEnter\fR keeps it, writing \fBtheme\fR to \fBsettings.toml\fR, and \fBEsc\fR (or closing the picker any other way) puts the old one back; when the profile in use sets the theme (its setup's \fBranma.set\fR, or its \fBtheme.base\fR), \fBEnter\fR still saves but a toast says the profile's theme stays while it is in use. A theme that would not load says why on its row and is not shown. \fBleader y t\fR.
 .TP
 \fBpane_menu\fR
 The focused pane's menu (what a right click on it opens), with no pointer: for a toolbar button or a key (\fBleader x m\fR). Centred, or a sheet on a touch screen.
@@ -2554,10 +2554,24 @@ Close. With unsaved edits it asks: \fBw\fR save, \fBd\fR discard, \fBesc\fR keep
 Edits apply live as you make them and are saved only with \fBw\fR. One that ranma
 refuses (a leader that is no chord, a theme that does not load) is taken back,
 with the reason on the panel. The marks after a name: \fB•\fR differs from the
-default, \fB◆\fR the panel's value wins over what init.lua or the theme says, \fB*\fR
-changed and not saved. Below the list are the selected option's description
-and where its value comes from (\fBdefault 0% · theme 30% · panel 50% → 60%\fR).
-On a wide screen there is a column of sources and an index of the groups.
+default, \fB◆\fR the panel's value wins over what init.lua or the theme says, \fB▲\fR
+the profile in use sets it to something else, \fB*\fR changed and not saved. Below
+the list are the selected option's description and where its value comes from
+(\fBdefault 0% · theme 30% · panel 50% → 60%\fR). On a wide screen there is a
+column of sources and an index of the groups.
+.PP
+\fBThe profile in use has the last word.\fR A profile's \fBset\fR, its \fBtheme\fR keys
+(\fBtheme.base\fR counts as the \fBtheme\fR setting) and whatever its setup
+\fBranma.set\fRs are applied after \fBsettings.toml\fR (see
+Profiles\fR), so a value saved here does not take while that profile
+is in use. The panel says so rather than revert silently: the option is marked
+\fB▲\fR, its source line ends with the profile's value as the one in force
+(\fBdefault ask · panel sumi · profile main sekai\fR), and above it the panel says
+\fBprofile main sets theme to sekai; this is saved, but it won't take while main
+is in use\fR. An edit to such an option is not previewed live, since the
+profile would put its own value back; saving it still writes it (to take once
+the profile is not in use), and says the same in a toast. The panel never
+writes into a profile's file: to change what a profile sets, edit the profile.
 .PP
 The panel draws in the colours it opened with, so editing one it uses (the
 toast and picker roles) does not repaint it under you. It shows a sample row in

@@ -1042,6 +1042,31 @@ pub struct Layers {
     /// What the settings panel shows live and has not saved, by home.
     pub pending_set: Table,
     pub pending_theme: Table,
+    /// The profile in use, and what it sets: its `set`, its setup's
+    /// `ranma.set`s and its `theme` keys (a `theme.base` as `theme`). It is
+    /// applied after `settings.toml`, so it has the last word, and the
+    /// settings panel says so rather than save a value that won't take.
+    pub profile: Option<ProfileLayer>,
+}
+
+/// What the profile in use sets, by home (`Layers::profile`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ProfileLayer {
+    pub name: String,
+    pub set: Table,
+    pub theme: Table,
+}
+
+impl Layers {
+    /// The profile in use, and its value for the option, when it sets it.
+    pub fn profile_value(&self, o: &Opt) -> Option<(String, Value)> {
+        let p = self.profile.as_ref()?;
+        let table = match o.home {
+            Home::Init => &p.set,
+            Home::Theme => &p.theme,
+        };
+        Some((p.name.clone(), get(table, &o.key)?.clone()))
+    }
 }
 
 impl Layers {

@@ -357,7 +357,7 @@ sent them, which it is not asked to.
 | `pane_switcher` | Every pane in every session, filterable; picking one goes there. |
 | `logs` | ranma's log in a float, in the pager or the editor (`logs_open`), at its end. See [The log](#the-log). A click on an error in the bar does the same. |
 | `workspace_switcher` | The shown session's workspaces, filterable, the current one marked `●`, each with how many panes it has (and the scratchpad, when it has any); picking one goes there. A name no workspace has offers `new workspace: NAME`, which opens an empty one by that name. |
-| `choose_theme` | Every theme (the built-in and `~/.config/ranma/themes/*.toml`), the one in use marked `●`. Each is shown as the selection reaches it (arrows, the wheel, the pointer, typing); `Enter` keeps it, writing `theme` to `settings.toml`, and `Esc` (or closing the picker any other way) puts the old one back. A theme that would not load says why on its row and is not shown. `leader y t`. |
+| `choose_theme` | Every theme (the built-in and `~/.config/ranma/themes/*.toml`), the one in use marked `●`. Each is shown as the selection reaches it (arrows, the wheel, the pointer, typing); `Enter` keeps it, writing `theme` to `settings.toml`, and `Esc` (or closing the picker any other way) puts the old one back; when the profile in use sets the theme (its setup's `ranma.set`, or its `theme.base`), `Enter` still saves but a toast says the profile's theme stays while it is in use. A theme that would not load says why on its row and is not shown. `leader y t`. |
 | `pane_menu` | The focused pane's menu (what a right click on it opens), with no pointer: for a toolbar button or a key (`leader x m`). Centred, or a sheet on a touch screen. |
 | `session_switcher` | The sessions, filterable, opened on the current one (marked `●`). A name that does not exist offers to create it; `Ctrl+R` renames the selected one. |
 | `new_session [name]` | Create a session and switch to it; without a name it is numbered. |
@@ -1852,10 +1852,24 @@ screen (see [Screens](#screens-ranmascreen)).
 Edits apply live as you make them and are saved only with `w`. One that ranma
 refuses (a leader that is no chord, a theme that does not load) is taken back,
 with the reason on the panel. The marks after a name: `•` differs from the
-default, `◆` the panel's value wins over what init.lua or the theme says, `*`
-changed and not saved. Below the list are the selected option's description
-and where its value comes from (`default 0% · theme 30% · panel 50% → 60%`).
-On a wide screen there is a column of sources and an index of the groups.
+default, `◆` the panel's value wins over what init.lua or the theme says, `▲`
+the profile in use sets it to something else, `*` changed and not saved. Below
+the list are the selected option's description and where its value comes from
+(`default 0% · theme 30% · panel 50% → 60%`). On a wide screen there is a
+column of sources and an index of the groups.
+
+**The profile in use has the last word.** A profile's `set`, its `theme` keys
+(`theme.base` counts as the `theme` setting) and whatever its setup
+`ranma.set`s are applied after `settings.toml` (see
+[Profiles](#profiles--ranmaprofilename-def)), so a value saved here does not take while that profile
+is in use. The panel says so rather than revert silently: the option is marked
+`▲`, its source line ends with the profile's value as the one in force
+(`default ask · panel sumi · profile main sekai`), and above it the panel says
+`profile main sets theme to sekai; this is saved, but it won't take while main
+is in use`. An edit to such an option is not previewed live, since the
+profile would put its own value back; saving it still writes it (to take once
+the profile is not in use), and says the same in a toast. The panel never
+writes into a profile's file: to change what a profile sets, edit the profile.
 
 The panel draws in the colours it opened with, so editing one it uses (the
 toast and picker roles) does not repaint it under you. It shows a sample row in
