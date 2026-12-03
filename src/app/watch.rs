@@ -142,3 +142,76 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::testing;
+
+    /// A watch whose function counts its calls in the Lua global `seen`, and
+    /// keeps the last row's text in `last`.
+    fn counting(a: &App) -> std::rc::Rc<mlua::RegistryKey> {
+        let lua = &a.config.lua;
+        lua.load("seen = 0").exec().unwrap();
+        let f: mlua::Function = lua
+            .load("function(m) seen = seen + 1; last = m.text end")
+            .eval()
+            .unwrap();
+        std::rc::Rc::new(lua.create_registry_value(f).unwrap())
+    }
+
+    fn seen(a: &App) -> i64 {
+        a.config.lua.globals().get("seen").unwrap()
+    }
+
+    #[test]
+    fn a_watch_hears_each_new_match_once() {
+        let (mut a, _events) = testing::app(None);
+        let id = testing::open_showing(&mut a, r"printf 'proceed?\n'; exec cat", "proceed?");
+        let f = counting(&a);
+        let e = a.add_watch(1, 99, "x", f.clone()).unwrap_err();
+        assert_eq!(e, "no pane 99");
+        let e = a.add_watch(1, id, "(", f.clone()).unwrap_err();
+        assert!(e.starts_with("pane:watch:"), "{e}");
+
+        // A match already on screen is news at the first look.
+        a.add_watch(1, id, r"proceed\?", f.clone()).unwrap();
+        a.look(Instant::now());
+        assert_eq!(seen(&a), 1);
+        let last: String = a.config.lua.globals().get("last").unwrap();
+        assert_eq!(last, "proceed?");
+        // Nothing printed, nothing looked at.
+        a.look(Instant::now() + WATCH_LOOK * 2);
+        assert_eq!(seen(&a), 1);
+
+        // The same text printed again, on rows of its own, is news: the
+        // tty's echo and cat's.
+        let input = crate::ipc::SendInput::Text("proceed?\n".into());
+        a.send_input(id, &input).unwrap();
+        assert!(testing::eventually(|| testing::screen(&a, id)
+            .matches("proceed?")
+            .count()
+            == 3));
+        a.watch_output(id);
+        // Not before WATCH_LOOK has passed: what prints within it is one look.
+        a.look(Instant::now());
+        assert_eq!(seen(&a), 1);
+        a.look(Instant::now() + WATCH_LOOK * 2);
+        assert_eq!(seen(&a), 3);
+
+        // A new command: what was seen belongs to the last run.
+        a.rewatch(id);
+        a.look(Instant::now() + WATCH_LOOK * 2);
+        assert_eq!(seen(&a), 6);
+        // Unwatched, or the pane forgotten: silence.
+        a.unwatch(1);
+        a.rewatch(id);
+        a.watch_output(id);
+        a.look(Instant::now() + WATCH_LOOK * 2);
+        assert_eq!(seen(&a), 6);
+        a.add_watch(2, id, "proceed", f).unwrap();
+        a.forget_watches(id);
+        a.look(Instant::now() + WATCH_LOOK * 2);
+        assert_eq!(seen(&a), 6);
+    }
+}
