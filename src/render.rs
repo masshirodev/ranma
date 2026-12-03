@@ -3744,15 +3744,35 @@ mod tests {
 
     /// An app with one pane running `command`, drawn until its screen shows
     /// `text`; the events receiver is held for the pane's threads.
-    fn live_app(
-        command: &str,
-        text: &str,
-    ) -> (
+    type Live = (
         crate::app::App,
         std::sync::mpsc::Receiver<crate::pane::AppEvent>,
-    ) {
+    );
+
+    fn live_app(command: &str, text: &str) -> Live {
+        live_app_themed(None, command, text)
+    }
+
+    /// `live_app` with this theme (TOML) in force.
+    fn live_app_themed(theme: Option<&str>, command: &str, text: &str) -> Live {
         use crate::pane::AppEvent;
-        let config = crate::config::load_from(None, None, None).unwrap();
+        let config = match theme {
+            None => crate::config::load_from(None, None, None).unwrap(),
+            Some(t) => {
+                let dir = std::env::temp_dir().join(format!(
+                    "ranma-render-live-{}-{:?}",
+                    std::process::id(),
+                    std::thread::current().id()
+                ));
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(dir.join("themes")).unwrap();
+                std::fs::write(dir.join("themes").join("t.toml"), t).unwrap();
+                let config =
+                    crate::config::load_from(Some(&dir), None, Some("ranma.set { theme = \"t\" }"));
+                std::fs::remove_dir_all(&dir).unwrap();
+                config.unwrap()
+            }
+        };
         let (tx, events) = std::sync::mpsc::channel();
         let mut app = crate::app::App::new(config, tx, 60, 12);
         let (reply, answer) = std::sync::mpsc::channel();
@@ -3876,5 +3896,58 @@ mod tests {
             assert_eq!((cell.fg, cell.bg), (color(c.mode_fg), color(c.mode_bg)));
             assert!(cell.modifier.contains(Modifier::BOLD));
         }
+    }
+
+    #[test]
+    fn each_border_style_draws_its_own_corners() {
+        for (style, corner) in [
+            ("[border]\nstyle = \"rounded\"", "╭"),
+            ("[border]\nstyle = \"plain\"", "┌"),
+            ("[border]\nstyle = \"thick\"", "┏"),
+            ("[border]\nstyle = \"double\"", "╔"),
+            ("[border]\nstyle = \"ascii\"", "+"),
+            ("[border]\nstyle = \"custom\"\nchars = \"abcd-!\"", "a"),
+        ] {
+            let (app, _events) = live_app_themed(Some(style), "printf here; exec cat", "here");
+            let b = frame(&app);
+            let (x, y) = find(&b, "here");
+            // The text's cell is inside the border: the corner is up and left.
+            let at = |dx: u16, dy: u16| b[(x - dx, y - dy)].symbol().to_string();
+            assert_eq!(at(1, 1), corner, "{style}:\n{}", rows(&b).join("\n"));
+        }
+    }
+
+    #[test]
+    fn the_scrollbar_shows_where_the_view_is_in_the_history() {
+        let lines = "seq 1 60; exec cat";
+        // The pane's right edge, top to bottom.
+        let right_edge = |b: &ratatui::buffer::Buffer| -> String {
+            let (_, y) = find(b, "60");
+            let edge = (0..b.area.width)
+                .rfind(|cx| !b[(*cx, y)].symbol().trim().is_empty())
+                .unwrap();
+            (0..b.area.height)
+                .map(|cy| b[(edge, cy)].symbol().to_string())
+                .collect()
+        };
+        let (app, _events) = live_app_themed(Some("[panes]\nscrollbar = \"on\""), lines, "60");
+        assert!(
+            right_edge(&frame(&app)).contains('┃'),
+            "on: a thumb with history"
+        );
+        let (app, _events) = live_app_themed(
+            Some("[border]\nstyle = \"ascii\"\n[panes]\nscrollbar = \"on\""),
+            lines,
+            "60",
+        );
+        assert!(
+            right_edge(&frame(&app)).contains('#'),
+            "ascii: its own thumb"
+        );
+        // Scrolled, the default: none while the view is at the bottom.
+        let (app, _events) = live_app(lines, "60");
+        assert!(!right_edge(&frame(&app)).contains('┃'));
+        let (app, _events) = live_app_themed(Some("[panes]\nscrollbar = \"off\""), lines, "60");
+        assert!(!right_edge(&frame(&app)).contains('┃'));
     }
 }
