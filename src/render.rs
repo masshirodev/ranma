@@ -3739,4 +3739,142 @@ mod tests {
         assert_eq!(display_char('a'), 'a');
         assert_eq!(display_char('日'), '日');
     }
+
+    // ---- a whole frame, over a pane with a process behind it -------------------
+
+    /// An app with one pane running `command`, drawn until its screen shows
+    /// `text`; the events receiver is held for the pane's threads.
+    fn live_app(
+        command: &str,
+        text: &str,
+    ) -> (
+        crate::app::App,
+        std::sync::mpsc::Receiver<crate::pane::AppEvent>,
+    ) {
+        use crate::pane::AppEvent;
+        let config = crate::config::load_from(None, None, None).unwrap();
+        let (tx, events) = std::sync::mpsc::channel();
+        let mut app = crate::app::App::new(config, tx, 60, 12);
+        let (reply, answer) = std::sync::mpsc::channel();
+        let spec = crate::ipc::OpenSpec {
+            command: Some(command.into()),
+            ..Default::default()
+        };
+        app.handle(AppEvent::Query(crate::ipc::Query::Open(spec), reply));
+        answer.recv().unwrap().unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !rows(&frame(&app)).iter().any(|r| r.contains(text)) {
+            assert!(std::time::Instant::now() < end, "{text:?} never drew");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        (app, events)
+    }
+
+    fn frame(app: &crate::app::App) -> ratatui::buffer::Buffer {
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 12)).unwrap();
+        t.draw(|f| {
+            draw(f, app);
+        })
+        .unwrap();
+        t.backend().buffer().clone()
+    }
+
+    /// Where `needle` first starts in the frame, as (x, y).
+    fn find(b: &ratatui::buffer::Buffer, needle: &str) -> (u16, u16) {
+        let first = needle.chars().next().unwrap().to_string();
+        for y in 0..b.area.height {
+            for x in 0..b.area.width {
+                let here: String = (x..(x + needle.chars().count() as u16).min(b.area.width))
+                    .map(|x| b[(x, y)].symbol().to_string())
+                    .collect();
+                if b[(x, y)].symbol() == first && here == needle {
+                    return (x, y);
+                }
+            }
+        }
+        panic!("{needle:?} not drawn:\n{}", rows(b).join("\n"));
+    }
+
+    fn act(app: &mut crate::app::App, action: &str) {
+        app.handle(crate::pane::AppEvent::Action(action.parse().unwrap()));
+    }
+
+    fn type_keys(app: &mut crate::app::App, text: &str) {
+        use crossterm::event::{Event, KeyCode, KeyEvent};
+        for c in text.chars() {
+            let code = if c == '\n' {
+                KeyCode::Enter
+            } else {
+                KeyCode::Char(c)
+            };
+            app.handle(crate::pane::AppEvent::Input(Event::Key(KeyEvent::from(
+                code,
+            ))));
+        }
+    }
+
+    #[test]
+    fn a_panes_cells_draw_in_their_colours_and_attributes() {
+        let (app, _events) = live_app(
+            r"printf '\033[31mred\033[0m \033[1mbold\033[0m \033[4munder\033[0m plain'; exec cat",
+            "plain",
+        );
+        let b = frame(&app);
+        let (x, y) = find(&b, "red");
+        assert_eq!(b[(x, y)].fg, Color::Indexed(1), "the program's red");
+        let (x, y) = find(&b, "bold");
+        assert!(b[(x, y)].modifier.contains(Modifier::BOLD));
+        let (x, y) = find(&b, "under");
+        assert!(b[(x, y)].modifier.contains(Modifier::UNDERLINED));
+        let (x, y) = find(&b, "plain");
+        assert_eq!(b[(x, y)].modifier, Modifier::empty());
+    }
+
+    #[test]
+    fn a_search_lights_its_matches_and_the_current_one_apart() {
+        let (mut app, _events) = live_app(r"printf 'one alpha\nalpha two'; exec cat", "alpha two");
+        act(&mut app, "copy_search backward");
+        type_keys(&mut app, "alpha\n");
+        let b = frame(&app);
+        let c = &app.config.theme.colors;
+        let (x, y) = find(&b, "alpha two");
+        assert_eq!(
+            b[(x, y)].bg,
+            color(c.search_current_bg),
+            "the nearest, above the cursor"
+        );
+        assert_eq!(b[(x + 4, y)].bg, color(c.search_current_bg));
+        assert_ne!(
+            b[(x + 6, y)].bg,
+            color(c.search_current_bg),
+            "past the match"
+        );
+        let (x, y) = find(&b, "one alpha");
+        assert_eq!(b[(x + 4, y)].bg, color(c.search_bg), "another match, lit");
+        assert_ne!(b[(x, y)].bg, color(c.search_bg), "not a match");
+    }
+
+    #[test]
+    fn hint_labels_draw_over_their_links_in_the_mode_colours() {
+        let (mut app, _events) = live_app(
+            "printf 'go https://a.io/x then https://b.io/y'; exec cat",
+            "b.io/y",
+        );
+        act(&mut app, "hints");
+        let b = frame(&app);
+        let c = &app.config.theme.colors;
+        let labels = app.hint_state().unwrap().links.clone();
+        assert_eq!(labels.len(), 2);
+        // Each label covers its link's first cell; the rest of the link shows.
+        for (label, target) in [
+            (&labels[0].0, "ttps://a.io/x"),
+            (&labels[1].0, "ttps://b.io/y"),
+        ] {
+            let (x, y) = find(&b, target);
+            let cell = &b[(x - 1, y)];
+            assert_eq!(cell.symbol(), label.as_str());
+            assert_eq!((cell.fg, cell.bg), (color(c.mode_fg), color(c.mode_bg)));
+            assert!(cell.modifier.contains(Modifier::BOLD));
+        }
+    }
 }
