@@ -73,7 +73,7 @@ can send.
    ```
 
    `doc/TESTING.md` says what each check covers. Coverage of lines and
-   functions must stay at or above 84% (`cargo llvm-cov --summary-only`):
+   functions must stay at or above 85% (`cargo llvm-cov --summary-only`):
    a change that lowers it brings tests with it.
 
 4. Keep the docs in step, in the same commit:

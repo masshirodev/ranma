@@ -506,7 +506,6 @@ pub fn base64(input: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::base64;
 
     #[test]
     fn base64_matches_the_standard() {
@@ -516,5 +515,166 @@ mod tests {
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(base64(b"foobar"), "Zm9vYmFy");
         assert_eq!(base64("日本".as_bytes()), "5pel5pys");
+    }
+
+    use super::*;
+    use crate::app::testing;
+
+    fn press(a: &mut App, code: KeyCode, mods: KeyModifiers) {
+        a.copy_key(&KeyEvent::new(code, mods));
+    }
+
+    fn typed(a: &mut App, text: &str) {
+        for c in text.chars() {
+            press(a, KeyCode::Char(c), KeyModifiers::NONE);
+        }
+    }
+
+    fn copied(a: &App) -> Vec<String> {
+        a.host_out
+            .iter()
+            .filter_map(|s| s.strip_prefix(b"\x1b]52;c;".as_slice()))
+            .map(|s| {
+                String::from_utf8_lossy(s)
+                    .trim_end_matches('\x07')
+                    .to_string()
+            })
+            .collect()
+    }
+
+    /// Three lines on a real pane, with the cursor after the last.
+    fn three_lines() -> (
+        App,
+        PaneId,
+        std::sync::mpsc::Receiver<crate::pane::AppEvent>,
+    ) {
+        let (mut a, events) = testing::app(None);
+        let id = testing::open_showing(
+            &mut a,
+            r"printf 'alpha beta\ngamma alpha\ndelta'; exec cat",
+            "delta",
+        );
+        (a, id, events)
+    }
+
+    fn at(m: &Match) -> (i32, usize) {
+        (m.start().line.0, m.start().column.0)
+    }
+
+    #[test]
+    fn a_search_typed_in_copy_mode_walks_its_matches_and_yanks_one() {
+        let (mut a, id, _events) = three_lines();
+        a.enter_copy_mode(None);
+        assert_eq!(a.copy_state().map(|c| c.pane), Some(id));
+        assert_eq!(a.mode, Mode::Copy);
+        // `?` searches up from the cursor; each letter narrows in place.
+        typed(&mut a, "?alpha");
+        let c = a.copy_state().unwrap();
+        let s = c.search.as_ref().unwrap();
+        assert!(s.editing && s.backward && !s.failed);
+        assert_eq!(s.query, "alpha");
+        assert_eq!(
+            c.current.as_ref().map(at),
+            Some((1, 6)),
+            "the nearest, above"
+        );
+        assert_eq!(c.hits.len(), 2, "both lit");
+        press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(!a.copy_state().unwrap().search.as_ref().unwrap().editing);
+        // n goes on the way the search went, N back.
+        typed(&mut a, "n");
+        assert_eq!(
+            a.copy_state().unwrap().current.as_ref().map(at),
+            Some((0, 0))
+        );
+        typed(&mut a, "N");
+        assert_eq!(
+            a.copy_state().unwrap().current.as_ref().map(at),
+            Some((1, 6))
+        );
+        // y with nothing selected copies the match, and leaves copy mode.
+        typed(&mut a, "y");
+        assert_eq!(copied(&a), [base64(b"alpha")]);
+        assert_eq!(a.status.as_deref(), Some("copied 5 characters"));
+        assert!(a.copy_state().is_none());
+        assert_eq!(a.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn a_search_that_fails_or_is_cancelled_goes_back_where_it_started() {
+        let (mut a, _id, _events) = three_lines();
+        // Entered by a search: an empty one leaves copy mode altogether.
+        a.enter_copy_mode(Some(false));
+        typed(&mut a, "zzz");
+        assert!(a.copy_state().unwrap().search.as_ref().unwrap().failed);
+        assert!(a.copy_state().unwrap().current.is_none());
+        for _ in 0..3 {
+            press(&mut a, KeyCode::Backspace, KeyModifiers::NONE);
+        }
+        assert!(!a.copy_state().unwrap().search.as_ref().unwrap().failed);
+        press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(a.copy_state().is_none());
+
+        // In copy mode already: Escape ends the search and stays, at the
+        // point it started from.
+        a.enter_copy_mode(None);
+        let cursor = |a: &App| {
+            a.panes[&a.copy_state().unwrap().pane]
+                .term
+                .lock()
+                .vi_mode_cursor
+                .point
+        };
+        let origin = cursor(&a);
+        typed(&mut a, "/gamma");
+        typed(&mut a, "?");
+        // `?` is a letter of the query while it is typed.
+        assert_eq!(
+            a.copy_state().unwrap().search.as_ref().unwrap().query,
+            "gamma?"
+        );
+        press(&mut a, KeyCode::Char('u'), KeyModifiers::CONTROL);
+        typed(&mut a, "gam");
+        assert_ne!(cursor(&a), origin);
+        press(&mut a, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(a.copy_state().unwrap().search.is_none());
+        assert_eq!(cursor(&a), origin);
+        // A failed search, confirmed, is dropped; ctrl+c in the prompt leaves.
+        typed(&mut a, "/qqq");
+        press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(a.copy_state().unwrap().search.is_none());
+        typed(&mut a, "/");
+        press(&mut a, KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(a.copy_state().is_none());
+    }
+
+    #[test]
+    fn lines_selected_with_motions_are_yanked_whole() {
+        let (mut a, _id, _events) = three_lines();
+        a.enter_copy_mode(None);
+        // To the top, select by line, one down, yank.
+        typed(&mut a, "gVj");
+        typed(&mut a, "y");
+        let got = copied(&a);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0], base64(b"alpha beta\ngamma alpha\n"));
+        // From the start of the second line, a word forward and a character
+        // selection to its end: `alpha`.
+        a.enter_copy_mode(None);
+        typed(&mut a, "gj0wvel");
+        typed(&mut a, "hy");
+        assert_eq!(copied(&a)[1], base64(b"alpha"));
+        // Nothing selected and no match: nothing to copy, and it says how.
+        a.enter_copy_mode(None);
+        typed(&mut a, "y");
+        assert_eq!(copied(&a).len(), 2);
+        assert_eq!(
+            a.status.as_deref(),
+            Some("nothing selected (v starts a selection)")
+        );
+        // q leaves without copying; a key nothing binds does nothing.
+        a.enter_copy_mode(None);
+        typed(&mut a, "zq");
+        assert!(a.copy_state().is_none());
     }
 }
