@@ -541,4 +541,91 @@ mod tests {
         assert_eq!(p.kind, crate::picker::Kind::MoveWorkspace);
         assert_eq!(p.selected, 0);
     }
+
+    /// Where `ranma open` puts a pane, on panes with processes behind them.
+    #[test]
+    fn open_puts_a_pane_where_it_is_asked_and_can_leave_the_view_alone() {
+        use crate::ipc::OpenSpec;
+        let (mut a, _events) = crate::app::testing::app(None);
+        let first = crate::app::testing::open(&mut a, "cat");
+        assert_eq!((a.session_name(), a.current), ("main", 1));
+
+        // In the background: a new session, workspace 3 named, an accent;
+        // the view and the focus stay where they were.
+        let bg = a
+            .open_spec(OpenSpec {
+                session: Some("agents".into()),
+                workspace: Some(crate::action::WorkspaceTarget::Index(3)),
+                workspace_name: Some("lead".into()),
+                accent: Some(crate::theme::Color::Indexed(2)),
+                name: Some("teammate".into()),
+                command: Some("cat".into()),
+                background: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!((a.session_name(), a.current), ("main", 1));
+        assert_eq!(a.focused(), Some(first));
+        assert_eq!(names(&a), ["main", "agents"]);
+        let agents = &a.sessions[1];
+        assert_eq!(agents.accent, Some(crate::theme::Color::Indexed(2)));
+        let ws = &agents.workspaces[&3];
+        assert_eq!(ws.name.as_deref(), Some("lead"));
+        assert!(ws.contains(bg));
+        assert_eq!(a.panes[&bg].label(), "teammate");
+
+        // In the foreground, floating at a size, into the session that exists.
+        let fl = a
+            .open_spec(OpenSpec {
+                session: Some("agents".into()),
+                float: Some((50, 40)),
+                command: Some("cat".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(a.session_name(), "agents");
+        assert!(a.active().is_floating(fl));
+        assert_eq!(a.focused(), Some(fl));
+
+        // Beside a pane is in its session and workspace, so not with either.
+        let e = a
+            .open_spec(OpenSpec {
+                beside: Some((first, crate::action::Dir::Right)),
+                session: Some("main".into()),
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert!(e.contains("do not go with it"), "{e}");
+        let e = a
+            .open_spec(OpenSpec {
+                beside: Some((99, crate::action::Dir::Right)),
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert!(e.starts_with("no pane 99"), "{e}");
+        // Beside a pane in a session not shown: that session comes to view.
+        let next = a
+            .open_spec(OpenSpec {
+                beside: Some((first, crate::action::Dir::Down)),
+                command: Some("cat".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(a.session_name(), "main");
+        assert!(a.active().contains(next));
+    }
+
+    #[test]
+    fn session_names_are_free_ones() {
+        let mut a = app(&[("main", &[(1, &[1])]), ("2", &[(1, &[2])])]);
+        assert_eq!(a.free_session_name(None), Ok("3".into()));
+        assert_eq!(a.free_session_name(Some("  ")), Ok("3".into()));
+        assert_eq!(a.free_session_name(Some(" work ")), Ok("work".into()));
+        let e = a.free_session_name(Some("main")).unwrap_err();
+        assert_eq!(e, "a session called `main` exists");
+        // new_session refuses a taken name with that message, and adds none.
+        a.new_session(Some("2"));
+        assert_eq!(a.status.as_deref(), Some("a session called `2` exists"));
+        assert_eq!(names(&a), ["main", "2"]);
+    }
 }
