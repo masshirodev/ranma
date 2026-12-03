@@ -212,24 +212,29 @@ fn stamp_path() -> Option<PathBuf> {
 
 /// Whether a check is due: none within `interval`, by any ranma.
 pub fn due(interval: Duration) -> bool {
-    let Some(p) = stamp_path() else {
-        return true;
-    };
-    match std::fs::metadata(&p).and_then(|m| m.modified()) {
-        Ok(t) => SystemTime::now()
-            .duration_since(t)
-            .map_or(true, |age| age >= interval),
+    stamp_path().is_none_or(|p| due_at(&p, interval, SystemTime::now()))
+}
+
+/// Due when the stamp at `p` is `interval` old, or missing or unreadable:
+/// a check too many costs a fetch, a check never made costs the update.
+fn due_at(p: &Path, interval: Duration, now: SystemTime) -> bool {
+    match std::fs::metadata(p).and_then(|m| m.modified()) {
+        Ok(t) => now.duration_since(t).map_or(true, |age| age >= interval),
         Err(_) => true,
     }
 }
 
 fn mark_checked() {
     if let Some(p) = stamp_path() {
-        if let Some(dir) = p.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(&p, BUILD_SHA);
+        mark_checked_at(&p);
     }
+}
+
+fn mark_checked_at(p: &Path) {
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(p, BUILD_SHA);
 }
 
 /// Check in the background now and then every `interval`, reporting an update
@@ -475,6 +480,24 @@ fn shell_quote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_check_is_due_when_the_stamp_is_old_or_missing() {
+        let dir = std::env::temp_dir().join(format!("ranma-due-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let stamp = dir.join("ranma/update-check");
+        let day = Duration::from_secs(86_400);
+        assert!(due_at(&stamp, day, SystemTime::now()), "never checked");
+        mark_checked_at(&stamp);
+        let now = std::fs::metadata(&stamp).unwrap().modified().unwrap();
+        assert_eq!(std::fs::read_to_string(&stamp).unwrap(), BUILD_SHA);
+        assert!(!due_at(&stamp, day, now), "just checked, by any ranma");
+        assert!(due_at(&stamp, day, now + day), "a day on");
+        assert!(!due_at(&stamp, day, now + day / 2));
+        // A clock set back is not a reason to wait forever.
+        assert!(due_at(&stamp, day, now - day));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_packaged_build_never_checks_and_names_its_package() {
