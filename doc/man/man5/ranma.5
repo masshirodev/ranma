@@ -1163,10 +1163,11 @@ name's snapshot to \fBNAME.last.toml\fR and asks whether to bring it back:
 .PP
 The question's keys are on its bottom border:
 .IP \(bu 2
-\fBEnter\fR (or \fBy\fR): every pane comes back with its command typed and waiting
-on its prompt; one Enter in each runs it.
+\fBEnter\fR (or \fBy\fR, \fBr\fR): every pane comes back and its command runs.
 .IP \(bu 2
-\fBr\fR: the same, and the commands run.
+\fBw\fR: every pane comes back with its command typed and waiting on its
+prompt; one Enter in each runs it. A command left waiting is not in the
+next snapshot until it runs.
 .IP \(bu 2
 \fBEsc\fR, anything else: not now. The \fBrestore\fR action (\fBleader :\fR) brings it
 back later, until the next fresh server of that name replaces it.

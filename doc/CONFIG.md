@@ -738,9 +738,10 @@ name's snapshot to `NAME.last.toml` and asks whether to bring it back:
 
 The question's keys are on its bottom border:
 
-- `Enter` (or `y`): every pane comes back with its command typed and waiting
-  on its prompt; one Enter in each runs it.
-- `r`: the same, and the commands run.
+- `Enter` (or `y`, `r`): every pane comes back and its command runs.
+- `w`: every pane comes back with its command typed and waiting on its
+  prompt; one Enter in each runs it. A command left waiting is not in the
+  next snapshot until it runs.
 - `Esc`, anything else: not now. The `restore` action (`leader :`) brings it
   back later, until the next fresh server of that name replaces it.
 

@@ -762,10 +762,10 @@ T send-keys -t r "$ENV $BIN attach rs" Enter
 for _ in $(seq 1 40); do rscreen | grep -q 'bring back the last session' && break; sleep 0.25; done
 rscreen | grep -q '2 panes in 1 session' || fail "a fresh server did not offer its snapshot ($(rscreen | tail -4))"
 [ -f "$STATE/ranma/servers/rs.last.toml" ] || fail "the snapshot was not set aside"
-T send-keys -t r Enter
+T send-keys -t r w
 for _ in $(seq 1 40); do rscreen | grep -q 'echo restored-\$((6 \* 7))' && break; sleep 0.25; done
 rscreen | grep -q 'echo restored-\$((6 \* 7))' || fail "the restored command is not waiting on its prompt ($(rscreen | tail -4))"
-rscreen | grep -q 'restored-42' && fail "a restored command ran without being asked"
+rscreen | grep -q 'restored-42' && fail "w ran a restored command"
 [ "$(rscreen | grep -c '╭')" -ge 1 ] && [ "$(rscreen | head -1 | grep -o '╭' | wc -l)" -eq 2 ] ||
   fail "the restore did not lay out two panes side by side ($(rscreen | head -1))"
 $ENV $BIN kill rs; sleep 0.5
@@ -938,6 +938,9 @@ T send-keys -t h Enter
 hwait h 'restored 2 panes' || fail "Enter did not restore both panes ($(hscreen h | tail -2))"
 [ "$($ENV RANMA_SOCKET=$RSOCK $BIN panes | tail -n +2 | wc -l | tr -d ' ')" = 2 ] ||
   fail "restore made other than two panes ($($ENV RANMA_SOCKET=$RSOCK $BIN panes))"
+for _ in $(seq 1 40); do $ENV RANMA_SOCKET=$RSOCK $BIN panes | grep -q ' sleep ' && break; sleep 0.25; done
+$ENV RANMA_SOCKET=$RSOCK $BIN panes | grep -q ' sleep ' ||
+  fail "Enter restored without running the commands ($($ENV RANMA_SOCKET=$RSOCK $BIN panes))"
 R1=$($ENV RANMA_SOCKET=$RSOCK $BIN panes | awk 'NR==2 { sub(/\*/, "", $1); print $1 }')
 [ "$($ENV RANMA_SOCKET=$RSOCK $BIN lua "return ranma.pane($R1):cwd()")" = '"/usr"' ] ||
   fail "the first shell did not start again in /usr"

@@ -77,7 +77,7 @@ impl App {
 
     fn offer_restore(&mut self, snap: restore::Server) {
         let message = format!(
-            "{}.  Enter: restore, commands waiting on the prompt · r: restore and run them · Esc: not now",
+            "{}.  Enter: restore and run the commands · w: restore, commands waiting on the prompt · Esc: not now",
             snap.summary(now_secs())
         );
         self.picker = Some(Picker::question(
@@ -520,11 +520,15 @@ mod tests {
         use crossterm::event::{KeyCode, KeyModifiers};
         let key = |c| KeyEvent::new(c, KeyModifiers::NONE);
         assert_eq!(
-            p.key(&key(KeyCode::Char('r'))),
-            crate::picker::Outcome::Submit("run".into())
+            p.key(&key(KeyCode::Char('w'))),
+            crate::picker::Outcome::Submit("wait".into())
         );
         assert_eq!(
             p.key(&key(KeyCode::Enter)),
+            crate::picker::Outcome::Submit("y".into())
+        );
+        assert_eq!(
+            p.key(&key(KeyCode::Char('r'))),
             crate::picker::Outcome::Submit("y".into())
         );
         assert_eq!(p.key(&key(KeyCode::Esc)), crate::picker::Outcome::Cancel);

@@ -13,6 +13,12 @@ commit log has the detail.
 
 ## [Unreleased]
 
+### Changed
+
+- The restore offer's `Enter` (and `y`) now restores and runs each pane's
+  command; `w` restores with them waiting on their prompts, as `Enter` did.
+  `r` still restores and runs.
+
 ### Fixed
 
 - `restore` brings a session back after a reboot. It never did: a shutdown
@@ -21,7 +27,7 @@ commit log has the detail.
   `SIGHUP`) died without writing; and the last snapshot a quitting server
   wrote had every pane's directory and command blanked. A pane that ends
   with nobody typing now leaves the snapshot as it was until someone types.
-- The restore offer shows its keys (Enter, `r`, Esc) on its border. Any
+- The restore offer shows its keys (Enter, `w`, Esc) on its border. Any
   question whose keys were wider than its message was drawn without them.
 - Restoring starts the new server's first shell again in the first pane's
   directory, with its command. It kept its own, so a one-pane snapshot

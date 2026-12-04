@@ -666,10 +666,13 @@ scratchpad's floats.
 
 A **fresh** server, one started rather than upgraded in place, moves its
 name's snapshot aside to `NAME.last.toml` before writing its own, and offers
-it: `Enter` restores with each pane's command typed and waiting at its
-prompt, `r` restores and runs them, `Esc` declines. Nothing runs that was
+it: `Enter` restores and runs each pane's command, `w` restores with them
+typed and waiting at their prompts, `Esc` declines. Nothing runs that was
 not asked for, which is the surprise the first sketch of this guarded with
-rules; one key says yes to all of it instead. The `restore` action brings
+rules; one key says yes to all of it instead. `Enter` first left the
+commands waiting, with `r` to run them; the owner moved running onto
+`Enter` (2026-12-03), since saying yes to a session is saying yes to what
+it was running, and a command left waiting is lost from the next snapshot. The `restore` action brings
 `NAME.last.toml` back later, until the next fresh start replaces it. Names
 line up after a reboot because servers are numbered from 1: the first
 terminal opened gets server 1, and server 1's snapshot. Restoring fills
@@ -1676,7 +1679,7 @@ Where it departs from the handoff, and why:
   44 wide: a launcher's width on a right-click menu covers what was clicked.
   The mock does not draw them.
 - The questions keep their wording; only the answers moved to the footer.
-  The restore question's are `↵ restore · r restore and run · esc not now`.
+  The restore question's are `↵ restore and run · w restore · esc not now`.
 
 Not done yet, as the handoff itself marks them later steps: matched letters
 in a `picker_match` role (it needs `fuzzy_score` to return positions), and a

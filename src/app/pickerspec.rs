@@ -218,8 +218,8 @@ impl App {
                 Kind::ConfirmRestore => (
                     msg,
                     &[
-                        ("↵", "restore"),
-                        ("r", "restore and run"),
+                        ("↵", "restore and run"),
+                        ("w", "restore"),
                         ("esc", "not now"),
                     ],
                 ),

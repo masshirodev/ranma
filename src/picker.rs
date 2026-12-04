@@ -81,8 +81,8 @@ pub enum Kind {
     ConfirmUpdate,
     /// The ranma servers: Enter moves this terminal to one, Ctrl+X kills one.
     Servers,
-    /// "Bring back the last session?": Enter or y restores with commands
-    /// waiting, r restores and runs them, anything else declines.
+    /// "Bring back the last session?": Enter, y or r restores and runs each
+    /// pane's command, w restores with them waiting, anything else declines.
     ConfirmRestore,
     /// "Kill server NAME?", answered as ConfirmQuit.
     ConfirmKill(String),
@@ -399,8 +399,13 @@ impl Picker {
             Kind::ConfirmQuit | Kind::ConfirmUpdate | Kind::ConfirmKill(_) | Kind::ConfirmRestore
         ) {
             return match key.code {
+                // The restore offer runs what it brings back on Enter (the
+                // owner's call, 2026-12-03); `w` leaves each command waiting.
+                KeyCode::Char('w') if !ctrl && self.kind == Kind::ConfirmRestore => {
+                    Outcome::Submit("wait".into())
+                }
                 KeyCode::Char('r') if !ctrl && self.kind == Kind::ConfirmRestore => {
-                    Outcome::Submit("run".into())
+                    Outcome::Submit("y".into())
                 }
                 KeyCode::Enter | KeyCode::Char('y' | 'Y') if !ctrl => Outcome::Submit("y".into()),
                 _ => Outcome::Cancel,

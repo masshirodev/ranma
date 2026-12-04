@@ -418,8 +418,8 @@ fn a_footer_wider_than_the_message_is_drawn() {
         title: title("bring back the last session?"),
         message: s("3 panes in 1 session, from just now."),
         footer: footer(&[
-            ("↵", "restore"),
-            ("r", "restore and run"),
+            ("↵", "restore and run"),
+            ("w", "restore"),
             ("esc", "not now"),
         ]),
         ..Spec::default()
@@ -431,7 +431,7 @@ fn a_footer_wider_than_the_message_is_drawn() {
             .map(|x| c.get(x, (p.y + p.h - 1) as u16).map_or(' ', |cell| cell.ch))
             .collect();
         assert!(
-            row.contains("↵ restore · r restore and run · esc not now"),
+            row.contains("↵ restore and run · w restore · esc not now"),
             "at {w} columns: {row:?}"
         );
     }
