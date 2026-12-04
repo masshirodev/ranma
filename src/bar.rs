@@ -401,14 +401,64 @@ pub fn rounded(seg: Segment, left: &str, right: &str) -> Segment {
     out
 }
 
-/// Join a side's modules with the separator, skipping empty ones.
+/// The `separator` module's name: a rule put where the bar lists it (card
+/// c499), which may be listed any number of times.
+pub const RULE: &str = "separator";
+
+/// The `separator` module's text when it is given none.
+pub const RULE_TEXT: &str = "│";
+
+/// A `separator` module: its text in `style` (`Separator` on the bar,
+/// `GroupSep` inside a group), marked as the rule it is. No pill and no
+/// padding of its own.
+pub fn rule(text: &str, style: Style) -> Segment {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    vec![Piece {
+        module: Some(RULE.to_string()),
+        ..Piece::new(text, style)
+    }]
+}
+
+/// A segment that is a `separator` module and nothing else.
+pub fn is_rule(seg: &[Piece]) -> bool {
+    !seg.is_empty() && seg.iter().all(|p| p.module.as_deref() == Some(RULE))
+}
+
+/// A side's (or a group's) segments as they show: the empty ones gone, and
+/// a rule kept only between two that show, so it never dangles at an edge,
+/// beside another rule, or beside a module showing nothing. Rules in a row
+/// are one.
+pub fn settle(segments: Vec<Segment>) -> Vec<Segment> {
+    let mut out: Vec<Segment> = Vec::with_capacity(segments.len());
+    for seg in segments.into_iter().filter(|s| width(s) > 0) {
+        let rule = is_rule(&seg);
+        // A rule first, or after another: nothing shows before it yet.
+        if rule && out.last().is_none_or(|s| is_rule(s)) {
+            continue;
+        }
+        out.push(seg);
+    }
+    if out.last().is_some_and(|s| is_rule(s)) {
+        out.pop();
+    }
+    out
+}
+
+/// Join a side's modules with the separator, skipping empty ones. A
+/// `separator` module is the rule where it stands: the theme's separator
+/// is not drawn on either side of it.
 fn join(segments: &[Segment], sep: &str) -> Vec<Piece> {
     let mut out = Vec::new();
-    for seg in segments.iter().filter(|s| width(s) > 0) {
-        if !out.is_empty() && !sep.is_empty() {
+    let mut after_rule = false;
+    for seg in settle(segments.to_vec()) {
+        let rule = is_rule(&seg);
+        if !out.is_empty() && !sep.is_empty() && !rule && !after_rule {
             out.push(Piece::new(sep, Style::Separator));
         }
-        out.extend(seg.iter().cloned());
+        after_rule = rule;
+        out.extend(seg);
     }
     out
 }
@@ -443,6 +493,18 @@ fn truncate(mut pieces: Vec<Piece>, max: usize) -> Vec<Piece> {
             used += w;
             out.push(p);
             continue;
+        }
+        // A rule is never shown in part: the ellipsis takes its place, in
+        // the text style, on the ground it stood on, since what it marks is
+        // the module cut after it.
+        if p.module.as_deref() == Some(RULE) {
+            out.push(Piece {
+                text: "…".to_string(),
+                style: Style::Normal,
+                module: None,
+                ..p
+            });
+            break;
         }
         let mut text = String::new();
         for c in p.text.chars() {
@@ -733,6 +795,66 @@ mod tests {
     fn separators_only_between_non_empty_modules() {
         let placed = fit(&[seg("a"), seg(""), seg("b")], &[], &[], "|", 10);
         assert_eq!(text_at(&placed, 10).trim_end(), "a|b");
+    }
+
+    fn rule_seg() -> Segment {
+        rule("│", Style::Separator)
+    }
+
+    /// The `separator` module (card c499): the rule where it is listed, and
+    /// the theme's separator not drawn on either side of it.
+    #[test]
+    fn a_rule_replaces_the_themes_separator_on_both_sides() {
+        let placed = fit(
+            &[seg("a"), rule_seg(), seg("b"), seg("c")],
+            &[],
+            &[],
+            " · ",
+            20,
+        );
+        assert_eq!(text_at(&placed, 20).trim_end(), "a│b · c");
+        let rule_piece = placed.iter().find(|(_, p)| p.text == "│").unwrap();
+        assert_eq!(rule_piece.1.style, Style::Separator);
+        assert!(!rule_piece.1.boxed, "no pill of its own");
+    }
+
+    /// Only between two modules that show: never at an edge, beside another
+    /// rule or beside a module showing nothing; rules in a row are one.
+    #[test]
+    fn a_rule_never_dangles() {
+        let line = |segs: &[Segment]| text_at(&fit(segs, &[], &[], " ", 20), 20);
+        let r = rule_seg;
+        assert_eq!(line(&[r(), seg("a"), r()]).trim_end(), "a", "edges");
+        assert_eq!(
+            line(&[seg("a"), r(), r(), r(), seg("b")]).trim_end(),
+            "a│b",
+            "several are one"
+        );
+        assert_eq!(
+            line(&[seg("a"), r(), seg("")]).trim_end(),
+            "a",
+            "nothing shows after it"
+        );
+        assert_eq!(
+            line(&[seg("a"), r(), seg(""), r(), seg("b")]).trim_end(),
+            "a│b",
+            "an empty module between two rules leaves one"
+        );
+        assert_eq!(line(&[r(), r()]).trim_end(), "", "rules alone show nothing");
+        assert!(settle(vec![r(), seg(""), r()]).is_empty());
+        assert!(rule("", Style::Separator).is_empty(), "no text, no rule");
+        assert!(!is_rule(&[]), "nothing is no rule");
+    }
+
+    /// A rule is never shown in part: cut there, the ellipsis stands in it.
+    #[test]
+    fn a_cut_rule_is_the_ellipsis() {
+        let wide = rule("<->", Style::Separator);
+        let placed = fit(&[seg("ab"), wide, seg("cd")], &[], &[], " ", 4);
+        assert_eq!(text_at(&placed, 4), "ab… ");
+        let cut = placed.iter().find(|(_, p)| p.text == "…").unwrap();
+        assert_eq!(cut.1.style, Style::Normal);
+        assert_eq!(cut.1.module, None);
     }
 
     #[test]

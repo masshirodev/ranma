@@ -1532,6 +1532,11 @@ Shows: CPU in use since the last tick, from \fB/proc/stat\fR (\fBcpu 12%\fR); no
 Shows: Memory in use (total minus available), from \fB/proc/meminfo\fR (\fBmem 24.1G\fR). Urgent at 90% of total and above.
 .br
 \fBinterval\fR (default \fB5\fR), \fBformat\fR (\fB%s\fR is \fB24.1G\fR, default \fB"mem %s"\fR), \fBnested\fR
+.TP
+\fBseparator\fR
+Shows: A rule where it is listed, which may be any number of times on a side and inside a group (\fBright = { "net", "separator", "disk", "cpu" }\fR). Its text in \fBcolors.separator\fR (unset, \fBbar_dim\fR) and \fBstyles.separator\fR, on the bar's ground; in a group, in the role's \fBseparator\fR colour on the group's ground, as \fBbar.group_separator\fR. No pill or padding of its own. Neither \fBbar.separator\fR nor \fBbar.group_separator\fR is drawn on either side of it. It shows only between two modules that show (the nearest on each side, as \fBbar.separator\fR skips an empty module): at an edge, beside another, or with nothing shown on one side it is hidden, and several in a row are one. It has no priority: it goes with its neighbours, never alone. On the large bar it keeps a column of air either side; with \fBjoin = "arrows"\fR it stands on the bar's ground between two runs of pills.
+.br
+\fBtext\fR (default \fB"│"\fR), and nothing else: \fBstyle\fR, \fBpriority\fR and the widths are errors
 .PP
 Two more come defined in Lua in the defaults, and are redefined like any module:
 \fBdatetime\fR (\fBMon 28 Sep  14:45\fR, the default on the right) and \fBclock\fR (\fB14:45\fR).
@@ -3791,7 +3796,7 @@ cells, one side's outer gap over its axis's (\fBouter_top = 2\fR with \fBouter_v
 \fBtop\fR, \fBbottom\fR, \fBhidden\fR
 .TP
 \fBbar.separator\fR
-text drawn between two modules on the same side
+text drawn between two modules on the same side; not on either side of a \fBseparator\fR module, which puts its own rule there (see Built\-in modules\fR)
 .TP
 \fBbar.workspace_empty_format\fR, \fBworkspace_urgent_format\fR, \fBworkspace_activity_format\fR
 a workspace with nothing in it, one that is urgent, one that printed while not shown; each unset, \fBworkspace_format\fR. The current one's is \fBworkspace_current_format\fR; then urgent, then activity, then empty. Formats for different states should be the same width, or the row shifts as states change: a cell cannot grow, so "a bigger dot" is another glyph of one cell (\fB·\fR \fB•\fR \fB●\fR; \fB⬤\fR is drawn wider than a cell by several fonts).
@@ -3809,7 +3814,7 @@ a workspace in the workspaces module, and the current one (see Formats\fR): \fB{
 a side's own shape over the bar's, as tables (\fB[bar.left]\fR): \fBjoin\fR, \fBmodule_left\fR, \fBmodule_right\fR, \fBmodule_padding_left\fR, \fBmodule_padding_right\fR, \fBchip_left\fR, \fBchip_right\fR, and \fBarrow\fR, the glyph between pills with \fBarrows\fR (by default \fB"\eue0b0"\fR on the left and \fB"\eue0b2"\fR on the right, pointing away from the bar's edge). The centre takes \fBpills\fR unless its own \fBjoin\fR says otherwise. So a current workspace can be a square chip inside arrows on the left while the right stays round.
 .TP
 \fBbar.group_separator\fR
-drawn between the modules of a group, on its ground, in its role's \fBseparator\fR colour (else \fBcolors.separator\fR, else \fBbar_dim\fR). Empty by default.
+drawn between the modules of a group, on its ground, in its role's \fBseparator\fR colour (else \fBcolors.separator\fR, else \fBbar_dim\fR). Empty by default. Not on either side of a \fBseparator\fR module in the group.
 .TP
 \fBcolors.separator\fR
 \fBbar.separator\fR's colour (and a group's separator's where its role gives none); unset, \fBbar_dim\fR. Its attributes are \fBstyles.separator\fR (unset, \fBdim\fR's).

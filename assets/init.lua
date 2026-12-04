@@ -527,7 +527,10 @@ ranma.bind("shift+u", "update")
 -- Which modules go where. Built in: mode (WM, COPY, SEARCH), session (its name,
 -- once there is more than one), workspaces, title (the focused pane's), panes
 -- (a count), update (a marker while an update is waiting; click to install),
--- cpu and mem (read from /proc every 2 and 5 seconds: "cpu 12%", "mem 24.1G").
+-- cpu and mem (read from /proc every 2 and 5 seconds: "cpu 12%", "mem 24.1G"),
+-- and separator: a rule where you list it, any number of times, a group's
+-- included ({ "net", "separator", "disk", "cpu" }). It shows only between two
+-- modules that show, and the theme's bar.separator is not drawn beside it.
 -- Anything else is defined with ranma.module, below or in your own init.lua.
 -- A timed module only ticks while it is in the bar.
 ranma.bar {
@@ -575,6 +578,10 @@ ranma.module("title", { nested = "hide" })
 -- cpu and mem take interval and format ("%s" is the reading):
 --   ranma.module("cpu", { interval = 1, format = "CPU %s" })
 --   ranma.bar { right = { "cpu", "mem", "update", "datetime" } }
+
+-- separator takes only its text ("│" unset), drawn in colors.separator and
+-- styles.separator; it has no priority, going with the modules beside it:
+--   ranma.module("separator", { text = " | " })
 
 -- A module is a Lua function or a shell command. Timed modules tick on the wall
 -- clock: interval = 60 fires on the minute, not 60 s after ranma started.

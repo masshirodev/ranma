@@ -425,6 +425,8 @@ From using milestones 17 and 18 at work, over ssh into the workstation
   `logs_open` (c460)
 - [x] An error clicked in the bar opens the log, an inner ranma's included
   (c460, c461)
+- [x] A `separator` bar module: a rule only where it is listed, never
+  dangling, never doubled with `bar.separator` (c499)
 
 Fixed on the way, in the CHANGELOG: a nested ranma vanishing from the outer
 bar (c448, c453), pill text in its role's colour (c449), `ranma.bar` naming

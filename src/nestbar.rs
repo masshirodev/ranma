@@ -70,6 +70,10 @@ pub struct WireBar {
     /// inner: the outer's own marks decide, as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own: Option<Vec<String>>,
+    /// The text of its `separator` module (card c499). `None` from an
+    /// older inner, which has no such module: the outer's own text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub separator: Option<String>,
 }
 
 /// A module's name, or a group of them in one pill.

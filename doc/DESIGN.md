@@ -2955,6 +2955,42 @@ workspaces at its first (fullest) step: what the config said matters
 little goes before the workspaces lose their names, which are part of
 what the user is looking at. The workspaces are never dropped.
 
+**A rule where it is listed: the `separator` module (2026-12-04, card
+c499).** `bar.separator` is drawn between every two modules on a side,
+so a bar wanting a rule between two groups of readings and not inside
+them had none to put there. The rule is layout, so it is a module named
+in `ranma.bar`, not a theme key: `right = { "net", "separator", "disk",
+"cpu" }`, as often as wanted, and in a group too. Decided:
+
+- **It is the separator, placed.** Its text (`ranma.module("separator",
+  { text = " | " })`, `│` unset) is drawn in `colors.separator` and
+  `styles.separator` on the bar's ground; in a group, in its role's
+  `separator` colour on the group's ground, as `bar.group_separator`.
+  No pill, no caps, no padding of its own, so it takes only `text`:
+  `style`, `priority` and the widths are errors naming the offender.
+- **The two never double up.** Neither `bar.separator` nor, in a group,
+  `bar.group_separator` is drawn on either side of it.
+- **It never dangles** (`bar::settle`). It shows only between two
+  modules that show on the same side or in the same group: at an edge,
+  beside another rule, or with nothing shown on one side, it is hidden,
+  and rules in a row are one. "Beside" means the nearest module that
+  shows, as `bar.separator` skips an empty module: in `a, separator, e,
+  b` with `e` empty, the rule stands between `a` and `b`.
+- **It goes with its neighbours, never alone.** It has no priority (a
+  group's does not reach it on the large bar either), so dropping by
+  priority never takes it; when what is beside it goes, the rule above
+  hides it. A cut that lands on it shows the `…` in its place, never part
+  of the rule.
+- **The large bar keeps its column of air** either side of the rule, as
+  it keeps one between chips. With `join = "arrows"` a rule breaks the
+  run of pills: it stands on the bar's ground, the arrow before it onto
+  the bar and the one after it off it.
+- **A lent bar carries its text** (`WireBar::separator`), so over ssh
+  with `nested_bar = "inner"` the host's rules look as they do at home;
+  an older inner sends none and the outer's text is used.
+- **Duplicates.** `ranma.bar` refused no name listed twice before this,
+  so nothing had to be loosened for it.
+
 ### Mouse binds (2026-10-13)
 
 The mouse did what ranma decided (focus, drag a border, a menu on the right

@@ -5431,6 +5431,7 @@ impl App {
                 }
                 seg
             }
+            bar::RULE => bar::rule(&self.config.separator_text, Style::Separator),
             "update" => match self.update_available {
                 Some(b) => vec![
                     Piece::new(format!("⬆ {}", b.commits()), Style::Accent).on_click(Click::Update),
@@ -5676,7 +5677,18 @@ impl App {
                 })
                 .collect()
         };
+        // A `separator` module is a rule, not a pill: no caps, no padding,
+        // no chips (card c499). The large bar keeps its column of air on
+        // either side, as it keeps one between chips.
+        let rule_text = &self.config.separator_text;
         let seg_in = |n: &String, shape: &SideShape| {
+            if n == bar::RULE {
+                return if large {
+                    bar::rule(&format!(" {rule_text} "), Style::Separator)
+                } else {
+                    bar::rule(rule_text, Style::Separator)
+                };
+            }
             wrap_in(chips(named(n, raw(n)), shape), role_of(n), shape)
         };
         // A group: its modules in one pill, `bar.group_separator` between
@@ -5691,18 +5703,35 @@ impl App {
                 _ => None,
             };
             let sep = role.and_then(|r| r.separator);
+            // A `separator` among them is drawn as the group's separator
+            // is, and only between two that show (card c499).
+            let members = bar::settle(
+                names
+                    .iter()
+                    .map(|n| {
+                        if n == bar::RULE {
+                            bar::rule(rule_text, Style::GroupSep(sep))
+                        } else {
+                            chips(named(n, fitted(n)), shape)
+                        }
+                    })
+                    .collect(),
+            );
             let mut inner: Segment = Vec::new();
-            for n in names {
-                let s = chips(named(n, fitted(n)), shape);
-                if bar::width(&s) == 0 {
-                    continue;
-                }
-                if !inner.is_empty() && !theme_bar.group_separator.is_empty() {
+            let mut after_rule = false;
+            for s in members {
+                let rule = bar::is_rule(&s);
+                if !inner.is_empty()
+                    && !rule
+                    && !after_rule
+                    && !theme_bar.group_separator.is_empty()
+                {
                     inner.push(Piece::new(
                         theme_bar.group_separator.clone(),
                         Style::GroupSep(sep),
                     ));
                 }
+                after_rule = rule;
                 inner.extend(s);
             }
             vec![wrap_in(inner, role, shape)]
@@ -5711,6 +5740,12 @@ impl App {
         // A pill's ground, for the arrows on either side of it: a module that
         // is one filled chip (the mode's ` WM `) is that chip's (B2).
         let ground_of = |s: &Segment| -> Option<crate::theme::Color> {
+            // A rule stands on the bar's own ground: the run of pills
+            // breaks there, an arrow onto the bar before it and one off it
+            // after (card c499).
+            if bar::is_rule(s) {
+                return None;
+            }
             let shown: Vec<&Piece> = s.iter().filter(|p| !p.text.trim().is_empty()).collect();
             if let [p] = shown.as_slice() {
                 let chip = match p.style {
@@ -5764,9 +5799,15 @@ impl App {
             entries
                 .iter()
                 .flat_map(|e| match e {
+                    // A rule has no priority: it goes with its neighbours
+                    // (`bar::settle`), never on its own (card c499).
                     config::TitleEntry::Piece(n) => vec![(
                         seg_in(n, &shape),
-                        self.config.module_fits.get(n).and_then(|f| f.priority),
+                        self.config
+                            .module_fits
+                            .get(n)
+                            .and_then(|f| f.priority)
+                            .filter(|_| n != bar::RULE),
                     )],
                     config::TitleEntry::Group {
                         pieces,
@@ -5784,7 +5825,8 @@ impl App {
                                         self.config.module_fits.get(n).and_then(|f| f.priority)
                                     })
                                     .flatten();
-                                (s, own.or(*priority))
+                                let given = own.or(*priority);
+                                (s, given.filter(|_| n != bar::RULE))
                             })
                             .collect()
                     }
@@ -5793,7 +5835,9 @@ impl App {
         };
         let finish = |entries: &[Entry], which: Side| -> Vec<Segment> {
             let shape = theme_bar.shape(which);
-            let segs: Vec<Segment> = entries.iter().map(|(s, _)| s.clone()).collect();
+            // Rules only between modules that show, before the pills are
+            // joined (card c499).
+            let segs = bar::settle(entries.iter().map(|(s, _)| s.clone()).collect());
             if shape.join == Join::Arrows && !large {
                 arrows(segs, which, &shape.arrow)
             } else {
@@ -8029,6 +8073,214 @@ mod tests {
         a.config.load_error = None;
         a.report_plugin_failures();
         assert!(!said(&a), "a config that loads takes it away");
+    }
+
+    /// The bar as one line of text, each piece where it is placed.
+    fn bar_line(a: &App, cols: u16) -> String {
+        let mut line = vec![' '; cols as usize];
+        for (x, p) in a.bar_pieces(cols) {
+            for (at, ch) in (x as usize..).zip(p.text.chars()) {
+                if at < line.len() {
+                    line[at] = ch;
+                }
+            }
+        }
+        line.into_iter().collect::<String>().trim_end().to_string()
+    }
+
+    /// Modules A, B, C and an empty E, for the `separator` module's tests.
+    const RULE_MODULES: &str = r#"
+        ranma.module("a", { render = function() return "A" end })
+        ranma.module("b", { render = function() return "B" end })
+        ranma.module("c", { render = function() return "C" end })
+        ranma.module("e", { render = function() return "" end })
+    "#;
+
+    /// The `separator` module (card c499): its text where it is listed, in
+    /// the separator's colour and attributes, the theme's `bar.separator`
+    /// not drawn on either side of it; its own text from `ranma.module`.
+    #[test]
+    fn a_separator_module_draws_a_rule_where_it_is_listed() {
+        let theme = "[colors]\nseparator = \"#123456\"\n[styles]\nseparator = [\"bold\"]\n[bar]\nseparator = \" · \"\n";
+        let mut a = themed(
+            "rule",
+            theme,
+            &format!(
+                r#"{RULE_MODULES}
+                ranma.bar {{ left = {{ "a", "separator", "b", "c" }}, center = {{}}, right = {{ "c", "b", "separator", "a" }} }}"#
+            ),
+        );
+        a.render_state_modules();
+        assert_eq!(
+            bar_line(&a, 30),
+            format!("A│B · C{}C · B│A", " ".repeat(16))
+        );
+        let rule = a
+            .bar_pieces(30)
+            .into_iter()
+            .find(|(_, p)| p.text == "│")
+            .unwrap()
+            .1;
+        assert_eq!(rule.style, Style::Separator, "the separator's colour");
+        assert!(!rule.boxed, "on the bar's ground, no pill of its own");
+        assert!(
+            bar::is_rule(&a.segment("separator")),
+            "asked for by name too"
+        );
+        // Drawn in `colors.separator` and `styles.separator`.
+        let buf = {
+            use ratatui::backend::TestBackend;
+            let (w, h) = (a.screen.w, a.screen.h);
+            let mut t = ratatui::Terminal::new(TestBackend::new(w, h)).unwrap();
+            t.draw(|f| {
+                crate::render::draw(f, &a);
+            })
+            .unwrap();
+            t.backend().buffer().clone()
+        };
+        let area = *buf.area();
+        let cell = (area.x..area.x + area.width)
+            .flat_map(|x| (area.y..area.y + area.height).map(move |y| (x, y)))
+            .map(|(x, y)| &buf[(x, y)])
+            .find(|c| c.symbol() == "│" && c.fg == ratatui::style::Color::Rgb(0x12, 0x34, 0x56))
+            .expect("the rule, in colors.separator");
+        assert!(cell.modifier.contains(ratatui::style::Modifier::BOLD));
+
+        let mut a = themed(
+            "rule-text",
+            theme,
+            &format!(
+                r#"{RULE_MODULES}
+                ranma.module("separator", {{ text = " | " }})
+                ranma.bar {{ left = {{ "a", "separator", "b" }}, center = {{}}, right = {{}} }}"#
+            ),
+        );
+        a.render_state_modules();
+        assert_eq!(bar_line(&a, 30), "A | B");
+    }
+
+    /// It shows only between two modules that show: at an edge, beside
+    /// another, or where the modules beside it show nothing, it is hidden;
+    /// several in a row are one. On each side and in the centre.
+    #[test]
+    fn a_separator_module_never_dangles() {
+        let mut a = themed(
+            "rule-dangle",
+            "[bar]\nseparator = \" \"\n",
+            &format!(
+                r#"{RULE_MODULES}
+                ranma.bar {{
+                  left = {{ "separator", "a", "separator", "separator", "e", "separator", "b", "separator" }},
+                  center = {{ "separator", "c", "separator", "e" }},
+                  right = {{ "e", "separator", "separator" }},
+                }}"#
+            ),
+        );
+        a.render_state_modules();
+        let line = bar_line(&a, 21);
+        assert_eq!(line, format!("A│B{}C", " ".repeat(7)), "{line:?}");
+        assert_eq!(line.matches('│').count(), 1);
+    }
+
+    /// In a group, the rule is its role's separator colour on the group's
+    /// ground, in place of `bar.group_separator`, and only between members
+    /// that show.
+    #[test]
+    fn a_separator_module_in_a_group_stands_on_its_ground() {
+        let mut a = themed(
+            "rule-group",
+            r##"
+            [bar]
+            module_left = "("
+            module_right = ")"
+            separator = " "
+            group_separator = "+"
+            [roles.sys]
+            fg = "#eeeeee"
+            bg = "#222222"
+            separator = "#654321"
+            "##,
+            &format!(
+                r#"{RULE_MODULES}
+                ranma.bar {{
+                  left = {{ {{ "a", "separator", "b", "c", style = "sys" }} }},
+                  center = {{}},
+                  right = {{ {{ "separator", "e", "a", "separator", "separator" }}, {{ "separator", "e" }} }},
+                }}"#
+            ),
+        );
+        a.render_state_modules();
+        let pieces = a.bar_pieces(40);
+        let texts: Vec<&str> = pieces.iter().map(|(_, p)| p.text.as_str()).collect();
+        assert!(
+            texts.starts_with(&["(", "A", "│", "B", "+", "C", ")"]),
+            "{texts:?}"
+        );
+        let rule = &pieces[2].1;
+        assert_eq!(
+            rule.style,
+            Style::GroupSep(Some(crate::theme::Color::Rgb(0x65, 0x43, 0x21)))
+        );
+        assert_eq!(
+            rule.ground,
+            Some(crate::theme::Color::Rgb(0x22, 0x22, 0x22))
+        );
+        assert!(rule.boxed, "on the group's ground");
+        // The right: a group of one that shows, its rules hidden, and a
+        // group with nothing to show beside its rule takes no room.
+        assert_eq!(bar_line(&a, 40), format!("(A│B+C){}(A)", " ".repeat(30)));
+    }
+
+    /// Never cut on its own by priority: it goes with its neighbours. On the
+    /// large bar too, where a group's members give way one by one.
+    #[test]
+    fn a_separator_module_goes_with_its_neighbours() {
+        let mut a = app(Some(&format!(
+            r#"{RULE_MODULES}
+            ranma.module("b", {{ priority = 10, render = function() return "BBBBBBBB" end }})
+            ranma.bar {{ left = {{ "a", "separator", "b" }}, center = {{}}, right = {{ "c" }} }}"#
+        )));
+        a.render_state_modules();
+        assert_eq!(bar_line(&a, 20), format!("A│BBBBBBBB{}C", " ".repeat(9)));
+        assert_eq!(bar_line(&a, 8), "A      C", "B goes, and its rule with it");
+
+        // The large bar: a column of air either side, the group ungrouped.
+        let mut a = app(Some(&format!(
+            r#"{RULE_MODULES}
+            ranma.bar {{ size = "large", left = {{ "a", "separator", "b" }}, center = {{}},
+              right = {{ {{ "c", "separator", "a", priority = 5 }}, "b" }} }}"#
+        )));
+        a.render_state_modules();
+        assert_eq!(a.chrome().bar_size, crate::toolbar::Size::Large);
+        assert_eq!(bar_line(&a, 30), format!("A │ B{}C │ A B", " ".repeat(18)));
+        // Narrow: the group's members go, each at the group's priority,
+        // and the rule between them with them, never on its own.
+        assert_eq!(bar_line(&a, 8), "A │ B  B");
+    }
+
+    /// With `join = "arrows"` a rule breaks the run of pills: an arrow onto
+    /// the bar's ground before it, one off it after.
+    #[test]
+    fn a_separator_module_breaks_a_run_of_arrows() {
+        let mut a = themed(
+            "rule-arrows",
+            "[colors]\nmodule_bg = \"#222222\"\n[bar]\njoin = \"arrows\"\n[bar.left]\narrow = \">\"\n",
+            &format!(
+                r#"{RULE_MODULES}
+                ranma.bar {{ left = {{ "a", "separator", "b" }}, center = {{}}, right = {{}} }}"#
+            ),
+        );
+        a.render_state_modules();
+        let pieces: Vec<(String, Style)> = a
+            .bar_pieces(30)
+            .into_iter()
+            .map(|(_, p)| (p.text, p.style))
+            .collect();
+        let ground = Some(crate::theme::Color::Rgb(0x22, 0x22, 0x22));
+        let at = pieces.iter().position(|(t, _)| t == "│").unwrap();
+        assert_eq!(pieces[at - 1], (">".into(), Style::Arrow(ground, None)));
+        assert_eq!(pieces[at].1, Style::Separator);
+        assert_eq!(pieces[at + 1], (">".into(), Style::Arrow(None, ground)));
     }
 
     #[test]
@@ -10961,6 +11213,42 @@ mod tests {
             .unwrap()
             .1;
         assert_eq!(msg.click, None);
+    }
+
+    /// A lent bar's rules are drawn as the inner draws them: its
+    /// `separator` text travels with its bar, and an older inner that sends
+    /// none leaves this one's (card c499).
+    #[test]
+    fn a_lent_bar_draws_its_rules_in_its_own_text() {
+        let inner = app(Some(r#"ranma.module("separator", { text = " ¦ " })"#));
+        let b = inner.own_report().bar.expect("its bar");
+        assert_eq!(b.separator.as_deref(), Some(" ¦ "));
+
+        let (mut a, id) = with_ranma_inside(
+            r#"
+            ranma.set { nested_bar = "inner" }
+            ranma.module("separator", { text = "/" })
+            "#,
+        );
+        let report = |sep: &str| {
+            crate::nestbar::Report::parse(&format!(
+                r#"{{"v":{p},"current":1,"ws":[{{"n":1,"name":"in","occ":true}}],
+                    "modules":{{"agents":[{{"text":"AGENTS"}}],"jobs":[{{"text":"JOBS"}}]}},
+                    "bar":{{"left":["agents","separator","jobs"],"right":[]{sep}}}}}"#,
+                p = crate::nestbar::PROTOCOL
+            ))
+            .unwrap()
+        };
+        let row = |a: &App| bar_line(a, 100);
+        a.reports.insert(id, report(r#","separator":" ¦ ""#));
+        a.follow_inner_bar();
+        assert!(row(&a).contains("AGENTS ¦ JOBS"), "{}", row(&a));
+        a.reports.insert(id, report(""));
+        a.follow_inner_bar();
+        assert!(row(&a).contains("AGENTS/JOBS"), "{}", row(&a));
+        a.reports.remove(&id);
+        a.follow_inner_bar();
+        assert_eq!(a.config.separator_text, "/", "this one's own again");
     }
 
     /// `nested_bar = "inner"`: the bar of the ranma the focus is in, its

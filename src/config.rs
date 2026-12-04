@@ -694,7 +694,7 @@ impl FromStr for Event {
 
 /// Modules ranma draws itself. Anything else in a bar list must be defined with
 /// `ranma.module`.
-pub const BUILTIN_MODULES: [&str; 8] = [
+pub const BUILTIN_MODULES: [&str; 9] = [
     "message",
     "mode",
     "session",
@@ -703,6 +703,7 @@ pub const BUILTIN_MODULES: [&str; 8] = [
     "panes",
     "pane_strip",
     "update",
+    crate::bar::RULE,
 ];
 
 /// Built-in modules that read the machine on a timer (see `sysstat`), with
@@ -1795,6 +1796,7 @@ struct Builder {
     module_fits: HashMap<String, ModuleFit>,
     workspaces_shown: u8,
     workspaces_numbers_only: bool,
+    separator_text: Option<String>,
     workspaces_nested_theme: bool,
     workspaces_nested: NestedWorkspaces,
     title_nested: bool,
@@ -1862,6 +1864,9 @@ pub struct Config {
     pub module_hover_styles: HashMap<String, String>,
     /// A module's `priority`, `min_width` and `max_width` (card c447).
     pub module_fits: HashMap<String, ModuleFit>,
+    /// The `separator` module's text (`ranma.module("separator", { text })`,
+    /// card c499); `│` unless given.
+    pub separator_text: String,
     /// The workspaces module shows 1 to this many even when empty (`show`:
     /// "occupied" 0, "all" 10, or a number).
     pub workspaces_shown: u8,
@@ -3397,6 +3402,39 @@ fn install_api(
             for pair in opts.pairs::<String, Value>() {
                 keys.push(pair?.0);
             }
+            // A rule, not a pill: its colour is the theme's separator's, and
+            // it goes with its neighbours, never alone (card c499). So it
+            // takes its text and nothing else.
+            if name == crate::bar::RULE {
+                if let Some(k) = keys.iter().find(|k| k.as_str() != "text") {
+                    return Err(rt_err(format!(
+                        "ranma.module(\"separator\"): `separator` is built in and takes only text; `{k}` is not one"
+                    )));
+                }
+                let text = match opts.get::<Value>("text")? {
+                    Value::Nil => None,
+                    Value::String(s) => Some(s.to_str()?.to_string()),
+                    other => {
+                        return Err(rt_err(format!(
+                            "ranma.module(\"separator\"): text is a string, not {}",
+                            other.type_name()
+                        )));
+                    }
+                };
+                if let Some(t) = &text
+                    && (t.is_empty() || t.chars().any(char::is_control))
+                {
+                    return Err(rt_err(
+                        "ranma.module(\"separator\"): text is one cell or more, with no control characters",
+                    ));
+                }
+                if let Some(t) = text {
+                    lua.app_data_mut::<Builder>()
+                        .ok_or_else(loading_only)?
+                        .separator_text = Some(t);
+                }
+                return Ok(());
+            }
             // Any module's ground: the role it stands on, as a pill of its
             // own (card c445), and the role it takes under the pointer
             // (c446). Checked against the theme once it is read.
@@ -4782,6 +4820,9 @@ fn load_layers(
         module_hover_styles: builder.module_hover_styles,
         module_fits: builder.module_fits,
         workspaces_shown: builder.workspaces_shown,
+        separator_text: builder
+            .separator_text
+            .unwrap_or_else(|| crate::bar::RULE_TEXT.to_string()),
         workspaces_numbers_only: builder.workspaces_numbers_only,
         workspaces_nested_theme: builder.workspaces_nested_theme,
         workspaces_nested: builder.workspaces_nested,
@@ -6589,6 +6630,50 @@ mod tests {
             with_user("ranma.set { mouse = 'always' }").unwrap_err()
         );
         assert!(err.contains("always"), "{err}");
+    }
+
+    /// The `separator` module (card c499): built in, listed any number of
+    /// times on a side and in a group, and taking only its text, strictly.
+    #[test]
+    fn the_separator_module_is_built_in_and_takes_only_its_text() {
+        let cfg = with_user(
+            r#"ranma.bar { left = { "mode", "separator", "workspaces", "separator", { "panes", "separator", "title" } } }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            names(&cfg.bar.left),
+            [
+                "mode",
+                "separator",
+                "workspaces",
+                "separator",
+                "panes",
+                "separator",
+                "title"
+            ]
+        );
+        assert_eq!(cfg.separator_text, "│", "the default text");
+        assert!(!cfg.modules.contains_key("separator"), "drawn, not run");
+        let cfg = with_user(r#"ranma.module("separator", { text = " | " })"#).unwrap();
+        assert_eq!(cfg.separator_text, " | ");
+        let err = |src: &str| format!("{:#}", with_user(src).unwrap_err());
+        for (opt, offender) in [
+            ("priority = 10", "priority"),
+            ("style = 'x'", "style"),
+            ("hover_style = 'x'", "hover_style"),
+            ("max_width = 3", "max_width"),
+            ("render = function() return 'x' end", "render"),
+            ("txt = '|'", "txt"),
+        ] {
+            let e = err(&format!("ranma.module('separator', {{ {opt} }})"));
+            assert!(
+                e.contains("takes only text") && e.contains(&format!("`{offender}`")),
+                "{e}"
+            );
+        }
+        assert!(err("ranma.module('separator', { text = 3 })").contains("text is a string"));
+        assert!(err("ranma.module('separator', { text = '' })").contains("one cell or more"));
+        assert!(err("ranma.module('separator', { text = '\\t' })").contains("control"));
     }
 
     #[test]

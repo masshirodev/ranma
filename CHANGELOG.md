@@ -13,6 +13,16 @@ commit log has the detail.
 
 ## [Unreleased]
 
+### Added
+
+- A `separator` bar module: a rule only where you list it
+  (`right = { "net", "separator", "disk", "cpu" }`), any number of times and
+  inside a group, in the separator's colour. It shows only between two
+  modules that show, `bar.separator` is not drawn beside it, and its text is
+  `ranma.module("separator", { text = " | " })` (`│` by default). The name
+  is now built in: a module of your own called `separator` needs another
+  name.
+
 ### Changed
 
 - The restore offer's `Enter` (and `y`) now restores and runs each pane's

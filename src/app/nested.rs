@@ -37,6 +37,8 @@ pub(super) struct OwnBar {
     layout: crate::config::BarLayout,
     fits: std::collections::HashMap<String, crate::config::ModuleFit>,
     styles: std::collections::HashMap<String, String>,
+    /// The `separator` module's text (card c499).
+    separator: String,
     look: Option<(
         crate::theme::Bar,
         std::collections::BTreeMap<String, crate::theme::RoleDef>,
@@ -106,10 +108,16 @@ impl OwnBar {
                 config.theme.bar_source.replace(source),
             )
         });
+        // Its rules as it draws them; an older inner sends none.
+        let separator = w
+            .separator
+            .clone()
+            .unwrap_or_else(|| config.separator_text.clone());
         OwnBar {
             layout: std::mem::replace(&mut config.bar, layout),
             fits: std::mem::replace(&mut config.module_fits, fits),
             styles: std::mem::replace(&mut config.module_styles, styles),
+            separator: std::mem::replace(&mut config.separator_text, separator),
             look,
         }
     }
@@ -118,6 +126,7 @@ impl OwnBar {
         config.bar = self.layout;
         config.module_fits = self.fits;
         config.module_styles = self.styles;
+        config.separator_text = self.separator;
         if let Some((bar, roles, source)) = self.look {
             config.theme.bar = bar;
             config.theme.roles = roles;
@@ -406,6 +415,7 @@ impl App {
                 own.dedup();
                 own
             }),
+            separator: Some(self.config.separator_text.clone()),
         }
     }
 
