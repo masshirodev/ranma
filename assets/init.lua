@@ -469,6 +469,9 @@ ranma.bind("?", "help")
 ranma.bind(":", "command_palette")
 -- The settings panel: every option, edited in place and saved to settings.toml.
 -- With it (or a plugin's screen) open, moves the keyboard to the panes and back.
+-- In the panel, e moves what it saved into your own files: export_settings,
+-- "export_settings files" (a module to require) or "export_settings merge"
+-- (written into this file and your theme). Unbound; the palette runs it.
 ranma.bind("p", "settings")
 
 -- Global binds -------------------------------------------------------------------

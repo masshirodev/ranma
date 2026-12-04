@@ -570,6 +570,8 @@ Your configuration, run after the built\-in defaults and any plugins. See \fBran
 .TP
 \fI~/.config/ranma/settings.toml\fR
 What the settings panel saves; applied after \fIinit.lua\fR.
+\fBexport_settings\fR moves it into \fIinit.lua\fR and the theme, or into
+\fIlua/panel_settings.lua\fR for \fIinit.lua\fR to load.
 .TP
 \fI~/.config/ranma/themes/\fR\fINAME\fR\fI.toml\fR
 A theme, chosen with \fBranma.set { theme = "NAME" }\fR.

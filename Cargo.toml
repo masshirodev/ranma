@@ -30,6 +30,8 @@ signal-hook = "0.3"
 thiserror = "2"
 toml = "1"
 unicode-width = "0.2"
+full_moon = { version = "3.1.0", features = ["lua54"] }
+toml_edit = "0.25.21"
 
 # The packages below are made from the binary release.yml builds (doc/RELEASING.md),
 # never by a build of their own: every channel ships the same file.

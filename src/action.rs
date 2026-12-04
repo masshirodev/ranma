@@ -191,6 +191,10 @@ pub enum Action {
     /// The settings panel: every option, edited in place. With it or a
     /// plugin's screen open, the keyboard moves between that and the panes.
     Settings,
+    /// Move what the settings panel saved into files a person keeps: `files`
+    /// writes a module and a theme of ranma's own to load, `merge` edits
+    /// init.lua and the theme in use (after asking). Without one, ask which.
+    ExportSettings(Option<crate::export::Mode>),
     /// Keyboard scrollback and selection (vi keys) in the focused pane.
     CopyMode,
     /// Copy mode's commands, its keys' actions (card c426): bound with
@@ -313,6 +317,7 @@ impl Action {
                 | Action::Help
                 | Action::CommandPalette
                 | Action::Settings
+                | Action::ExportSettings(_)
                 | Action::CopyMode
                 | Action::Hints
                 | Action::ChooseBuffer
@@ -507,6 +512,7 @@ pub const CATALOGUE: &[(&str, &str)] = &[
     ("help", ""),
     ("command_palette", ""),
     ("settings", ""),
+    ("export_settings", "[files|merge]"),
     ("copy_mode", ""),
     (
         "copy_move",
@@ -999,6 +1005,23 @@ impl FromStr for Action {
             "help" => no_arg(Action::Help),
             "command_palette" => no_arg(Action::CommandPalette),
             "settings" => no_arg(Action::Settings),
+            "export_settings" => match (first, second) {
+                (None, _) => Ok(Action::ExportSettings(None)),
+                (Some(m), None) => crate::export::Mode::NAMES
+                    .iter()
+                    .find(|(n, _)| *n == m)
+                    .map(|(_, mode)| Action::ExportSettings(Some(*mode)))
+                    .ok_or_else(|| ActionError::BadArg {
+                        action: name.into(),
+                        arg: m.into(),
+                        expected: "files or merge",
+                    }),
+                (Some(_), Some(_)) => Err(ActionError::BadArg {
+                    action: name.into(),
+                    arg: rest.unwrap_or_default().into(),
+                    expected: "files or merge",
+                }),
+            },
             "copy_mode" => no_arg(Action::CopyMode),
             "copy_move" => {
                 let arg = first.ok_or(ActionError::MissingArg {
@@ -1371,6 +1394,8 @@ impl fmt::Display for Action {
             Action::Help => f.write_str("help"),
             Action::CommandPalette => f.write_str("command_palette"),
             Action::Settings => f.write_str("settings"),
+            Action::ExportSettings(None) => f.write_str("export_settings"),
+            Action::ExportSettings(Some(m)) => write!(f, "export_settings {}", m.name()),
             Action::CopyMode => f.write_str("copy_mode"),
             Action::CopyMove(m) => {
                 let n = CopyMotion::NAMES
@@ -1539,6 +1564,15 @@ mod tests {
         assert_eq!(a("restore run"), Action::Restore { run: true });
         assert!("restore now".parse::<Action>().is_err());
         assert_eq!(a("save_layout dev"), Action::SaveLayout(Some("dev".into())));
+        assert_eq!(a("export_settings"), Action::ExportSettings(None));
+        assert_eq!(
+            a("export_settings merge"),
+            Action::ExportSettings(Some(crate::export::Mode::Merge))
+        );
+        for bad in ["export_settings toml", "export_settings files merge"] {
+            let e = bad.parse::<Action>().unwrap_err().to_string();
+            assert!(e.contains("files or merge"), "{e}");
+        }
         assert!(matches!(
             "load_layout a/b".parse::<Action>(),
             Err(ActionError::BadArg { .. })
@@ -1646,6 +1680,9 @@ mod tests {
             "snap center",
             "command_palette",
             "settings",
+            "export_settings",
+            "export_settings files",
+            "export_settings merge",
             "copy_mode",
             "hints",
             "search",

@@ -30,6 +30,7 @@ mod buffers;
 mod copy;
 mod display;
 mod drag;
+mod export;
 mod hints;
 mod layouts;
 mod nested;
@@ -388,6 +389,8 @@ pub struct App {
     stashed_screen: Option<screen::PluginScreen>,
     /// A screen waiting for settings to answer about unsaved edits.
     pending_screen: Option<Box<crate::luascreen::ScreenSpec>>,
+    /// An `export_settings` waiting on one of its questions.
+    export: Option<export::PendingExport>,
     /// Whether the slot (settings or a plugin's screen) has the keyboard,
     /// or has handed it to the panes behind it while staying open.
     slot_keys: bool,
@@ -664,6 +667,7 @@ impl App {
             badge_owners: Vec::new(),
             stashed_screen: None,
             pending_screen: None,
+            export: None,
             screen_drawn: None,
             screen_redraw_due: None,
             copy: None,
@@ -3755,6 +3759,7 @@ impl App {
             // moves the keyboard between it and the panes instead.
             Action::Settings if self.slot_open() => self.toggle_slot_keys(),
             Action::Settings => self.open_settings(),
+            Action::ExportSettings(mode) => self.export_settings(mode),
             Action::CopyMode => self.enter_copy_mode(None),
             a @ (Action::CopyMove(_)
             | Action::CopyPage(_)

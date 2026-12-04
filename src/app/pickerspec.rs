@@ -215,6 +215,14 @@ impl App {
                 Kind::ConfirmQuit => (msg, &[("y", "quits"), ("any other key", "stays")]),
                 Kind::ConfirmKill(_) => (msg, &[("y", "kills"), ("any other key", "stays")]),
                 Kind::ConfirmUpdate => (msg, &[("y", "updates"), ("any other key", "not now")]),
+                Kind::ExportHow => (
+                    msg,
+                    &[("f", "files"), ("m", "merge"), ("any other key", "")],
+                ),
+                Kind::ConfirmExportMerge => (msg, &[("y", "merges"), ("any other key", "cancels")]),
+                Kind::ConfirmExportClear => {
+                    (msg, &[("y", "clears"), ("any other key", "keeps them")])
+                }
                 Kind::ConfirmRestore => (
                     msg,
                     &[

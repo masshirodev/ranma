@@ -372,6 +372,7 @@ sent them, which it is not asked to.
 | `help` | The palette in help mode (`?`, `leader ?`): every bind, filterable by key or action; `Enter` runs the selected one. |
 | `command_palette` | The palette in command mode (`:`, `leader :`): every action, bound or not, with its argument and key. `Tab` completes one into the query; type its argument and the line heads the list as `run: …`, or as the parser's error if it would not parse. `Enter` runs it (one that needs an argument completes instead). The query's first character is the mode: `?` keys, `:` or `>` commands; typing it switches, `Ctrl+U` clears the rest. |
 | `settings` | The settings panel: every option, edited in place and saved to `settings.toml`. `leader p`, or `:settings` in the palette. With the panel or a plugin's screen already open, it moves the keyboard between it and the panes instead. See [The settings panel](#the-settings-panel). |
+| `export_settings [files\|merge]` | Move what the settings panel saved out of `settings.toml` into files you keep: `files` writes a module and a theme of ranma's own for `init.lua` to load, `merge` writes into `init.lua` and the theme in use. Without an argument it asks which (`f`, `m`). `e` in the settings panel. See [Exporting the panel's settings](#exporting-the-panels-settings). |
 | `search` | Search the focused pane's history, most recent match first (see [Copy mode](#copy-mode-and-search)). |
 | `copy_mode` | Move through the focused pane's history with vi keys and copy from it. |
 | `copy_move <motion>` | In copy mode (entering it first): `left`, `down`, `up`, `right`, `word_next`, `word_prev`, `word_end`, `bigword_next`, `bigword_prev`, `bigword_end` (space-separated words), `line_start`, `line_end`, `first_char`, `screen_top`, `screen_middle`, `screen_bottom`, `bracket`, `top`, `bottom`. |
@@ -1848,6 +1849,7 @@ screen (see [Screens](#screens-ranmascreen)).
 | `space` | Peek: the panel folds to one row at the bottom, the workspace full width; `←→` still steps. |
 | `?` | The keys and the marks. |
 | `w` | Save to `settings.toml`. |
+| `e` | Close and export what is saved into your own files (`export_settings`, which asks how). With unsaved edits it says to save them first. |
 | `esc` `q` | Close. With unsaved edits it asks: `w` save, `d` discard, `esc` keep editing. |
 
 Edits apply live as you make them and are saved only with `w`. One that ranma
@@ -1903,6 +1905,59 @@ files (`◆`). It is read as strictly as they are, so editing it by hand is
 fine, with one exception: a plugin's options for a plugin that did not load
 are kept and skipped, with a toast saying so, because a broken plugin must not
 keep ranma from starting.
+
+### Exporting the panel's settings
+
+`settings.toml` is ranma's file, outside whatever you keep your configuration
+in (a dotfiles repository, say). `export_settings` (`e` in the panel, or
+`:export_settings` in the palette) moves what the panel saved into files you
+keep, two ways. It takes what is saved, so with unsaved edits in the panel it
+asks you to save first. Without an argument it asks which way: `f` or `m`.
+
+**`files`** writes files of ranma's own and leaves yours alone:
+
+- `lua/panel_settings.lua`: one `ranma.set` with every saved option.
+- When theme keys were saved, `themes/<theme>-panel.toml`: a theme that
+  `inherits` the one in use and sets those keys over it. Theme keys are not
+  Lua options, so they stay TOML. The module selects this theme
+  (`theme = "sumi-panel"`).
+
+Load the module from the end of `init.lua`, with `require("panel_settings")`.
+Each file begins with a line saying that `export_settings` wrote it. The next
+export adds to it and keeps what is already there. A file of that name
+without that first line is yours, and the export refuses to write over it.
+
+**`merge`** writes into your own files, after asking (`Merge 6 settings into
+init.lua, themes/sumi.toml?`):
+
+- A value that a top-level `ranma.set { ... }` (or `ranma.set({ ... })`) in
+  `init.lua` already sets to a plain value (a string, number, boolean, or a
+  table of them) is written over where it is. The comments and layout around
+  it stay as they were.
+- Everything else goes into one `ranma.set` block at the end of `init.lua`,
+  under the comment `-- Saved in ranma's settings panel; export_settings merged
+  it here.`. The next merge adds to that block rather than starting another.
+  A value set by code (`shell = os.getenv("SHELL")`) or inside a function is
+  left alone. The block comes after it, so the block's value wins.
+- Theme keys are written into the theme file in use, under `themes/`, with
+  its comments kept. Setting `gaps.outer_vertical` takes back the
+  `outer_top` and `outer_bottom` that file sets, just as `settings.toml` did.
+  A built-in theme has no file to write to, so it gets the overlay that
+  `files` writes. A theme that a template renders (matugen) is rewritten at
+  its next render: for that one, use `files`.
+
+Files are written through symlinks. A linked `init.lua` stays a link, and the
+file it points to is the one changed.
+
+**Either way, ranma checks the result.** It loads the configuration again
+without `settings.toml` and compares every option with what it was. A merge
+that does not come out the same (a later `ranma.set` in a function wins over
+the value it wrote, say) puts every file back as it was and names the
+options that differ. With `files`, the files stay, and the toast says what is
+missing. Usually that is the `require` line: add it, then export again. When
+everything matches, it asks whether to take the exported settings out of
+`settings.toml`. With `y`, settings for a plugin that did not load stay there,
+and the file is removed when nothing else is left in it.
 
 ## Pickers and prompts
 

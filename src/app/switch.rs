@@ -686,6 +686,12 @@ impl App {
             Outcome::Open => {}
             Outcome::Cancel => {
                 self.close_picker();
+                if matches!(
+                    kind,
+                    Some(Kind::ExportHow | Kind::ConfirmExportMerge | Kind::ConfirmExportClear)
+                ) {
+                    self.export = None;
+                }
                 if matches!(kind, Some(Kind::Lua | Kind::LuaInput)) {
                     self.lua_ui_done(None);
                 }
@@ -702,6 +708,13 @@ impl App {
                     Some(Kind::ConfirmRestore) => self.accept_restore(text != "wait"),
                     Some(Kind::ConfirmQuit) => self.quit = true,
                     Some(Kind::ConfirmUpdate) => self.run_action(crate::action::Action::Update),
+                    Some(Kind::ExportHow) => self.export_plan(if text == "merge" {
+                        crate::export::Mode::Merge
+                    } else {
+                        crate::export::Mode::Files
+                    }),
+                    Some(Kind::ConfirmExportMerge) => self.export_write(),
+                    Some(Kind::ConfirmExportClear) => self.export_clear(),
                     Some(Kind::ConfirmKill(name)) => self.kill_server(name),
                     Some(Kind::LuaInput) => self.lua_ui_done(Some(LuaChoice::Text(text))),
                     _ => {}

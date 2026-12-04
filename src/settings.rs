@@ -946,6 +946,8 @@ pub enum Outcome {
     /// Close, dropping the edits.
     Discard,
     Close,
+    /// `e`: close, and export what was saved (`export_settings`).
+    Export,
 }
 
 impl Panel {
@@ -1350,6 +1352,12 @@ impl Panel {
             }
             (_, Some('?')) => self.help = true,
             (_, Some('w')) => return Outcome::Save,
+            (_, Some('e')) => {
+                if self.unsaved().is_empty() {
+                    return Outcome::Export;
+                }
+                self.error = Some("e exports what is saved: w saves these edits first".into());
+            }
             (KeyCode::Esc, _) | (_, Some('q')) => return self.close(),
             _ => {}
         }

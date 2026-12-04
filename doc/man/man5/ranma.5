@@ -659,6 +659,9 @@ The palette in command mode (\fB:\fR, \fBleader :\fR): every action, bound or no
 \fBsettings\fR
 The settings panel: every option, edited in place and saved to \fBsettings.toml\fR. \fBleader p\fR, or \fB:settings\fR in the palette. With the panel or a plugin's screen already open, it moves the keyboard between it and the panes instead. See The settings panel\fR.
 .TP
+\fBexport_settings [files\e|merge]\fR
+Move what the settings panel saved out of \fBsettings.toml\fR into files you keep: \fBfiles\fR writes a module and a theme of ranma's own for \fBinit.lua\fR to load, \fBmerge\fR writes into \fBinit.lua\fR and the theme in use. Without an argument it asks which (\fBf\fR, \fBm\fR). \fBe\fR in the settings panel. See Exporting the panel's settings\fR.
+.TP
 \fBsearch\fR
 Search the focused pane's history, most recent match first (see Copy mode\fR).
 .TP
@@ -2549,6 +2552,9 @@ The keys and the marks.
 \fBw\fR
 Save to \fBsettings.toml\fR.
 .TP
+\fBe\fR
+Close and export what is saved into your own files (\fBexport_settings\fR, which asks how). With unsaved edits it says to save them first.
+.TP
 \fBesc\fR \fBq\fR
 Close. With unsaved edits it asks: \fBw\fR save, \fBd\fR discard, \fBesc\fR keep editing.
 .PP
@@ -2606,6 +2612,61 @@ files (\fB◆\fR). It is read as strictly as they are, so editing it by hand is
 fine, with one exception: a plugin's options for a plugin that did not load
 are kept and skipped, with a toast saying so, because a broken plugin must not
 keep ranma from starting.
+.SS "Exporting the panel's settings"
+.PP
+\fBsettings.toml\fR is ranma's file, outside whatever you keep your configuration
+in (a dotfiles repository, say). \fBexport_settings\fR (\fBe\fR in the panel, or
+\fB:export_settings\fR in the palette) moves what the panel saved into files you
+keep, two ways. It takes what is saved, so with unsaved edits in the panel it
+asks you to save first. Without an argument it asks which way: \fBf\fR or \fBm\fR.
+.PP
+\fB\fBfiles\fB\fR writes files of ranma's own and leaves yours alone:
+.IP \(bu 2
+\fBlua/panel_settings.lua\fR: one \fBranma.set\fR with every saved option.
+.IP \(bu 2
+When theme keys were saved, \fBthemes/<theme>\-panel.toml\fR: a theme that
+\fBinherits\fR the one in use and sets those keys over it. Theme keys are not
+Lua options, so they stay TOML. The module selects this theme
+(\fBtheme = "sumi\-panel"\fR).
+.PP
+Load the module from the end of \fBinit.lua\fR, with \fBrequire("panel_settings")\fR.
+Each file begins with a line saying that \fBexport_settings\fR wrote it. The next
+export adds to it and keeps what is already there. A file of that name
+without that first line is yours, and the export refuses to write over it.
+.PP
+\fB\fBmerge\fB\fR writes into your own files, after asking (\fBMerge 6 settings into
+init.lua, themes/sumi.toml?\fR):
+.IP \(bu 2
+A value that a top\-level \fBranma.set { ... }\fR (or \fBranma.set({ ... })\fR) in
+\fBinit.lua\fR already sets to a plain value (a string, number, boolean, or a
+table of them) is written over where it is. The comments and layout around
+it stay as they were.
+.IP \(bu 2
+Everything else goes into one \fBranma.set\fR block at the end of \fBinit.lua\fR,
+under the comment \fB\-\- Saved in ranma's settings panel; export_settings merged
+it here.\fR. The next merge adds to that block rather than starting another.
+A value set by code (\fBshell = os.getenv("SHELL")\fR) or inside a function is
+left alone. The block comes after it, so the block's value wins.
+.IP \(bu 2
+Theme keys are written into the theme file in use, under \fBthemes/\fR, with
+its comments kept. Setting \fBgaps.outer_vertical\fR takes back the
+\fBouter_top\fR and \fBouter_bottom\fR that file sets, just as \fBsettings.toml\fR did.
+A built\-in theme has no file to write to, so it gets the overlay that
+\fBfiles\fR writes. A theme that a template renders (matugen) is rewritten at
+its next render: for that one, use \fBfiles\fR.
+.PP
+Files are written through symlinks. A linked \fBinit.lua\fR stays a link, and the
+file it points to is the one changed.
+.PP
+\fBEither way, ranma checks the result.\fR It loads the configuration again
+without \fBsettings.toml\fR and compares every option with what it was. A merge
+that does not come out the same (a later \fBranma.set\fR in a function wins over
+the value it wrote, say) puts every file back as it was and names the
+options that differ. With \fBfiles\fR, the files stay, and the toast says what is
+missing. Usually that is the \fBrequire\fR line: add it, then export again. When
+everything matches, it asks whether to take the exported settings out of
+\fBsettings.toml\fR. With \fBy\fR, settings for a plugin that did not load stay there,
+and the file is removed when nothing else is left in it.
 .SH "PICKERS AND PROMPTS"
 .PP
 .RS 4

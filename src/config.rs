@@ -4343,6 +4343,41 @@ pub fn load_full(
     hako_dir: Option<&Path>,
     profile: Option<&str>,
 ) -> Result<Config> {
+    load_layers(config_dir, user_file, user_src, hako_dir, profile, true)
+}
+
+/// The configuration as the person's own files make it, without what the
+/// settings panel saved: what `export_settings` checks a merge against.
+pub fn load_without_panel(
+    config_dir: &Path,
+    hako_dir: Option<&Path>,
+    profile: Option<&str>,
+) -> Result<Config> {
+    let user_file = Some(config_dir.join("init.lua")).filter(|p| p.is_file());
+    let user_src = match &user_file {
+        Some(p) => {
+            Some(std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))?)
+        }
+        None => None,
+    };
+    load_layers(
+        Some(config_dir),
+        user_file,
+        user_src.as_deref(),
+        hako_dir,
+        profile,
+        false,
+    )
+}
+
+fn load_layers(
+    config_dir: Option<&Path>,
+    user_file: Option<PathBuf>,
+    user_src: Option<&str>,
+    hako_dir: Option<&Path>,
+    profile: Option<&str>,
+    with_panel: bool,
+) -> Result<Config> {
     // Renames said by an earlier load (a theme preview) are not this one's.
     crate::renames::take();
     let lua = Lua::new();
@@ -4413,8 +4448,8 @@ pub fn load_full(
     }
 
     let panel = match config_dir {
-        Some(dir) => read_settings_file(&dir.join(SETTINGS_FILE))?,
-        None => PanelFile::default(),
+        Some(dir) if with_panel => read_settings_file(&dir.join(SETTINGS_FILE))?,
+        _ => PanelFile::default(),
     };
 
     // hako, when init.lua said nothing about it: set up with the default

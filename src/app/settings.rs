@@ -191,6 +191,10 @@ impl App {
                 self.clear_pending_values();
                 self.relayout();
             }
+            Outcome::Export => {
+                self.export_settings(None);
+                return;
+            }
         }
         if self.settings.is_none() {
             self.after_settings_closed(true);

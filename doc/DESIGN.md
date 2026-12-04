@@ -1023,6 +1023,38 @@ configuration signals its jobs' process groups. `spawn` is refused at load,
 because `--check-config` loads the configuration too. An `every` that errors is
 stopped: at 50 ms, an error a tick would bury the bar.
 
+**Exporting what the panel saved** (2026-12-04, card c490, "Export the
+settings panel's overrides: as files, or merged into init.lua and the
+theme"). `settings.toml` keeps a person's settings outside the files they
+keep (their dotfiles). `export_settings` moves them out, in one of two ways
+the owner asked for:
+
+- `files` writes files of ranma's own: a Lua module (`lua/panel_settings.lua`,
+  one `ranma.set`) for `init.lua` to `require`, and an overlay theme
+  (`<theme>-panel.toml`, which `inherits` the one in use) for the theme keys.
+  **Theme keys still do not become Lua options.** The overlay keeps them in
+  TOML. A file without ranma's first line is the person's, and the export
+  refuses to write over it.
+- `merge` **writes into the person's `init.lua` and theme file**, which
+  reverses "ranma does not rewrite code a person wrote", but only for this
+  one action, which says which files it will change and waits for `y`. It is
+  kept narrow so that it stays safe:
+  - It writes over a value only where a top-level `ranma.set` table already
+    has a plain value (found with a lossless Lua parser, `full_moon`).
+  - Anything else goes into one marked block at the end of `init.lua`.
+  - Theme files are edited with `toml_edit`, so their comments survive.
+  - Code (a computed value, a set inside a function) is never written over.
+
+**Both ways are checked, not trusted.** After writing, ranma loads the
+configuration without `settings.toml` and compares every option with what it
+was. A merge that differs is put back, every file of it. Only a check that
+matches leads to the question whether to clear `settings.toml`. A static
+analysis of `init.lua` could not promise this: a later `ranma.set` in a
+function, or a plugin's opts applied after it, can win over the value the
+export wrote, and the load is what tells. Writes go through symlinks, and
+each is a write and a rename beside the real file: a dotfiles checkout links
+`init.lua` in, and a rename over the link would have unlinked it.
+
 **The settings panel, as built** (2026-10-09, from `doc/handoffs/done/SETTINGS_PANEL.html`):
 
 - `src/settings.rs` is a port of the handoff's script, function by function

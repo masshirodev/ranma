@@ -106,6 +106,12 @@ pub enum Kind {
     Themes,
     /// A one-line prompt a plugin opened (`ranma.input`).
     LuaInput,
+    /// `export_settings` without a way: `f` files, `m` merge.
+    ExportHow,
+    /// Before a merge edits the person's files.
+    ConfirmExportMerge,
+    /// After an export: clear what it took from settings.toml?
+    ConfirmExportClear,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,6 +243,9 @@ impl Picker {
                 | Kind::ConfirmRestore
                 | Kind::ConfirmUpdate
                 | Kind::ConfirmKill(_)
+                | Kind::ExportHow
+                | Kind::ConfirmExportMerge
+                | Kind::ConfirmExportClear
         )
     }
 
@@ -393,10 +402,22 @@ impl Picker {
 
     pub fn key(&mut self, key: &KeyEvent) -> Outcome {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if self.kind == Kind::ExportHow {
+            return match key.code {
+                KeyCode::Char('f' | 'F') if !ctrl => Outcome::Submit("files".into()),
+                KeyCode::Char('m' | 'M') if !ctrl => Outcome::Submit("merge".into()),
+                _ => Outcome::Cancel,
+            };
+        }
         // A yes/no question: one key answers it, and only yes is yes.
         if matches!(
             self.kind,
-            Kind::ConfirmQuit | Kind::ConfirmUpdate | Kind::ConfirmKill(_) | Kind::ConfirmRestore
+            Kind::ConfirmQuit
+                | Kind::ConfirmUpdate
+                | Kind::ConfirmKill(_)
+                | Kind::ConfirmRestore
+                | Kind::ConfirmExportMerge
+                | Kind::ConfirmExportClear
         ) {
             return match key.code {
                 // The restore offer runs what it brings back on Enter (the

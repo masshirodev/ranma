@@ -274,6 +274,7 @@ features below the line live outside the repository.
 - [x] Design: `doc/briefs/done/SETTINGS_PANEL.md`, handoff in `doc/handoffs/`
 - [x] The settings panel and `settings.toml` (designed from `doc/handoffs/done/SETTINGS_PANEL.html`)
 - [x] The slot hands the keyboard to the panes and stays open (click, focus move, `leader p`); `q` closes a screen
+- [x] `export_settings`: what the panel saved, moved into a module and a theme of ranma's own (`files`) or merged into `init.lua` and the theme in use (`merge`), checked by loading without `settings.toml`
 
 Plugins, not here: a repository each (`masshirodev/history.ranma`,
 `compose.ranma`, `openpath.ranma`, `linkhover.ranma`, `agents.ranma`),
