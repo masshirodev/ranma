@@ -15,6 +15,14 @@ commit log has the detail.
 
 ### Added
 
+- `export_settings` (`e` in the settings panel, or the palette): moves what
+  the panel saved out of `settings.toml` into files you keep. `files` writes
+  `lua/panel_settings.lua` (for `init.lua` to `require`) and a theme over
+  yours for the theme keys, touching none of your files; `merge` writes the
+  values into your `init.lua` and theme file in use, comments kept, after
+  asking. Either way ranma loads the result without `settings.toml` and
+  compares; a merge that does not match is put back, and only a match offers
+  to clear `settings.toml`. Files are written through symlinks.
 - A `separator` bar module: a rule only where you list it
   (`right = { "net", "separator", "disk", "cpu" }`), any number of times and
   inside a group, in the separator's colour. It shows only between two
