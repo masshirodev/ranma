@@ -218,6 +218,14 @@ ranma.set {
   -- clipboard can lose. Not for a terminal attached over ssh, whose clipboard
   -- is elsewhere. Elsewhere than WSL it does nothing.
   windows_clipboard = true,
+
+  -- Outside WSL, with the terminal on this machine, every copy is also set on
+  -- this machine's clipboard: wl-copy on Wayland, xclip (else xsel) on X11,
+  -- pbcopy on macOS. Terminals that ignore OSC 52 (GNOME Terminal and the
+  -- other VTE ones, an xterm not told to allow it) then copy all the same.
+  -- Not for a terminal attached over ssh. With none of those tools installed,
+  -- the terminal is the only way; `ranma health` says which.
+  system_clipboard = true,
 }
 
 -- Panes -------------------------------------------------------------------------

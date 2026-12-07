@@ -349,6 +349,11 @@ Default: \fBtrue\fR
 .br
 Under WSL, every copy is also set on Windows' clipboard with \fBpowershell.exe\fR, besides going to the terminal as OSC 52: ConPTY (between \fBwsl.exe\fR and the terminal) and a Windows clipboard another program holds open can each lose an OSC 52 copy. Not for a terminal attached over ssh, whose clipboard is on another machine. A write that fails says so in a toast. Does nothing outside WSL.
 .TP
+\fBsystem_clipboard\fR
+Default: \fBtrue\fR
+.br
+Outside WSL, with the terminal on this machine, every copy is also set on this machine's clipboard: \fBwl\-copy\fR on Wayland, \fBxclip\fR (else \fBxsel\fR) on X11 under the server's \fBDISPLAY\fR (Xwayland too, when \fBwl\-copy\fR is missing), \fBpbcopy\fR on macOS. Besides going to the terminal as OSC 52, which some terminals ignore without a word: GNOME Terminal, Ptyxis, Tilix, Terminator and the rest of the VTE family, an xterm without \fBallowWindowOps\fR. Not for a terminal attached over ssh, whose clipboard is on another machine. With none of the tools installed the terminal is the only way, and \fBranma health\fR says so on its \fBcopies\fR line. A write that fails says so in a toast, once until a copy works again (a server that outlived its desktop session fails every copy alike).
+.TP
 \fBtheme_colors\fR
 Default: \fB"own"\fR
 .br
@@ -922,8 +927,12 @@ search goes round: past the oldest line it carries on from the newest.
 \fBpane:search\fR and \fBpane:watch\fR take the same patterns.
 .PP
 Copies go to your system clipboard through the terminal (OSC 52): kitty, foot,
-wezterm, alacritty and tmux accept it; some terminals need it allowed in their
-config. Programs in panes that copy the same way (nvim's clipboard over OSC 52,
+wezterm, alacritty, Windows Terminal and tmux (with \fBset\-clipboard on\fR) accept
+it; xterm needs it allowed in its config, and GNOME Terminal and the other VTE
+terminals ignore it. So with the terminal on the same machine, ranma also sets
+the clipboard itself (\fBsystem_clipboard\fR: \fBwl\-copy\fR, \fBxclip\fR, \fBxsel\fR or
+\fBpbcopy\fR), and a terminal that ignores OSC 52 copies all the same; \fBranma
+health\fR says where copies go. Programs in panes that copy the same way (nvim's clipboard over OSC 52,
 say) are passed through too, and a pane says so when asked: its answer to
 the device\-attributes query (DA1) lists 52, which is what nvim waits for
 before it turns its OSC 52 clipboard on (\fB"+y\fR over SSH, with no other
@@ -1328,9 +1337,11 @@ uses the mouse (nvim, htop, less with \fB\-\-mouse\fR).
 .IP \(bu 2
 \fBSelecting and copying:\fR in a pane whose program does not use the mouse,
 drag to select; double\-click selects a word, triple\-click a line. Letting go
-copies the selection to your system clipboard (OSC 52), as copy\-on\-select
-terminals do; paste it with your terminal's paste key. Typing or clicking again
-clears the highlight.
+copies the selection to your system clipboard (OSC 52, and \fBsystem_clipboard\fR),
+as copy\-on\-select terminals do; paste it with your terminal's paste key.
+There is nothing to press: your terminal's own copy key (Ctrl+Shift+C) copies
+the terminal's selection, and the highlight is ranma's, so the terminal has
+none. Typing or clicking again clears the highlight.
 .IP \(bu 2
 The wheel scrolls the pane under the pointer: into the program if it uses the
 mouse; as arrow keys for a full\-screen program that does not (less, man);

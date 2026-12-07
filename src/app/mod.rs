@@ -404,6 +404,10 @@ pub struct App {
     /// Under WSL, the thread setting Windows' clipboard, started by the first
     /// copy that goes there (`winclip`).
     win_clip: Option<crate::winclip::Writer>,
+    /// Outside WSL, the thread setting this machine's clipboard (`sysclip`),
+    /// started by the first copy that goes there; `Some(None)` once no tool
+    /// was found, so the PATH is searched once.
+    sys_clip: Option<Option<crate::winclip::Writer>>,
     /// (pane, rule index) pairs already applied, so title rules fire once.
     rules_applied: HashSet<(PaneId, usize)>,
     /// The named group a rule put each pane in (`group = "servers"`).
@@ -673,6 +677,7 @@ impl App {
             copy: None,
             host_out: Vec::new(),
             win_clip: None,
+            sys_clip: None,
             rules_applied: HashSet::new(),
             pane_groups: HashMap::new(),
             pane_looks: HashMap::new(),

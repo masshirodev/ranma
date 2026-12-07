@@ -1747,9 +1747,10 @@ from where it started (editing the query refines the match instead of walking
 away from it), goes backward by default because history is above, and matches
 are computed for the visible rows only, capped, so a pathological regex cannot
 stall a keypress. Copies leave through OSC 52 to the host terminal, which owns
-the clipboard; ranma never touches a clipboard of its own, and programs' own OSC
-52 writes are passed through the same way. Reads are refused. The one
-exception is WSL, below.
+the clipboard, and programs' own OSC 52 writes are passed through the same way.
+Reads are refused. Two exceptions set a clipboard directly as well: WSL's
+Windows clipboard, and, with the terminal on this machine, this machine's
+(both below).
 
 **Search is ranma's, one line at a time (2026-10-30).** alacritty's search
 runs a lazy DFA over the grid as a single stream. It cannot anchor: once `^`
@@ -1788,6 +1789,32 @@ attached over ssh (`client_remote`): its clipboard is elsewhere, and setting
 the Windows one would overwrite what the person at that machine copied.
 `windows_clipboard = false` turns it off. Text only, line breaks kept as
 copied (the same bytes OSC 52 carries).
+
+**With the terminal on this machine, copies also set its clipboard
+(2026-12-07, c510).** A Reddit report: select text, Ctrl+Shift+C, ranma says
+copied, nothing is. Two things were wrong at once. OSC 52 is the only way out
+and nothing answers it, so the toast is said blind, and a whole family of
+terminals drops it without a word: VTE (GNOME Terminal, Ptyxis, Tilix,
+Terminator) never implemented clipboard writes, xterm refuses them by default,
+an outer tmux without `set-clipboard`. And Ctrl+Shift+C is the terminal's own
+copy of the terminal's own selection, which is empty, since ranma draws its
+highlight in the cells. "ranma never touches a clipboard" held only because the
+terminals in use were kitty and WezTerm. So `set_host_clipboard` now also hands
+every copy to `sysclip`, the same newest-wins writer thread as `winclip`,
+running the platform's tool: `wl-copy` (typed as text, since it otherwise
+guesses from the content), `xclip` then `xsel` on X11 (also under Wayland's
+Xwayland when `wl-copy` is missing), `pbcopy` on macOS. The display comes from
+the server's environment, as `paste_image`'s does. Not across ssh
+(`client_remote`): the clipboard there is the far machine's, and a far tool
+would set the wrong one, or the far person's. Not under WSL, which is
+`winclip`'s. The tool forks a server that holds the clipboard and inherits the
+descriptors, so its output goes to files, never pipes, or the copy would wait on
+the next one. OSC 52 still goes out first, for every terminal across ssh and for
+a clipboard manager that watches the terminal. No tool installed is said once,
+in `ranma health`'s `copies` line, never a toast per copy: a terminal that takes
+OSC 52 needs no tool, and warning its user at every copy would be noise.
+`system_clipboard = false` turns it off. The terminal still cannot say whether
+it took an OSC 52 copy, so where no tool runs, "copied" still means "sent".
 
 **Copy mode's keys are binds** (2026-11-04, card c426). Every key in ranma
 was rebindable but copy mode's, a fixed `match` in `app/copy.rs`. Its

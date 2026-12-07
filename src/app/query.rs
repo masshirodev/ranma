@@ -162,6 +162,18 @@ impl App {
         }
     }
 
+    /// Where a copy goes from here, for `ranma health`.
+    fn copies_go(&self) -> String {
+        let s = &self.config.settings;
+        crate::sysclip::describe(
+            self.client_remote,
+            crate::winclip::wsl(),
+            s.windows_clipboard,
+            s.system_clipboard,
+            crate::sysclip::local_tool,
+        )
+    }
+
     /// `ranma health`: what loaded, what listens and what runs.
     pub(super) fn health(&self) -> String {
         use std::fmt::Write;
@@ -173,6 +185,7 @@ impl App {
         }
         .unwrap();
         writeln!(out, "hako     {}", crate::hako::describe(&c.hako)).unwrap();
+        writeln!(out, "copies   {}", self.copies_go()).unwrap();
         if let Some(p) = crate::journal::path() {
             writeln!(out, "log      {} (ranma logs)", p.display()).unwrap();
         }

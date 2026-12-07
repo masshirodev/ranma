@@ -41,6 +41,16 @@ commit log has the detail.
 
 ### Fixed
 
+- Copying in a terminal that ignores OSC 52 (GNOME Terminal, Ptyxis, Tilix,
+  Terminator and the other VTE ones, an xterm not told to allow it) now
+  reaches the clipboard. ranma said "copied" and the clipboard never
+  changed. With the terminal on the same machine, every copy is now also
+  set with `wl-copy` on Wayland, `xclip` (else `xsel`) on X11 or `pbcopy` on
+  macOS (`system_clipboard`, on by default; not over ssh, and not under WSL,
+  which has `windows_clipboard`). With none installed the terminal is still
+  the only way, and `ranma health` now says where copies go. A selection is
+  copied when the mouse is let go: the terminal's own Ctrl+Shift+C is not
+  needed, and copies nothing, since the terminal has no selection of its own.
 - `restore` brings a session back after a reboot. It never did: a shutdown
   hangs up the shells before the server ends, and the server, seeing its
   panes go, removed its own snapshot; a server told to end (`SIGTERM`,

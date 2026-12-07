@@ -433,6 +433,23 @@ impl App {
                 w.send(text);
             }
         }
+        // Terminals that ignore OSC 52 (VTE's, an xterm not allowed to) said
+        // nothing and dropped the copy; a local one's clipboard is this
+        // machine's, so it is set here too.
+        if crate::sysclip::wanted(
+            self.config.settings.system_clipboard,
+            crate::winclip::wsl(),
+            self.client_remote,
+            text,
+        ) {
+            let tx = self.tx.clone();
+            let writer = self.sys_clip.get_or_insert_with(|| {
+                crate::sysclip::local_tool().and_then(|t| crate::sysclip::spawn(t, tx))
+            });
+            if let Some(w) = writer {
+                w.send(text);
+            }
+        }
         // A hook that copies (a history plugin putting one back) does not
         // hear its own copy: it would hear it forever.
         if !self.in_copy_hook {

@@ -83,7 +83,9 @@ export PROMPT_COMMAND='h=${HOSTNAME%%.*}; printf "\033]0;%s@%s:%s\007" "$USER" "
 # The panes' shell: the bash on PATH. macOS's /bin/bash is 3.2, which keeps
 # a raw terminal past its prompt and writes ${PWD/#$HOME/\~} with the backslash.
 PANE_SHELL="$(command -v bash)"
-ENV="env -u SSH_CONNECTION -u SSH_TTY -u SSH_CLIENT -u RANMA_MOBILE XDG_RUNTIME_DIR=$RT XDG_CACHE_HOME=$CACHE XDG_STATE_HOME=$STATE XDG_DATA_HOME=$DATA RANMA_CONFIG_DIR=$CFG RANMA_NO_UPDATE_CHECK=1 SHELL=$PANE_SHELL"
+# No display: with one, every copy the checks make would also land on the
+# desktop's clipboard (system_clipboard).
+ENV="env -u WAYLAND_DISPLAY -u DISPLAY -u SSH_CONNECTION -u SSH_TTY -u SSH_CLIENT -u RANMA_MOBILE XDG_RUNTIME_DIR=$RT XDG_CACHE_HOME=$CACHE XDG_STATE_HOME=$STATE XDG_DATA_HOME=$DATA RANMA_CONFIG_DIR=$CFG RANMA_NO_UPDATE_CHECK=1 SHELL=$PANE_SHELL"
 # A process's command line and environment, one word a line: /proc on
 # Linux, ps on macOS (whose -E appends the environment to the command).
 proc_cmd() {

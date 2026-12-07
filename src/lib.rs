@@ -54,6 +54,7 @@ pub mod snapshot;
 pub mod splash;
 pub mod store;
 pub mod strip;
+pub mod sysclip;
 pub mod sysstat;
 pub mod theme;
 pub mod titlebar;

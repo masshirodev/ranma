@@ -310,6 +310,9 @@ pub struct Settings {
     pub paste_image_command: Option<String>,
     /// Under WSL, copies also go straight to Windows' clipboard (`winclip`).
     pub windows_clipboard: bool,
+    /// Outside WSL, with the terminal on this machine, copies also go straight
+    /// to its clipboard (`sysclip`).
+    pub system_clipboard: bool,
     /// An empty workspace shows the logo and how to start (Enter, help).
     pub splash: bool,
     /// How long a pane that printed must stay quiet for `pane_idle`.
@@ -366,6 +369,7 @@ impl Default for Settings {
             paste_upload: true,
             paste_image_command: None,
             windows_clipboard: true,
+            system_clipboard: true,
             splash: true,
             pane_idle: std::time::Duration::from_secs(5),
             monitor_activity: false,
@@ -413,6 +417,7 @@ struct SettingsPatch {
     paste: Option<PastePatch>,
     toasts: Option<ToastsPatch>,
     windows_clipboard: Option<bool>,
+    system_clipboard: Option<bool>,
     splash: Option<bool>,
     pane_idle: Option<f64>,
     monitor_activity: Option<bool>,
@@ -2689,6 +2694,9 @@ fn apply_settings(s: &mut Settings, patch: SettingsPatch, who: &str) -> Result<(
     }
     if let Some(on) = patch.windows_clipboard {
         s.windows_clipboard = on;
+    }
+    if let Some(on) = patch.system_clipboard {
+        s.system_clipboard = on;
     }
     if let Some(t) = patch.toasts {
         if let Some(p) = t.position {
@@ -6755,6 +6763,14 @@ mod tests {
         let c = with_user("ranma.set { windows_clipboard = false }").unwrap();
         assert!(!c.settings.windows_clipboard);
         assert!(with_user(r#"ranma.set { windows_clipboard = "yes" }"#).is_err());
+    }
+
+    #[test]
+    fn the_system_clipboard_is_on_until_turned_off() {
+        assert!(with_user("").unwrap().settings.system_clipboard);
+        let c = with_user("ranma.set { system_clipboard = false }").unwrap();
+        assert!(!c.settings.system_clipboard);
+        assert!(with_user(r#"ranma.set { system_clipboard = 1 }"#).is_err());
     }
 
     #[test]

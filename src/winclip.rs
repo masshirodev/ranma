@@ -56,13 +56,24 @@ pub struct Writer {
 impl Writer {
     /// A failed write comes back to `app` as a toast.
     pub fn spawn(app: Sender<AppEvent>) -> Option<Self> {
+        Self::spawn_with("winclip", "Windows clipboard", set, app)
+    }
+
+    /// A thread named `name` running `write` for each copy, newest first; a
+    /// failure is a toast opening with `label`. [`crate::sysclip`] shares it.
+    pub(crate) fn spawn_with(
+        name: &str,
+        label: &'static str,
+        write: impl FnMut(&str) -> Result<(), String> + Send + 'static,
+        app: Sender<AppEvent>,
+    ) -> Option<Self> {
         let (tx, rx) = channel();
         std::thread::Builder::new()
-            .name("winclip".into())
+            .name(name.into())
             .spawn(move || {
-                work(rx, set, |why| {
+                work(rx, write, |why| {
                     let _ = app.send(AppEvent::Toast {
-                        text: format!("Windows clipboard: {why}"),
+                        text: format!("{label}: {why}"),
                         level: crate::toast::Level::Normal,
                         timeout: None,
                     });
@@ -128,9 +139,13 @@ fn argv() -> [&'static str; 6] {
 /// The text in a file only this user can open, already unlinked: what was
 /// copied (a password, a token) is never left on disk, and the file goes
 /// with the descriptor.
-fn stdin_file(text: &str) -> Result<std::fs::File, String> {
+pub(crate) fn stdin_file(text: &str) -> Result<std::fs::File, String> {
+    // Unique within the process too: two writers (or tests) at once must not
+    // open one name, where the second's truncate would empty the first's text.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = crate::paste::private_dir("ranma-copy")?;
-    let path = dir.join(format!("copy-{}", std::process::id()));
+    let path = dir.join(format!("copy-{}-{n}", std::process::id()));
     let mut f = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -216,7 +231,16 @@ mod tests {
         f.read_to_string(&mut back).unwrap();
         assert_eq!(back, text);
         let dir = crate::paste::private_dir("ranma-copy").unwrap();
-        assert!(!dir.join(format!("copy-{}", std::process::id())).exists());
+        let prefix = format!("copy-{}-", std::process::id());
+        let left: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+            .collect();
+        // Another test's file may exist for the moment before it is unlinked,
+        // but not this one's, which was unlinked before it was written.
+        drop(f);
+        assert!(left.len() <= 1, "{left:?}");
     }
 
     #[test]
