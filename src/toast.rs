@@ -38,6 +38,9 @@ pub struct Toast {
     pub detail: Option<String>,
     pub level: Level,
     pub expires: Instant,
+    /// When `expires` was set: a hold that began earlier (see
+    /// [`Toasts::hold`]) took none of this toast's time before it.
+    timed_at: Instant,
 }
 
 /// A toast's mark, and the style it is drawn in.
@@ -69,6 +72,8 @@ const DETAIL_LINES: usize = 2;
 pub struct Toasts {
     list: Vec<Toast>,
     next_id: u64,
+    /// The pointer is on a toast since then: no toast's time runs.
+    held_since: Option<Instant>,
 }
 
 impl Toasts {
@@ -109,6 +114,7 @@ impl Toasts {
             detail: None,
             level,
             expires: now + timeout,
+            timed_at: now,
         });
         if self.list.len() > MAX_SHOWN {
             self.list.remove(0);
@@ -162,6 +168,7 @@ impl Toasts {
         t.text = text.into();
         t.level = level;
         t.expires = now + timeout;
+        t.timed_at = now;
         true
     }
 
@@ -174,28 +181,62 @@ impl Toasts {
     pub fn dismiss_text_prefix(&mut self, prefix: &str) -> bool {
         let before = self.list.len();
         self.list.retain(|t| !t.text.starts_with(prefix));
-        self.list.len() != before
+        self.gone_since(before)
     }
 
     pub fn contains(&self, id: u64) -> bool {
         self.list.iter().any(|t| t.id == id)
     }
 
+    /// Whether toasts went since there were `before`. The last one takes the
+    /// hold with it, or the next toast would come up held with no pointer
+    /// on it.
+    fn gone_since(&mut self, before: usize) -> bool {
+        if self.list.is_empty() {
+            self.held_since = None;
+        }
+        self.list.len() != before
+    }
+
+    /// Stop every toast's time, or let it run again with what each had left.
+    /// All of them and not only the one under the pointer: one going above it
+    /// would move it out from under the pointer, and a click meant for it
+    /// would land on another.
+    pub fn hold(&mut self, on: bool, now: Instant) {
+        if on {
+            if !self.list.is_empty() {
+                self.held_since.get_or_insert(now);
+            }
+        } else if let Some(since) = self.held_since.take() {
+            for t in &mut self.list {
+                t.expires += now.saturating_duration_since(since.max(t.timed_at));
+            }
+        }
+    }
+
     /// Drop expired toasts; true if any went.
     pub fn expire(&mut self, now: Instant) -> bool {
+        if self.held_since.is_some() {
+            return false;
+        }
         let before = self.list.len();
         self.list.retain(|t| t.expires > now);
         self.list.len() != before
     }
 
+    /// `None` while held: a deadline that passes and expires nothing would
+    /// spin the event loop.
     pub fn next_expiry(&self) -> Option<Instant> {
+        if self.held_since.is_some() {
+            return None;
+        }
         self.list.iter().map(|t| t.expires).min()
     }
 
     pub fn dismiss(&mut self, id: u64) -> bool {
         let before = self.list.len();
         self.list.retain(|t| t.id != id);
-        self.list.len() != before
+        self.gone_since(before)
     }
 
     pub fn len(&self) -> usize {
@@ -419,6 +460,32 @@ mod tests {
         assert_eq!(t.layout(SCREEN, 0).len(), 1);
         assert!(t.expire(now + Duration::from_secs(6)));
         assert!(t.is_empty());
+    }
+
+    #[test]
+    fn held_toasts_keep_the_time_they_had_left() {
+        let now = Instant::now();
+        let s = Duration::from_secs;
+        let mut t = Toasts::default();
+        t.hold(true, now);
+        t.push("a", Level::Normal, s(5), now);
+        assert_eq!(t.next_expiry(), Some(now + s(5)), "nothing to hold then");
+        t.hold(true, now + s(3));
+        t.hold(true, now + s(50)); // still on it: the hold began at 3
+        assert_eq!(t.next_expiry(), None);
+        assert!(!t.expire(now + s(60)));
+        // One that came during the hold loses none of its own time to it.
+        let b = t.push("b", Level::Normal, s(10), now + s(90)).unwrap();
+        t.hold(false, now + s(100));
+        t.hold(false, now + s(101)); // no hold to end twice
+        assert_eq!(t.next_expiry(), Some(now + s(102)));
+        assert!(t.expire(now + s(102)));
+        assert_eq!(t.next_expiry(), Some(now + s(110)));
+        // The last one dismissed ends the hold.
+        t.hold(true, now + s(103));
+        assert!(t.dismiss(b));
+        t.push("c", Level::Normal, s(5), now + s(104));
+        assert_eq!(t.next_expiry(), Some(now + s(109)));
     }
 
     #[test]

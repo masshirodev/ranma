@@ -329,6 +329,11 @@ Default: \fB5\fR
 .br
 Seconds a toast stays (0.5\-3600) unless it says how long (\fBranma notify \-t\fR, \fBranma.toast\fR's \fBtimeout\fR).
 .TP
+\fBtoasts.pause_on_hover\fR
+Default: \fBtrue\fR
+.br
+While the pointer is on a toast, no toast goes; moved off, each has the time it had left. Typing, or the window losing focus, lets the time run again too. Needs \fBmouse\fR on.
+.TP
 \fBpaste.upload\fR
 Default: \fBtrue\fR
 .br
@@ -1931,7 +1936,8 @@ kept, so the two stay under 4 MB.
 .SH "TOASTS AND \fBranma notify\fR"
 .PP
 Toasts are short notifications stacked at the top right (\fBtoasts.position\fR),
-gone after five seconds (\fBtoasts.timeout\fR) or when clicked. A click on a plugin's toast also runs its \fBon_click\fR, if it gave
+gone after five seconds (\fBtoasts.timeout\fR) or when clicked. The pointer on one keeps them there
+(\fBtoasts.pause_on_hover\fR). A click on a plugin's toast also runs its \fBon_click\fR, if it gave
 one (a jump to the pane a message is about). They come from three places:
 .IP \(bu 2
 \fBAny pane:\fR \fBranma notify "build done"\fR, \fBranma notify \-u "tests failed"\fR

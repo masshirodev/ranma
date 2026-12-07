@@ -23,6 +23,8 @@ commit log has the detail.
   asking. Either way ranma loads the result without `settings.toml` and
   compares; a merge that does not match is put back, and only a match offers
   to clear `settings.toml`. Files are written through symlinks.
+- `toasts.pause_on_hover` (on by default): while the pointer is on a toast,
+  none goes; moved off, each has the time it had left.
 - A `separator` bar module: a rule only where you list it
   (`right = { "net", "separator", "disk", "cpu" }`), any number of times and
   inside a group, in the separator's colour. It shows only between two

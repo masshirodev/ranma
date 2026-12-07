@@ -799,6 +799,14 @@ pub fn builtin() -> Vec<Opt> {
         Init,
         "Seconds a toast stays, unless it says otherwise.",
     ));
+    r.push(opt(
+        "toasts.pause_on_hover",
+        "general",
+        "Toast hover pause",
+        Kind::Bool,
+        Init,
+        "Toasts stay while the pointer is on one, and go on with the time they had left when it moves off.",
+    ));
     r.push(opt("paste.upload", "paste", "Upload over ssh", Kind::Bool, Init, "A paste of local file paths into a pane running ssh uploads the files and types the far paths."));
     r.push(opt("windows_clipboard", "paste", "Windows clipboard", Kind::Bool, Init, "Under WSL, copies are also set on Windows' clipboard directly, not only through the terminal."));
     r.push(Opt { unset: Some("auto".into()), ..opt("paste.image_command", "paste", "Image command", Kind::Text, Init, "A shell command that writes the clipboard's image as PNG to stdout. Unset: chosen for your system.") });

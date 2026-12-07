@@ -2286,6 +2286,7 @@ impl App {
     }
 
     fn handle_input(&mut self, ev: Event) {
+        self.hold_toasts(&ev, Instant::now());
         // An outer ranma's click on a module that shows this one's value:
         // before any modal, picker or mode, since none of them typed it.
         if let Event::Paste(text) = &ev
@@ -2631,6 +2632,8 @@ impl App {
         {
             self.update_toast_clicked(id);
             self.toasts.dismiss(id);
+            // The pointer may be on the toast that moved up, or on none now.
+            self.hold_toasts_at(m.column, m.row, Instant::now());
             self.dirty = true;
             if let Some(key) = self.toast_clicks.remove(&id) {
                 self.call_lua(|lua| lua.registry_value::<Function>(&key)?.call::<()>(()));
@@ -5063,6 +5066,38 @@ impl App {
             (top, bottom),
             self.config.settings.toast_position,
         )
+    }
+
+    /// Toasts' time stops while the pointer is on one
+    /// (`toasts.pause_on_hover`). Only the pointer moving there stops it: one
+    /// left lying where toasts come up would keep them all. A terminal does
+    /// not say when the pointer leaves its window, so the window losing focus
+    /// (or changing size: another terminal's, maybe) and typing let it run
+    /// again too, rather than keep a toast over what is being typed.
+    fn hold_toasts(&mut self, ev: &Event, now: Instant) {
+        match ev {
+            Event::Mouse(m)
+                if matches!(m.kind, MouseEventKind::Moved | MouseEventKind::Drag(_)) =>
+            {
+                self.hold_toasts_at(m.column, m.row, now)
+            }
+            Event::Key(k) if k.kind == KeyEventKind::Release => {}
+            Event::Key(_) | Event::Paste(_) | Event::FocusLost | Event::Resize(..) => {
+                self.toasts.hold(false, now)
+            }
+            _ => {}
+        }
+    }
+
+    fn hold_toasts_at(&mut self, x: u16, y: u16, now: Instant) {
+        // Toasts are drawn under an open panel, which has the pointer there.
+        let covered = self
+            .slot_rect()
+            .is_some_and(|(sx, sy, w, h)| x >= sx && x < sx + w && y >= sy && y < sy + h);
+        let on = self.config.settings.toast_pause_on_hover
+            && !covered
+            && self.toast_layout().iter().any(|(_, r, _)| r.contains(x, y));
+        self.toasts.hold(on, now);
     }
 
     fn run_timers(&mut self, now: Instant) {
@@ -10161,6 +10196,59 @@ mod tests {
         assert!(at(&a, "agent done").is_none(), "dismissed as well");
         assert_eq!(ran(&a), vec!["clicked"]);
         assert!(a.toast_clicks.is_empty());
+    }
+
+    #[test]
+    fn the_pointer_on_a_toast_stops_its_time() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let moved = |a: &mut App, (x, y): (u16, u16)| {
+            a.handle(AppEvent::Input(Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Moved,
+                column: x,
+                row: y,
+                modifiers: KeyModifiers::NONE,
+            })))
+        };
+        let on = |a: &App| {
+            let r = a.toast_layout()[0].1;
+            (r.x + 1, r.y + 1)
+        };
+        let held = |a: &App| !a.toasts.is_empty() && a.toasts.next_expiry().is_none();
+        let mut a = app(None);
+        lua(&mut a, r#"ranma.toast("one") ranma.toast("two")"#);
+        assert!(!held(&a), "only the pointer moving there");
+        let at = on(&a);
+        moved(&mut a, at);
+        assert!(held(&a));
+        a.run_timers(Instant::now() + Duration::from_secs(60));
+        assert_eq!(a.toasts.len(), 2, "a minute on, still there");
+        moved(&mut a, (0, 20));
+        assert!(!held(&a), "off it");
+        // What says the pointer is no longer there without it moving.
+        for ev in [
+            Event::FocusLost,
+            Event::Resize(80, 24),
+            Event::Key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE)),
+        ] {
+            moved(&mut a, at);
+            assert!(held(&a));
+            a.handle(AppEvent::Input(ev));
+            assert!(!held(&a));
+        }
+        // Clicked away: the next one moves up under the pointer, then none.
+        moved(&mut a, at);
+        mouse_down(&mut a, at.0, at.1);
+        assert_eq!(a.toasts.len(), 1);
+        assert!(held(&a));
+        mouse_down(&mut a, at.0, at.1);
+        lua(&mut a, r#"ranma.toast("three")"#);
+        assert!(!held(&a));
+
+        let mut a = app(Some("ranma.set { toasts = { pause_on_hover = false } }"));
+        lua(&mut a, r#"ranma.toast("one")"#);
+        let at = on(&a);
+        moved(&mut a, at);
+        assert!(!held(&a), "turned off");
     }
 
     #[test]

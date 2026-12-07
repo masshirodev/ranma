@@ -200,10 +200,12 @@ ranma.set {
   -- on Wayland, xclip on X11, which read copied files first.
   -- Toasts (ranma notify, a bell elsewhere): where they stack, top_right,
   -- top_left, bottom_right, bottom_left, top or bottom, and the seconds one
-  -- stays unless it says (ranma.toast's timeout).
+  -- stays unless it says (ranma.toast's timeout). pause_on_hover: while the
+  -- pointer is on a toast, none goes; their time runs on when it moves off.
   toasts = {
     position = "top_right",
     timeout = 5,
+    pause_on_hover = true,
   },
 
   paste = {

@@ -283,6 +283,8 @@ pub struct Settings {
     /// Where toasts stack, and how long one lasts unless it says (c430).
     pub toast_position: crate::toast::Corner,
     pub toast_timeout: std::time::Duration,
+    /// The pointer on a toast stops their time (c509).
+    pub toast_pause_on_hover: bool,
     /// The letters hint labels are made of, easiest first (card c428).
     pub hint_alphabet: String,
     /// Hints label URLs in the text (OSC 8 links always).
@@ -348,6 +350,7 @@ impl Default for Settings {
             mouse_double_click: std::time::Duration::from_millis(400),
             toast_position: crate::toast::Corner::TopRight,
             toast_timeout: crate::toast::DEFAULT_TIMEOUT,
+            toast_pause_on_hover: true,
             hint_urls: true,
             wm_mode_sticky: true,
             wm_mode_hint: Some(std::time::Duration::from_millis(500)),
@@ -422,6 +425,7 @@ struct SettingsPatch {
 struct ToastsPatch {
     position: Option<crate::toast::Corner>,
     timeout: Option<f64>,
+    pause_on_hover: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -2689,6 +2693,9 @@ fn apply_settings(s: &mut Settings, patch: SettingsPatch, who: &str) -> Result<(
     if let Some(t) = patch.toasts {
         if let Some(p) = t.position {
             s.toast_position = p;
+        }
+        if let Some(on) = t.pause_on_hover {
+            s.toast_pause_on_hover = on;
         }
         if let Some(secs) = t.timeout {
             if !(0.5..=3600.0).contains(&secs) {
@@ -5520,6 +5527,10 @@ mod tests {
         assert!(with_user("ranma.set { toasts = { position = 'middle' } }").is_err());
         assert!(with_user("ranma.set { toasts = { timeout = 0 } }").is_err());
         assert!(with_user("ranma.set { toasts = { size = 3 } }").is_err());
+        assert!(cfg.settings.toast_pause_on_hover, "unless turned off");
+        let off = with_user("ranma.set { toasts = { pause_on_hover = false } }").unwrap();
+        assert!(!off.settings.toast_pause_on_hover);
+        assert!(with_user("ranma.set { toasts = { pause_on_hover = 'no' } }").is_err());
     }
 
     #[test]

@@ -3149,6 +3149,13 @@ right or bottom edge, which already went the way the arrow pointed.
 
 ### Toasts, and a socket per ranma
 
+**The pointer on a toast stops the time of all of them** (2026-12-06,
+`toasts.pause_on_hover`). All, because one going above the pointer's would
+move that one away just as it is clicked. Only motion starts it, so a pointer
+left lying in the corner does not keep every toast that comes up there. A
+terminal never says the pointer left its window, so lost focus, a resize and
+typing end it as well.
+
 A notification that sits in the bar until the next key is easy to miss and easy
 to lose, so there are toasts: boxes at the top right that stack, expire, and
 never take focus or keys. The bar message stays for what it is good for, ranma's
