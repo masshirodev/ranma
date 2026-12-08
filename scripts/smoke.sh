@@ -1042,7 +1042,9 @@ screen | grep -q 'docs at attps://' || fail "no label over the link"
 T send-keys -t s a
 poll 20 buffer_is https://example.com/smoke-link ||
   fail "typing the label did not copy the link ($(T show-buffer 2>/dev/null))"
-bar | grep -q ' LINK ' && fail "hints stayed open after a pick"
+# Waited for, not read once: the copy reaches tmux's buffer a frame before
+# the bar that drops LINK is drawn.
+poll 20 hides bar ' LINK ' || fail "hints stayed open after a pick"
 
 # Upgrading in place: the server exec's its binary again, keeping every
 # shell, its screen and its state, and the terminal stays attached.
