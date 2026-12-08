@@ -155,6 +155,15 @@ server_pid() { # [NAME]
   done
   return 0
 }
+# Whether no process is server NAME of this test: what a server that was
+# told to quit has become once it has really gone, its socket with it.
+no_server() { # NAME
+  local p
+  for p in $(ranma_pids); do
+    is_server "$p" "$1" && return 1
+  done
+  return 0
+}
 cleanup() {
   T kill-server 2>/dev/null || true
   # tmux leaves its socket behind when the server is killed.
@@ -686,6 +695,10 @@ bar | grep -q ' \[1' || fail "closing the pane beside it did not give the inner 
 label >/dev/null && fail "the inner ranma alone again still carries the label"
 T send-keys -t s C-b; sleep 0.2; T send-keys -t s DC; sleep 0.3; T send-keys -t s y
 poll 20 hides bar ' ⧉' || fail "the inner ranma did not quit"
+# Its bar goes before its server does. The next step's terminal gets server 2
+# too, the inner's name, and a `ranma` started while that server is still
+# going attaches to it and leaves with it: on macOS runners every time.
+poll 40 no_server 2 || fail "the inner ranma's server 2 did not exit"
 
 # The daemon: a second terminal gets its own server (the first one is shown),
 # detaching and closing the terminal both leave it running, and the next
@@ -697,7 +710,7 @@ T send-keys -t d "$ENV SSH_CONNECTION='10.0.0.1 1 10.0.0.2 22' $BIN" Enter
 dscreen() { T capture-pane -p -t d; }
 dtitle() { T display -p -t d '#{pane_title}'; }
 poll 40 shows dtitle "^⧉ ranma@$HOST" ||
-  fail "the title of an SSH client does not name the host ($(dtitle))"
+  fail "the title of an SSH client does not name the host ($(dtitle)); its terminal: $(dscreen | grep -v '^$' | tail -5)"
 poll 40 shows dscreen -E '[$#] *│$' || fail "server 2's shell showed no prompt ($(dscreen | head -3))"
 T send-keys -t d 'echo daemon-marker' Enter
 # The marker as typed, not only as printed: here the first key typed into
