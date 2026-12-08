@@ -4524,6 +4524,38 @@ is this ranma's, its openpath looks for the path on this machine, and
 nothing tells it the pane's far directory reliably. A ranma on the far side
 is the supported way, and every interactive shell here starts one.
 
+### Downloading a far file here
+
+**Decided 2026-12-08.** Opening is for looking; a log, an archive or a
+report on the VPS is wanted *on* the desktop. `ranma.download_here(path)`
+travels the same way as `open_here` (`download-here;<hex path>` over the
+nested OSC, the same fetch, the same chain), and the ranma at the keyboard
+does something else with what arrives: it copies it into its Downloads
+folder and opens the folder, not the file. Nested protocol 4
+(`DOWNLOAD_HERE_SINCE`) is the version that takes it; reports still go out
+in the outer's version, so an older outer keeps its bar.
+
+- **No kind rule, because nothing runs the file.** `open_here`'s list of
+  viewer kinds and its look at the first bytes exist because an opener
+  executes a `.desktop` entry or a script. A folder opened in a file manager
+  runs nothing, so a download takes any file. The other guard stays, and is
+  now the one that matters: the request is heard only from a pane that runs
+  a ranma and was clicked or typed into in the last 35 seconds, or a
+  compromised server could fill Downloads.
+- **Downloads, not the private temp folder.** `open_here`'s copies live
+  under `$TMPDIR`, which is RAM on the workstation and gone at a reboot:
+  right for a viewer, wrong for a file asked to be kept. Only the last ranma
+  writes there; one in the middle of a chain keeps its copy in its temp
+  folder just long enough to pass it on.
+- **Never overwrite.** A taken name is numbered as browsers number one
+  (`a (2).pdf`), and the file is created with `create_new`, so a name taken
+  between the look and the write is skipped rather than replaced. The same
+  bytes under the same name are the copy already there, so downloading
+  twice does not leave two.
+- **The same 50 MB and 30 seconds as opening**, since the fetch is the same
+  one, held in memory. A larger file wants streaming to disk and a progress
+  toast; until something asks for that, the limit says so in its toast.
+
 ## Non-goals
 
 - Keeping processes across a reboot. Nothing survives one. A server's

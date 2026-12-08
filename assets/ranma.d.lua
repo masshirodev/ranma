@@ -393,6 +393,14 @@ function ranma.copy(text) end
 ---@param path string
 function ranma.open_here(path) end
 
+---Copy a file of this machine (an absolute path) into the Downloads folder of
+---the machine at the keyboard and open that folder there: fetched over ssh by
+---the ranma around this one when there is one. Any file, never overwriting
+---one already there; a toast says where it went, or why not.
+---`ranma.has("download_here")`.
+---@param path string
+function ranma.download_here(path) end
+
 ---Run a bar module again now (data fetched in the background shows at once).
 ---@param name string
 function ranma.refresh_module(name) end

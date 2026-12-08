@@ -15,6 +15,13 @@ commit log has the detail.
 
 ### Added
 
+- `ranma.download_here(path)` (`ranma.has("download_here")`): a file of the
+  machine a ranma runs on, copied into the Downloads folder of the machine at
+  the keyboard (over the same ssh `open_here` fetches through), which then
+  opens that folder. Any file, up to 50 MB; a name already taken gets a
+  number, never overwritten. The ranma around must be this release or newer
+  (nested protocol 4).
+
 - `export_settings` (`e` in the settings panel, or the palette): moves what
   the panel saved out of `settings.toml` into files you keep. `files` writes
   `lua/panel_settings.lua` (for `init.lua` to `require`) and a theme over

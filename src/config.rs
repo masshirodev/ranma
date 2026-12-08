@@ -1778,6 +1778,9 @@ pub enum Op {
     /// Open a file of this machine on the machine at the keyboard
     /// (`ranma.open_here`).
     OpenHere(String),
+    /// Download a file of this machine into the Downloads folder of the
+    /// machine at the keyboard and open that folder (`ranma.download_here`).
+    DownloadHere(String),
 }
 
 /// What the `ranma` global writes into while the config runs.
@@ -2774,6 +2777,7 @@ pub const CAPABILITIES: &[&str] = &[
     "action.toolbar_target",
     "action.unname_workspace",
     "border.gradient",
+    "download_here",
     "hint_pattern",
     "hook.before_close",
     "hook.float_change",
@@ -3985,6 +3989,22 @@ fn install_api(
                 rt_err("ranma.open_here only works inside binds, hooks, modules and timers, not at config load")
             })?;
             rt.ops.push(Op::OpenHere(path));
+            Ok(())
+        })?,
+    )?;
+
+    ranma.set(
+        "download_here",
+        lua.create_function(|lua, path: String| {
+            if !path.starts_with('/') {
+                return Err(rt_err(format!(
+                    "ranma.download_here: takes an absolute path, not `{path}`"
+                )));
+            }
+            let mut rt = lua.app_data_mut::<Runtime>().ok_or_else(|| {
+                rt_err("ranma.download_here only works inside binds, hooks, modules and timers, not at config load")
+            })?;
+            rt.ops.push(Op::DownloadHere(path));
             Ok(())
         })?,
     )?;

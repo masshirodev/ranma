@@ -1,7 +1,8 @@
 //! Opening a file from the far side of an ssh here (DESIGN.md, "Opening a
-//! far file here"): the reverse of `paste`. The checks are pure and tested;
-//! [`work`] is the body of the thread that downloads, checks and opens.
-//! Nothing here runs on the render or PTY path.
+//! far file here"), or downloading it here ("Downloading a far file here"):
+//! the reverse of `paste`. The checks are pure and tested; [`work`] is the
+//! body of the thread that fetches, checks and opens or keeps. Nothing here
+//! runs on the render or PTY path.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -63,56 +64,142 @@ pub fn remote_cat(path: &str) -> Option<String> {
     Some(format!("cat -- '{}'", path.replace('\'', r"'\''")))
 }
 
-/// One file to open, on its own thread.
+/// What the machine at the keyboard does with the file once it is there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Want {
+    /// Open it with the desktop's opener (`ranma.open_here`): pictures,
+    /// documents and media only, since an opener may run what it is given.
+    Open,
+    /// Keep it in the Downloads folder and open that folder
+    /// (`ranma.download_here`): any file, since nothing runs it.
+    Download,
+}
+
+/// One file to fetch, on its own thread.
 pub struct Job {
     /// Its absolute path where it is.
     pub path: String,
     /// The pane's `ssh` argv when the file is across it; `None` when it is
     /// on this machine already (a ranma in a pane here asked).
     pub ssh: Option<Vec<String>>,
-    /// Open it once it is here; otherwise only fetch it (to pass it on up).
-    pub open: bool,
+    pub want: Want,
+    /// This machine is the one at the keyboard: do what `want` says once the
+    /// file is here. Otherwise only fetch it, to pass it on up.
+    pub last: bool,
     pub cancel: Arc<AtomicBool>,
 }
 
-/// The file's path here, checked and, if asked, opened; or why not.
+/// The file's path here, checked and, on the last machine, opened or kept
+/// in Downloads; or why not.
 pub fn work(job: &Job) -> Result<PathBuf, String> {
+    let downloads = (job.want == Want::Download && job.last).then(downloads_dir);
+    let here = bring(job, downloads.as_deref())?;
+    if job.last {
+        match job.want {
+            Want::Open => open(&here)?,
+            Want::Download => open(here.parent().unwrap_or(&here))?,
+        }
+    }
+    Ok(here)
+}
+
+/// The file here and checked, kept in `downloads` when that is given; all
+/// of [`work`] but the opening, so a test can run it.
+fn bring(job: &Job, downloads: Option<&Path>) -> Result<PathBuf, String> {
     let deadline = Instant::now() + TIMEOUT;
     let name = Path::new(&job.path)
         .file_name()
         .map(|n| paste::safe_name(&n.to_string_lossy()))
         .unwrap_or_else(|| "file".into());
-    if !openable(&name) {
+    let checked = job.want == Want::Open;
+    if checked && !openable(&name) {
         return Err(format!(
             "{name}: only pictures, PDFs, audio and video are opened from another machine"
         ));
     }
+    let wrong = || format!("{name} is not what its name says");
     let here = match &job.ssh {
         None => {
             let p = PathBuf::from(&job.path);
             paste::check_file(&p)?;
-            let head = read_head(&p)?;
-            if !looks_like(&name, &head) {
-                return Err(format!("{name} is not what its name says"));
+            if checked && !looks_like(&name, &read_head(&p)?) {
+                return Err(wrong());
             }
-            p
+            match downloads {
+                Some(dir) => {
+                    let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+                    keep(dir, &name, &bytes)?
+                }
+                None => p,
+            }
         }
         Some(ssh) => {
             let bytes = download(&job.path, ssh, &job.cancel, deadline)?;
-            if !looks_like(&name, &bytes) {
-                return Err(format!("{name} is not what its name says"));
+            if checked && !looks_like(&name, &bytes) {
+                return Err(wrong());
             }
-            let dir = paste::private_dir("ranma-open")?.join(paste::hash_of(&bytes));
-            std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            let p = dir.join(&name);
-            std::fs::write(&p, &bytes).map_err(|e| format!("{}: {e}", p.display()))?;
-            p
+            match downloads {
+                Some(dir) => keep(dir, &name, &bytes)?,
+                None => {
+                    let dir = paste::private_dir("ranma-open")?.join(paste::hash_of(&bytes));
+                    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                    let p = dir.join(&name);
+                    std::fs::write(&p, &bytes).map_err(|e| format!("{}: {e}", p.display()))?;
+                    p
+                }
+            }
         }
     };
-    if job.open {
-        open(&here)?;
-    }
     Ok(here)
+}
+
+/// The desktop's Downloads folder (`XDG_DOWNLOAD_DIR`, else `~/Downloads`).
+pub fn downloads_dir() -> PathBuf {
+    dirs::download_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+        .unwrap_or_else(std::env::temp_dir)
+}
+
+/// `bytes` written into `dir` as `name`, or as `name (2)`, `name (3)`... when
+/// a different file has that name: one already there is never overwritten.
+/// The same file fetched again is the copy already there, not a new one.
+pub fn keep(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    use std::io::Write;
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for n in 1..1000 {
+        let p = dir.join(numbered(name, n));
+        if std::fs::read(&p).is_ok_and(|have| have == bytes) {
+            return Ok(p);
+        }
+        // create_new: a name taken between the look and the write is
+        // skipped, never overwritten.
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&p)
+        {
+            Ok(mut f) => {
+                f.write_all(bytes)
+                    .map_err(|e| format!("{}: {e}", p.display()))?;
+                return Ok(p);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("{}: {e}", p.display())),
+        }
+    }
+    Err(format!("{}: too many files named {name}", dir.display()))
+}
+
+/// `name` for the `n`th copy: itself first, then `a (2).pdf`, as browsers
+/// number a download whose name is taken.
+fn numbered(name: &str, n: u32) -> String {
+    if n == 1 {
+        return name.to_string();
+    }
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => format!("{stem} ({n}).{ext}"),
+        _ => format!("{name} ({n})"),
+    }
 }
 
 fn read_head(p: &Path) -> Result<Vec<u8>, String> {
@@ -164,8 +251,8 @@ fn download(
     Ok(bytes)
 }
 
-/// The desktop's opener, left running on its own: a viewer outlives the
-/// call.
+/// The desktop's opener, left running on its own: a viewer (or the file
+/// manager, given a folder) outlives the call.
 fn open(p: &Path) -> Result<(), String> {
     let opener = if cfg!(target_os = "macos") {
         "open"
@@ -241,7 +328,8 @@ mod tests {
         let job = |p: &Path| Job {
             path: p.display().to_string(),
             ssh: None,
-            open: false,
+            want: Want::Open,
+            last: false,
             cancel: Arc::new(AtomicBool::new(false)),
         };
         assert!(
@@ -254,5 +342,75 @@ mod tests {
         std::fs::write(&real, b"\x89PNG\r\n\x1a\nrest").unwrap();
         assert_eq!(work(&job(&real)).unwrap(), real);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ranma-fetch-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_copy_is_numbered_as_a_browser_numbers_it() {
+        assert_eq!(numbered("a.pdf", 1), "a.pdf");
+        assert_eq!(numbered("a.pdf", 2), "a (2).pdf");
+        assert_eq!(numbered("a.tar.gz", 3), "a.tar (3).gz");
+        assert_eq!(numbered("Makefile", 2), "Makefile (2)");
+        assert_eq!(numbered(".env", 2), ".env (2)");
+    }
+
+    /// A download never overwrites what is in Downloads, and the same file
+    /// twice is one copy.
+    #[test]
+    fn keeping_never_overwrites_and_does_not_duplicate() {
+        let dir = scratch("keep");
+        let first = keep(&dir, "a.txt", b"one").unwrap();
+        assert_eq!(first, dir.join("a.txt"));
+        assert_eq!(keep(&dir, "a.txt", b"one").unwrap(), first, "the same file");
+        let second = keep(&dir, "a.txt", b"two").unwrap();
+        assert_eq!(second, dir.join("a (2).txt"));
+        assert_eq!(std::fs::read(&first).unwrap(), b"one");
+        assert_eq!(std::fs::read(&second).unwrap(), b"two");
+        assert_eq!(keep(&dir, "a.txt", b"two").unwrap(), second);
+        let nested = keep(&dir.join("new"), "b", b"x").unwrap();
+        assert_eq!(nested, dir.join("new/b"), "the folder is made");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A download takes any file, since nothing runs it: a script lands in
+    /// Downloads, where an open would refuse it. A folder is refused.
+    #[test]
+    fn a_download_takes_any_file_but_not_a_folder() {
+        let dir = scratch("dl");
+        let src = dir.join("run.sh");
+        std::fs::write(&src, b"#!/bin/sh\n").unwrap();
+        let downloads = dir.join("Downloads");
+        let job = |p: &Path, last: bool| Job {
+            path: p.display().to_string(),
+            ssh: None,
+            want: Want::Download,
+            last,
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        // Not the last machine: only checked, left where it is to pass on.
+        assert_eq!(bring(&job(&src, false), None).unwrap(), src);
+        let folder = bring(&job(&dir, false), None);
+        assert!(folder.is_err(), "a folder: {folder:?}");
+        let copy = bring(&job(&src, true), Some(&downloads)).unwrap();
+        assert_eq!(copy, downloads.join("run.sh"));
+        assert_eq!(std::fs::read(&copy).unwrap(), b"#!/bin/sh\n");
+        // An open still refuses the same file.
+        let open = Job {
+            want: Want::Open,
+            ..job(&src, true)
+        };
+        assert!(bring(&open, None).unwrap_err().contains("only pictures"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_downloads_folder_is_somewhere_absolute() {
+        assert!(downloads_dir().is_absolute());
     }
 }

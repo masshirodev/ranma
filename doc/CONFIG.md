@@ -1316,6 +1316,33 @@ desktop. A file over 50 MB, or 30 seconds, fails it with a toast. The ranma
 around must be this build or newer (nested protocol 3); with an older one a
 toast says to upgrade it.
 
+## Downloading a far file here
+
+The same trip, for a file to keep rather than look at: a log, an archive,
+a build. **`ranma.download_here(path)`** fetches the file the way
+`open_here` does (through the ranmas around this one, over each pane's own
+`ssh`), and the ranma at the keyboard copies it into its Downloads folder
+(`XDG_DOWNLOAD_DIR`, else `~/Downloads`) and opens that folder with
+`xdg-open` (`open` on macOS). A toast says where it landed. openpath offers
+it in its ctrl+right-click list as "download to this desktop".
+
+- **Any file.** Nothing runs it: only the folder is opened, so the
+  picture-and-media rule of `open_here` does not apply. A folder is not a
+  file and fails with a toast. The request is heard on the same terms as
+  `open_here`'s (a pane that runs a ranma, clicked or typed into in the
+  last 35 seconds), so a program printing the sequence cannot drop files
+  into Downloads.
+- **Nothing is overwritten.** A name already taken gets a number, as a
+  browser numbers one (`report (2).pdf`). The same file downloaded again is
+  the copy already there, not a second one.
+- The same limits as opening: 50 MB, 30 seconds. A middle ranma in a chain
+  keeps its copy under `$TMPDIR/ranma-open-UID/` only to pass it on; only
+  the one at the keyboard writes into Downloads.
+- Called in the outermost ranma, the file is already on this machine, and
+  it is copied into Downloads all the same.
+- The ranma around must speak nested protocol 4 or newer; with an older one
+  a toast says to upgrade it.
+
 ## Images in panes
 
 Programs that draw images with the kitty graphics protocol show them inside
@@ -1688,6 +1715,7 @@ Inside a bind function, a hook, a module's `render`, a timer, or a
 | `ranma.json.decode(text)`, `ranma.json.encode(value)` | JSON both ways, for plugins that read tools' output (`ranma.spawn({ "ai", "peers", "--json" }, ...)`). Works at load too. `null` decodes to `nil`, so `if card.description then` is false for a null one: a key holding null is absent, and an array with nulls has holes (`#` is unreliable; count with the indices you expect). |
 | `ranma.copy(text)` | Put text on the clipboard of the terminal driving ranma, as copy mode's yank does (OSC 52, so over SSH too). |
 | `ranma.open_here(path)` | Open a file of this machine (an absolute path) with the desktop's opener on the machine at the keyboard: here when this ranma is that one, else fetched over the ssh of the ranma around it and opened there. Only pictures, PDFs, audio and video. Runs in the background; a failure is a toast. See [Opening a far file here](#opening-a-far-file-here). `ranma.has("open_here")`. |
+| `ranma.download_here(path)` | Copy a file of this machine (an absolute path) into the Downloads folder of the machine at the keyboard and open that folder there: fetched over the ssh of the ranma around it, as `open_here` fetches. Any file, not a folder. Runs in the background; a toast says where it went, or why not. See [Downloading a far file here](#downloading-a-far-file-here). `ranma.has("download_here")`. |
 | `ranma.refresh_module(name)` | Run a bar module again now, so data a plugin fetched in the background (a `ranma.spawn`'s `on_exit`) shows at once rather than at the next interval. |
 | `ranma.module_shown(name)` | Whether that module is on screen now (placed in the bar, with a bar showing). `ranma.state().modules` lists them all. |
 | `ranma.toast("text", { urgent, timeout, on_click })` | Show a toast (see [Toasts](#toasts-and-ranma-notify)); `on_click` runs when it is clicked. |
@@ -2725,6 +2753,7 @@ the spelling against this table:
 | `action.toolbar_target` | the `toolbar_target` action, and toolbar buttons that follow the focus into a ranma inside |
 | `action.unname_workspace` | the `unname_workspace` action |
 | `border.gradient` | `colors.border_*_gradient` and `border.gradient_angle` |
+| `download_here` | `ranma.download_here`, which downloads a file of this machine into the Downloads folder of the machine at the keyboard |
 | `hook.before_close` | the `before_close` event, whose handler can keep a pane |
 | `hook.float_change` | the `float_change` event |
 | `hook.layout_change` | the `layout_change` event |

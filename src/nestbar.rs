@@ -21,7 +21,7 @@ use crate::theme::RoleDef;
 /// The protocol this build speaks. A report or an answer from `OLDEST` up
 /// to here is understood; anything else is ignored, and its holder is drawn
 /// as if no report had come.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 /// The oldest protocol still understood.
 pub const OLDEST: u32 = 1;
 /// From this version an outer ranma labels the border of a pane whose ranma
@@ -32,6 +32,9 @@ pub const EDGE_SINCE: u32 = 2;
 /// from the pane's machine and opens it on its own. Before it, the request
 /// would be ignored, so an inner one says so instead of sending it.
 pub const OPEN_HERE_SINCE: u32 = 3;
+/// From this version an outer ranma takes `download_here_osc`: it fetches a
+/// file from the pane's machine into its Downloads folder and opens that.
+pub const DOWNLOAD_HERE_SINCE: u32 = 4;
 
 /// Whether this build understands a peer speaking version `v`.
 pub fn speaks(v: u32) -> bool {
@@ -413,11 +416,23 @@ pub const PASTE_IMAGE: &str = "\x1b]51377;paste-image\x07";
 /// machine on the outer's (DESIGN.md, "Opening a far file here"):
 /// `open-here;<path in hex>`, hex so no byte of the path can end the OSC.
 pub fn open_here_osc(path: &str) -> Vec<u8> {
-    let hex: String = path.bytes().map(|b| format!("{b:02x}")).collect();
-    format!("\x1b]{OSC};open-here;{hex}\x07").into_bytes()
+    path_osc("open-here", path)
 }
 
-/// The path an `open_here_osc` carries, if it is well formed.
+/// An inner ranma asks the one around it to download a file of the inner's
+/// machine into the outer's Downloads folder and open that folder (DESIGN.md,
+/// "Downloading a far file here"): `download-here;<path in hex>`.
+pub fn download_here_osc(path: &str) -> Vec<u8> {
+    path_osc("download-here", path)
+}
+
+fn path_osc(verb: &str, path: &str) -> Vec<u8> {
+    let hex: String = path.bytes().map(|b| format!("{b:02x}")).collect();
+    format!("\x1b]{OSC};{verb};{hex}\x07").into_bytes()
+}
+
+/// The path an `open_here_osc` or a `download_here_osc` carries, if it is
+/// well formed.
 pub fn open_here_path(hex: &str) -> Option<String> {
     if hex.is_empty() || !hex.len().is_multiple_of(2) {
         return None;

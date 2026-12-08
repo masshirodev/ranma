@@ -533,12 +533,13 @@ pub struct App {
     /// A paste waiting on its upload (see `paste`).
     pending_paste: Option<paste::PendingPaste>,
     paste_seq: u64,
-    /// A file `ranma.open_here` is fetching (see `open_here`).
+    /// A file `ranma.open_here` or `ranma.download_here` is fetching (see
+    /// `open_here`).
     pending_open: Option<open_here::PendingOpen>,
     open_seq: u64,
     /// The pane a key or a click was last passed to a ranma in, and when: a
-    /// ranma there asking for `paste_image` or `open_here` is only heard just
-    /// after (see `paste`, `open_here`).
+    /// ranma there asking for `paste_image`, `open_here` or `download_here`
+    /// is only heard just after (see `paste`, `open_here`).
     passed_key: Option<(PaneId, Instant)>,
     /// The which-key hint is up (see `whichkey`).
     hint_on: bool,
@@ -2217,6 +2218,7 @@ impl App {
             }
             crate::osc::Mark::RanmaPasteImage => self.paste_image_asked(id),
             crate::osc::Mark::RanmaOpenHere(path) => self.open_here_asked(id, path),
+            crate::osc::Mark::RanmaDownloadHere(path) => self.download_here_asked(id, path),
             // The reader puts tags into the output itself; none reach here.
             crate::osc::Mark::Tag { .. } => {}
             crate::osc::Mark::Graphics(body) => {
@@ -2849,7 +2851,8 @@ impl App {
             if let Some(bytes) = input::encode_mouse(m.kind, m.modifiers, col, row, modes) {
                 p.write(bytes);
                 // A click in a ranma's text can be its `click` hook, whose
-                // `ranma.open_here` asks this one (see `open_here`).
+                // `ranma.open_here` or `download_here` asks this one (see
+                // `open_here`).
                 if matches!(m.kind, MouseEventKind::Down(_)) && p.hosts_ranma() {
                     self.passed_key = Some((v.id, Instant::now()));
                 }
@@ -4183,6 +4186,7 @@ impl App {
                         config::Op::ScreenClose(id) => self.screen_close(id),
                         config::Op::Copy(text) => self.set_host_clipboard(&text, "lua", None),
                         config::Op::OpenHere(path) => self.open_here(path),
+                        config::Op::DownloadHere(path) => self.download_here(path),
                         config::Op::RefreshModule(name) => {
                             if self.config.modules.contains_key(&name) {
                                 self.run_module(&name);
@@ -9089,6 +9093,7 @@ mod tests {
         with_pane(&mut a, 1);
         a.pending_open = Some(open_here::PendingOpen {
             id: 3,
+            want: crate::fetch::Want::Open,
             forward: false,
             cancel: Default::default(),
         });
@@ -9106,13 +9111,84 @@ mod tests {
         assert_eq!(a.toasts.len(), 1);
     }
 
+    /// Inside another ranma, `ranma.download_here` asks the outer one, and
+    /// an outer from before downloads is told about instead.
+    #[test]
+    fn a_nested_ranma_asks_the_outer_one_to_download_a_file() {
+        let mut a = app(None);
+        with_pane(&mut a, 1);
+        a.set_outer(Some(crate::nestbar::PROTOCOL));
+        a.host_out.clear();
+        a.download_here("/srv/app/log.txt".into());
+        assert!(a.pending_open.is_none(), "nothing fetched here");
+        assert_eq!(
+            a.host_out,
+            vec![crate::nestbar::download_here_osc("/srv/app/log.txt")]
+        );
+        a.set_outer(Some(crate::nestbar::DOWNLOAD_HERE_SINCE - 1));
+        a.host_out.clear();
+        a.download_here("/srv/app/log.txt".into());
+        assert!(a.host_out.is_empty());
+        assert!(
+            a.toasts.says("too old to download"),
+            "says the outer is too old"
+        );
+        let mut a = app(None);
+        with_pane(&mut a, 1);
+        a.client_remote = true;
+        a.download_here("/srv/app/log.txt".into());
+        assert!(a.pending_open.is_none());
+        assert!(!a.toasts.is_empty(), "no screen across a bare ssh");
+    }
+
+    /// A download request is heard on the same terms as an open: from a
+    /// ranma in a pane just clicked into. The outermost keeps the file; a
+    /// middle one fetches and passes it on up as a download.
+    #[test]
+    fn a_download_request_is_heard_like_an_open() {
+        let (mut a, id) = with_ranma_inside("");
+        a.download_here_asked(id, "/srv/app/log.txt".into());
+        assert!(a.pending_open.is_none(), "no click");
+        a.passed_key = Some((id, Instant::now()));
+        a.download_here_asked(id, "/nowhere/log.txt".into());
+        let p = a.pending_open.as_ref().expect("fetching");
+        assert_eq!(p.want, crate::fetch::Want::Download);
+        assert!(!p.forward, "the outermost keeps it itself");
+        let pid = p.id;
+        a.handle(AppEvent::Fetched {
+            id: pid,
+            result: Ok("/home/u/Downloads/log.txt".into()),
+        });
+        assert!(a.toasts.says("downloaded to"), "says where it went");
+
+        let (mut a, id) = with_ranma_inside("");
+        a.set_outer(Some(crate::nestbar::PROTOCOL));
+        a.passed_key = Some((id, Instant::now()));
+        a.download_here_asked(id, "/nowhere/log.txt".into());
+        let p = a.pending_open.as_ref().expect("fetching");
+        assert!(p.forward, "a middle ranma passes it on");
+        let pid = p.id;
+        a.host_out.clear();
+        a.handle(AppEvent::Fetched {
+            id: pid,
+            result: Ok("/tmp/ranma-open-1/h/log.txt".into()),
+        });
+        assert_eq!(
+            a.host_out,
+            vec![crate::nestbar::download_here_osc(
+                "/tmp/ranma-open-1/h/log.txt"
+            )]
+        );
+    }
+
     /// `ranma.open_here` takes an absolute path, as the far side's ranma
     /// must name the file without a shell to expand it.
     #[test]
     fn open_here_refuses_a_relative_path() {
         use crossterm::event::{KeyCode, KeyModifiers};
         let mut a = app(Some(
-            r#"ranma.bind("alt+z", function() ranma.open_here("shot.png") end, { global = true })"#,
+            r#"ranma.bind("alt+z", function() ranma.open_here("shot.png") end, { global = true })
+               ranma.bind("alt+x", function() ranma.download_here("log.txt") end, { global = true })"#,
         ));
         with_pane(&mut a, 1);
         a.handle_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::ALT));
@@ -9121,6 +9197,15 @@ mod tests {
             a.status
                 .as_deref()
                 .is_some_and(|s| s.contains("absolute path")),
+            "{:?}",
+            a.status
+        );
+        a.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::ALT));
+        assert!(a.pending_open.is_none());
+        assert!(
+            a.status
+                .as_deref()
+                .is_some_and(|s| s.contains("download_here: takes an absolute path")),
             "{:?}",
             a.status
         );

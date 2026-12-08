@@ -1853,6 +1853,36 @@ seconds, so a program printing the sequence cannot have files opened on your
 desktop. A file over 50 MB, or 30 seconds, fails it with a toast. The ranma
 around must be this build or newer (nested protocol 3); with an older one a
 toast says to upgrade it.
+.SH "DOWNLOADING A FAR FILE HERE"
+.PP
+The same trip, for a file to keep rather than look at: a log, an archive,
+a build. \fB\fBranma.download_here(path)\fB\fR fetches the file the way
+\fBopen_here\fR does (through the ranmas around this one, over each pane's own
+\fBssh\fR), and the ranma at the keyboard copies it into its Downloads folder
+(\fBXDG_DOWNLOAD_DIR\fR, else \fB~/Downloads\fR) and opens that folder with
+\fBxdg\-open\fR (\fBopen\fR on macOS). A toast says where it landed. openpath offers
+it in its ctrl+right\-click list as "download to this desktop".
+.IP \(bu 2
+\fBAny file.\fR Nothing runs it: only the folder is opened, so the
+picture\-and\-media rule of \fBopen_here\fR does not apply. A folder is not a
+file and fails with a toast. The request is heard on the same terms as
+\fBopen_here\fR's (a pane that runs a ranma, clicked or typed into in the
+last 35 seconds), so a program printing the sequence cannot drop files
+into Downloads.
+.IP \(bu 2
+\fBNothing is overwritten.\fR A name already taken gets a number, as a
+browser numbers one (\fBreport (2).pdf\fR). The same file downloaded again is
+the copy already there, not a second one.
+.IP \(bu 2
+The same limits as opening: 50 MB, 30 seconds. A middle ranma in a chain
+keeps its copy under \fB$TMPDIR/ranma\-open\-UID/\fR only to pass it on; only
+the one at the keyboard writes into Downloads.
+.IP \(bu 2
+Called in the outermost ranma, the file is already on this machine, and
+it is copied into Downloads all the same.
+.IP \(bu 2
+The ranma around must speak nested protocol 4 or newer; with an older one
+a toast says to upgrade it.
 .SH "IMAGES IN PANES"
 .PP
 Programs that draw images with the kitty graphics protocol show them inside
@@ -2283,6 +2313,9 @@ Put text on the clipboard of the terminal driving ranma, as copy mode's yank doe
 .TP
 \fBranma.open_here(path)\fR
 Open a file of this machine (an absolute path) with the desktop's opener on the machine at the keyboard: here when this ranma is that one, else fetched over the ssh of the ranma around it and opened there. Only pictures, PDFs, audio and video. Runs in the background; a failure is a toast. See Opening a far file here\fR. \fBranma.has("open_here")\fR.
+.TP
+\fBranma.download_here(path)\fR
+Copy a file of this machine (an absolute path) into the Downloads folder of the machine at the keyboard and open that folder there: fetched over the ssh of the ranma around it, as \fBopen_here\fR fetches. Any file, not a folder. Runs in the background; a toast says where it went, or why not. See Downloading a far file here\fR. \fBranma.has("download_here")\fR.
 .TP
 \fBranma.refresh_module(name)\fR
 Run a bar module again now, so data a plugin fetched in the background (a \fBranma.spawn\fR's \fBon_exit\fR) shows at once rather than at the next interval.
@@ -3558,6 +3591,9 @@ the \fBunname_workspace\fR action
 .TP
 \fBborder.gradient\fR
 \fBcolors.border_*_gradient\fR and \fBborder.gradient_angle\fR
+.TP
+\fBdownload_here\fR
+\fBranma.download_here\fR, which downloads a file of this machine into the Downloads folder of the machine at the keyboard
 .TP
 \fBhook.before_close\fR
 the \fBbefore_close\fR event, whose handler can keep a pane

@@ -69,6 +69,9 @@ pub enum Mark {
     /// A ranma in the pane asks this one to open a file of its machine here
     /// (`nestbar::open_here_osc`): the path there.
     RanmaOpenHere(String),
+    /// A ranma in the pane asks this one to download a file of its machine
+    /// into Downloads here (`nestbar::download_here_osc`): the path there.
+    RanmaDownloadHere(String),
     /// A kitty graphics command (`ESC _ G ... ESC \`), its body from the
     /// `G` (see `graphics`).
     Graphics(Vec<u8>),
@@ -380,6 +383,11 @@ impl Scanner {
                         .and_then(crate::nestbar::open_here_path)
                     {
                         out.push(Mark::RanmaOpenHere(path));
+                    } else if let Some(path) = r
+                        .strip_prefix("download-here;")
+                        .and_then(crate::nestbar::open_here_path)
+                    {
+                        out.push(Mark::RanmaDownloadHere(path));
                     }
                 }
             },
@@ -609,6 +617,8 @@ mod tests {
         bytes.extend(crate::nestbar::PASTE_IMAGE.as_bytes());
         bytes.extend(crate::nestbar::open_here_osc("/tmp/a;b\x07.png"));
         bytes.extend(b"\x1b]51377;open-here;zz\x07");
+        bytes.extend(crate::nestbar::download_here_osc("/srv/log 1.txt"));
+        bytes.extend(b"\x1b]51377;download-here;\x07");
         assert_eq!(
             s.feed(&bytes, t),
             vec![
@@ -616,6 +626,7 @@ mod tests {
                 Mark::RanmaReport("{\"v\":1}".into()),
                 Mark::RanmaPasteImage,
                 Mark::RanmaOpenHere("/tmp/a;b\x07.png".into()),
+                Mark::RanmaDownloadHere("/srv/log 1.txt".into()),
             ]
         );
     }

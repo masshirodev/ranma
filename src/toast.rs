@@ -247,6 +247,12 @@ impl Toasts {
         self.list.is_empty()
     }
 
+    /// Whether a toast up says `text` somewhere in it.
+    #[cfg(test)]
+    pub fn says(&self, text: &str) -> bool {
+        self.list.iter().any(|t| t.text.contains(text))
+    }
+
     /// Where each toast goes on a screen of `screen`, newest on top, stacked down
     /// the right edge from `top`. Returns each toast with its box and its lines.
     pub fn layout(&self, screen: Rect, top: u16) -> Vec<(&Toast, Rect, Vec<Line>)> {
