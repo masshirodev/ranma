@@ -4556,6 +4556,49 @@ in the outer's version, so an older outer keeps its bar.
   one, held in memory. A larger file wants streaming to disk and a progress
   toast; until something asks for that, the limit says so in its toast.
 
+### A plugin screen that outlives a reload, and folds
+
+**Decided 2026-12-08**, for hako's reworked screen
+(`hako.ranma/doc/handoffs/HAKO_REWORK*`; ranma keeps a copy of its mock in
+`doc/handoffs/HAKO_REWORK_MOCK.txt` for the cell-for-cell tests). A plugin
+manager writes into the folders ranma watches, so every pull set off a
+reload, and every reload closed its screen: the user watched the list close
+and reopen at the top, once per plugin. Two things in ranma end that.
+
+- **Reloads held by name, not suppressed.** `ranma.hold_reload(name)` makes
+  the watcher's reloads wait and `release_reload(name)` lets one go. It is a
+  hold, not an off switch, so an edit made meanwhile is never lost, only
+  late; named, so two plugins do not release each other; capped at 10
+  minutes, so a plugin that errors before its release does not leave the
+  config stuck. A reload asked for still goes at once: the user asking wins
+  over a plugin waiting, and that reload drops the Lua the holds came from,
+  so it clears them.
+- **A screen is kept over a reload, not carried through it.** Its functions
+  belong to the Lua that goes, so nothing can run them. ranma keeps the
+  drawing and the user's place (selection, scroll, typed filter, folds), and
+  the plugin's new Lua takes it back by `id` with a fresh description. Keys
+  wait in between rather than being queued: a queued `x` landing on a
+  different list after the reload is how the wrong plugin gets removed. Two
+  seconds, then it closes, because a plugin that failed to load must not
+  leave a screen nobody answers. The handoff asked for 1 to 2 seconds; ranma
+  takes the upper end, since a cold load with many plugins can take one.
+- **`ranma.screen_kept(id)`, beyond the handoff.** The handoff had the plugin
+  reopen its screen from `after_load` unconditionally; that would open hako
+  after every reload, including ones made while it was closed. A plugin asks
+  whether its screen was kept and reopens only then.
+- **Folds are the user's, and are ranma's to keep.** A plugin redraws its
+  body every second during a run; if the fold lived in the plugin's
+  description, every redraw would have to carry it back. ranma keeps the
+  user's choice by the heading's `id` over `fold`'s default. A filter opens
+  every fold, because a match hidden under a folded group is a filter that
+  lies.
+- **`esc` clears a typed filter before it closes**, but not a query the
+  plugin opened with: that one is the screen's reason to exist (a prompt's
+  pattern), and two presses to close it would be a surprise.
+- **The rule and the footer are text, not keys.** `rule_keys` only names
+  keys, as the bottom edge names `esc close`; what they do stays in `keys`,
+  where the keys card and the strictness already look.
+
 ## Non-goals
 
 - Keeping processes across a reboot. Nothing survives one. A server's

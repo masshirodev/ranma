@@ -15,6 +15,31 @@ commit log has the detail.
 
 ### Added
 
+- Plugin screens that outlive a reload: `ranma.screen { id = "…", keep =
+  true }` stays drawn while ranma reloads, keys waiting, and the plugin's new
+  Lua takes it back by `id` where the user was (selection, scroll, typed
+  filter, folds); unclaimed after two seconds it closes. `ranma.screen` with
+  the id of an open screen adopts it in place. `ranma.screen_kept(id)` says
+  whether one waits (`ranma.has("screen.keep")`).
+
+- `ranma.hold_reload(name)` / `ranma.release_reload(name)`
+  (`ranma.has("hold_reload")`): the reloads a file change sets off wait and
+  come as one at the release; a hold lapses after 10 minutes.
+
+- Screen headings with an `id` can be selected and take `keys`, `detail` and
+  `group`; with `fold`, `enter` folds them, and the fold holds through new
+  content. A filter opens every fold (`ranma.has("screen.fold")`).
+
+- A screen's `rule` and `rule_keys` (a line of status and named keys in the
+  rule above the keys) and `footer` (a sentence in the keys' place)
+  (`ranma.has("screen.rule")`, `ranma.has("screen.footer")`).
+
+### Changed
+
+- In a plugin screen's filter, `ctrl+u` clears the line, and `esc` clears a
+  filter the user typed before it closes the screen (the edge says
+  `esc clear`). A query the plugin opened the screen with is not cleared.
+
 - `ranma.download_here(path)` (`ranma.has("download_here")`): a file of the
   machine a ranma runs on, copied into the Downloads folder of the machine at
   the keyboard (over the same ssh `open_here` fetches through), which then

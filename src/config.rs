@@ -1695,6 +1695,9 @@ pub struct StateSnapshot {
     pub mode: &'static str,
     pub panes: usize,
     pub client: ClientFacts,
+    /// A plugin screen kept over the reload and not taken back yet: its `id`
+    /// (`ranma.screen_kept`).
+    pub kept_screen: Option<String>,
 }
 
 /// What `ranma.client()` answers with: the terminal driving the screen.
@@ -1781,6 +1784,10 @@ pub enum Op {
     /// Download a file of this machine into the Downloads folder of the
     /// machine at the keyboard and open that folder (`ranma.download_here`).
     DownloadHere(String),
+    /// Hold back the reloads a file change sets off (`ranma.hold_reload`).
+    HoldReload(String),
+    /// Let them go again (`ranma.release_reload`).
+    ReleaseReload(String),
 }
 
 /// What the `ranma` global writes into while the config runs.
@@ -2779,6 +2786,7 @@ pub const CAPABILITIES: &[&str] = &[
     "border.gradient",
     "download_here",
     "hint_pattern",
+    "hold_reload",
     "hook.before_close",
     "hook.float_change",
     "hook.layout_change",
@@ -2803,6 +2811,10 @@ pub const CAPABILITIES: &[&str] = &[
     "rule.group",
     "rule.match",
     "rule.style",
+    "screen.fold",
+    "screen.footer",
+    "screen.keep",
+    "screen.rule",
     "theme.palette",
     "theme.roles",
     "titlebar",
@@ -3989,6 +4001,28 @@ fn install_api(
                 rt_err("ranma.open_here only works inside binds, hooks, modules and timers, not at config load")
             })?;
             rt.ops.push(Op::OpenHere(path));
+            Ok(())
+        })?,
+    )?;
+
+    ranma.set(
+        "hold_reload",
+        lua.create_function(|lua, name: String| {
+            let mut rt = lua.app_data_mut::<Runtime>().ok_or_else(|| {
+                rt_err("ranma.hold_reload only works inside binds, hooks, modules and timers, not at config load")
+            })?;
+            rt.ops.push(Op::HoldReload(name));
+            Ok(())
+        })?,
+    )?;
+
+    ranma.set(
+        "release_reload",
+        lua.create_function(|lua, name: String| {
+            let mut rt = lua.app_data_mut::<Runtime>().ok_or_else(|| {
+                rt_err("ranma.release_reload only works inside binds, hooks, modules and timers, not at config load")
+            })?;
+            rt.ops.push(Op::ReleaseReload(name));
             Ok(())
         })?,
     )?;

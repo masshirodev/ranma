@@ -1,0 +1,493 @@
+# hako screen rework, cell for cell (default theme; colour roles are in term.py).
+## 1 · At rest · 60 cells
+╭─ hako ───────────────────────────────────────────────────╮
+│ / filter                                      34 plugins │
+├──────────────────────────────────────────────────────────┤
+│ Nothing needs you. Checked 12m ago; all load in 31ms.    ┃
+│ Installed ─────────────────────────────────────────── 34 ┃
+│   agents.ranma local                              1d ago ┃
+│   blame.ranma                                     3w ago ┃
+│ › clock.ranma                                     2d ago ┃
+│   compose.ranma                                   5d ago ┃
+│   dirjump.ranma                                  2mo ago ┃
+│   emoji.ranma                                    4mo ago ┃
+│   git.ranma                                       6d ago ┃
+│   gitbar.ranma                                    2w ago ┃
+│   hako.ranma                                      1d ago ┃
+│   history.ranma                                   3d ago ┃
+│   hosts.ranma                                    5mo ago ┃
+│   kizuna.ranma                                    2d ago │
+│   kumiko.ranma                                slow 4.1ms │
+│   lazygit.ranma                                  1mo ago │
+│   linkhover.ranma                                 3w ago │
+│   links.ranma pinned                              v0.3.0 │
+│   marks.ranma                                     1w ago │
+│   media.ranma                                     2w ago │
+│   mobile.ranma                                    4d ago │
+│   notes.ranma                                     3w ago │
+│   openpath.ranma                                 2mo ago │
+├──────────────────────────────────────────────────────────┤
+│ Up to date. Updated 2 days ago: 3 commits,               │
+│ l shows what they brought.                               │
+│ branch main · at 4be1c07 · load 0.2ms                    │
+│ tags bar, time · from ranma plugins                      │
+│ from lua/plugins/clock.lua:1                             │
+│                                                          │
+├──────────────────────────────────────────────────────────┤
+│ u/U update  l log  x remove  ? keys                      │
+╰────────────────────────────────── o options · esc close ─╯
+## 1 · At rest · 44 cells
+╭─ hako ───────────────────────────────────╮
+│ / filter                      34 plugins │
+├──────────────────────────────────────────┤
+│ Nothing needs you · checked 12m ago      ┃
+│ Installed ─────────────────────────── 34 ┃
+│   agents.ranma local              1d ago ┃
+│   blame.ranma                     3w ago │
+│ › clock.ranma                     2d ago │
+│   compose.ranma                   5d ago │
+│   dirjump.ranma                  2mo ago │
+│   emoji.ranma                    4mo ago │
+│   git.ranma                       6d ago │
+│   gitbar.ranma                    2w ago │
+├──────────────────────────────────────────┤
+│ Up to date. Updated 2d ago: 3 commits,   │
+│ l shows what they brought.               │
+│ branch main · at 4be1c07 · 0.2ms         │
+│ tags bar, time                           │
+│ from lua/plugins/clock.lua:1             │
+│                                          │
+├──────────────────────────────────────────┤
+│ u/U update  l log  x remove  ? keys      │
+╰────────────────── o options · esc close ─╯
+## 2 · Two updates, one failed load · 60 cells
+╭─ hako ──────────────────────────────────────── 1 failed ─╮
+│ / filter                                      34 plugins │
+├──────────────────────────────────────────────────────────┤
+│ Failed ─────────────────────────────────────────────── 1 │
+│ › media.ranma                                     ✗ load │
+│ Updates ────────────────────────────────────────────── 2 │
+│   history.ranma                                      ↑ 3 │
+│   compose.ranma                                      ↑ 1 │
+│ ▸ Installed 1 off · 1 slow · rest fine ────────────── 31 │
+│ ▸ Available from 2 lists ──────────────────────────── 45 │
+│ ▸ Lists ────────────────────────────────────────────── 2 │
+│                                                          │
+│   Installed is folded while something above needs        │
+│   you. enter on a folded group opens it; / opens all.    │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+├──────────────────────────────────────────────────────────┤
+│ lua/media/init.lua:42: attempt to index a nil            │
+│ value (field 'player')                                   │
+│ e opens lua/media/init.lua:42 in a pane.                 │
+│ branch main · at 9b2d6f8 · not loaded                    │
+│ from lua/plugins/media.lua:1                             │
+│                                                          │
+├──────────────────────────────────────────────────────────┤
+│ e edit  u/U update  l log  ? keys                        │
+╰────────────────────────────────── o options · esc close ─╯
+## 2 · Two updates, one failed load · 44 cells
+╭─ hako ──────────────────────── 1 failed ─╮
+│ / filter                      34 plugins │
+├──────────────────────────────────────────┤
+│ Failed ─────────────────────────────── 1 │
+│ › media.ranma                     ✗ load │
+│ Updates ────────────────────────────── 2 │
+│   history.ranma                      ↑ 3 │
+│   compose.ranma                      ↑ 1 │
+│ ▸ Installed 1 off · rest fine ─────── 31 │
+│ ▸ Available ───────────────────────── 45 │
+│ ▸ Lists ────────────────────────────── 2 │
+│                                          │
+│                                          │
+├──────────────────────────────────────────┤
+│ lua/media/init.lua:42: attempt to        │
+│ index a nil value (field 'player')       │
+│ e opens it at line 42 in a pane.         │
+│ main · at 9b2d6f8 · not loaded           │
+│ from lua/plugins/media.lua:1             │
+│                                          │
+├──────────────────────────────────────────┤
+│ e edit  u/U update  ? keys               │
+╰────────────────── o options · esc close ─╯
+## 3 · An update of 3 running; the user installs from Available · 60 cells
+╭─ hako ───────────────────────────────────────── 5 tasks ─╮
+│ / filter                       34 plugins · 45 to browse │
+├──────────────────────────────────────────────────────────┤
+│ ▸ Installed 1 off · rest fine ─────────────────────── 31 │
+│ Available from 2 lists ────────────────────────────── 45 │
+│   blame-line.ranma                                       │
+│   conflicts.ranma                                        ┃
+│   dotenv.ranma new                                queued ┃
+│ › focus.ranma new                          clone ━━━●─── ┃
+│   gh-pr.ranma                                            ┃
+│   jumplist.ranma                                         ┃
+│   keycast.ranma unreviewed                               ┃
+│   lsp-status.ranma                                       ┃
+│   netwatch.ranma                                         ┃
+│   pane-title.ranma                                       ┃
+│   recent.ranma                                           ┃
+│   scrollmark.ranma                                       ┃
+│   sshmux.ranma                                           ┃
+│   timer.ranma unreviewed                                 │
+│   urlgrab.ranma                                          │
+│   worktree.ranma                                         │
+│   yazi-open.ranma                                        │
+│   zellij-keys.ranma unreviewed                           │
+│   … 25 more                                              │
+│ Needs a newer ranma ────────────────────────────────── 1 │
+│   float.ranma                                needs 0.2.0 │
+├──────────────────────────────────────────────────────────┤
+│ Cloning into '.part-focus.ranma.k3'...                   │
+│ remote: Enumerating objects: 88, done.                   │
+│ Receiving objects:  52% (46/88)                          │
+│ Dims every pane but the focused one.                     │
+│ from ranma plugins · masshirodev/focus.ranma             │
+│ writes lua/plugins/focus.lua                             │
+├─ 4 running · 1 queued ────────────────────── c/C cancel ─┤
+│ c cancel  w web  enter open  ? keys                      │
+╰────────────────────────────────── o options · esc close ─╯
+## 4 · C cancels the run; marks failed mid-run · 60 cells
+╭─ hako ──────────────────────────────────────── 1 failed ─╮
+│ / filter                       34 plugins · 45 to browse │
+├──────────────────────────────────────────────────────────┤
+│ Updates ────────────────────────────────────────────── 3 ┃
+│   history.ranma                                     ✓ +3 ┃
+│   compose.ranma                               cancelling ┃
+│ › marks.ranma                                    ✗ build ┃
+│ ▸ Installed 1 off · rest fine ─────────────────────── 31 ┃
+│ Available from 2 lists ────────────────────────────── 45 ┃
+│   blame-line.ranma                                       ┃
+│   conflicts.ranma                                        ┃
+│   dotenv.ranma new                           – cancelled ┃
+│   focus.ranma new                             cancelling │
+│   gh-pr.ranma                                            │
+│   jumplist.ranma                                         │
+│   keycast.ranma unreviewed                               │
+│   lsp-status.ranma                                       │
+│   netwatch.ranma                                         │
+│   pane-title.ranma                                       │
+│   recent.ranma                                           │
+│   scrollmark.ranma                                       │
+│   sshmux.ranma                                           │
+│   timer.ranma unreviewed                                 │
+│   urlgrab.ranma                                          │
+│   worktree.ranma                                         │
+│   yazi-open.ranma                                        │
+├──────────────────────────────────────────────────────────┤
+│ cc -O2 -o bin/marks src/index.c                          │
+│ src/index.c:12: error: unknown type name                 │
+│ make: *** [Makefile:4: bin/marks] Error 1                │
+│ u builds it again. The checkout moved; the lock did not. │
+│ build make · exit 2 · at 58be7d1                         │
+│ from lua/plugins/marks.lua:1                             │
+├─ cancelling 2 · 1 dropped · 1 failed ────────────────────┤
+│ u build  l log  x remove  ? keys                         │
+╰────────────────────────────────── o options · esc close ─╯
+## 5a · The run ends and ranma reloads under the screen · 60 cells
+╭─ hako ─────────────────────────────────────── reloading ─╮
+│ / filter                       34 plugins · 45 to browse │
+├──────────────────────────────────────────────────────────┤
+│ Updates ────────────────────────────────────────────── 3 ┃
+│   history.ranma                                     ✓ +3 ┃
+│   compose.ranma                                     ✓ +1 ┃
+│   marks.ranma                                      ✓ +12 ┃
+│ ▸ Installed 1 off · rest fine ─────────────────────── 31 ┃
+│ Available from 2 lists ────────────────────────────── 45 ┃
+│   blame-line.ranma                                       ┃
+│   conflicts.ranma                                        ┃
+│   dotenv.ranma new                           ✓ installed ┃
+│ › focus.ranma new                            ✓ installed │
+│   gh-pr.ranma                                            │
+│   jumplist.ranma                                         │
+│   keycast.ranma unreviewed                               │
+│   lsp-status.ranma                                       │
+│   netwatch.ranma                                         │
+│   pane-title.ranma                                       │
+│   recent.ranma                                           │
+│   scrollmark.ranma                                       │
+│   sshmux.ranma                                           │
+│   timer.ranma unreviewed                                 │
+│   urlgrab.ranma                                          │
+│   worktree.ranma                                         │
+│   yazi-open.ranma                                        │
+├──────────────────────────────────────────────────────────┤
+│ Installed. Dims every pane but the focused one.          │
+│ o sets how dim; it loads from the next reload on.        │
+│ branch main · at e02a71c · load 0.3ms                    │
+│ tags panes, ui · from ranma plugins                      │
+│ from lua/plugins/focus.lua:1                             │
+│                                                          │
+├─ 5 done · reloading ranma ───────────────────────────────┤
+│ Keys wait a moment for the reload.                       │
+╰────────────────────────────────── o options · esc close ─╯
+## 5b · A moment later: nothing moved · 60 cells
+╭─ hako ──────────────────────────────────────── ✓ 5 done ─╮
+│ / filter                       36 plugins · 43 to browse │
+├──────────────────────────────────────────────────────────┤
+│ Updates ────────────────────────────────────────────── 3 ┃
+│   history.ranma                                     ✓ +3 ┃
+│   compose.ranma                                     ✓ +1 ┃
+│   marks.ranma                                      ✓ +12 ┃
+│ ▸ Installed 1 off · rest fine ─────────────────────── 31 ┃
+│ Available from 2 lists ────────────────────────────── 45 ┃
+│   blame-line.ranma                                       ┃
+│   conflicts.ranma                                        ┃
+│   dotenv.ranma new                           ✓ installed ┃
+│ › focus.ranma new                            ✓ installed │
+│   gh-pr.ranma                                            │
+│   jumplist.ranma                                         │
+│   keycast.ranma unreviewed                               │
+│   lsp-status.ranma                                       │
+│   netwatch.ranma                                         │
+│   pane-title.ranma                                       │
+│   recent.ranma                                           │
+│   scrollmark.ranma                                       │
+│   sshmux.ranma                                           │
+│   timer.ranma unreviewed                                 │
+│   urlgrab.ranma                                          │
+│   worktree.ranma                                         │
+│   yazi-open.ranma                                        │
+├──────────────────────────────────────────────────────────┤
+│ Installed. Dims every pane but the focused one.          │
+│ o sets how dim; it loads from the next reload on.        │
+│ branch main · at e02a71c · load 0.3ms                    │
+│ tags panes, ui · from ranma plugins                      │
+│ from lua/plugins/focus.lua:1                             │
+│                                                          │
+├─ 5 done in 0:41 · reloaded ──────────────────────────────┤
+│ u/U update  l log  x remove  ? keys                      │
+╰────────────────────────────────── o options · esc close ─╯
+## 6a · A filter by state: /updates · 60 cells
+╭─ hako ───────────────────────────────────────────────────╮
+│ / updates                                        2 of 34 │
+├──────────────────────────────────────────────────────────┤
+│ Updates ────────────────────────────────────────────── 2 │
+│ › history.ranma                                      ↑ 3 │
+│   compose.ranma                                      ↑ 1 │
+│                                                          │
+│   U updates both: capitals act on every row shown.       │
+│                                                          │
+│   States: failed updates missing off slow local          │
+│           pinned stray working                           │
+│   Also: name words, #tag, from:list. Words add up:       │
+│   /updates #git is what has updates and is tagged git.   │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+├──────────────────────────────────────────────────────────┤
+│ 7d02e4b keep the query when the pane scrolls             │
+│ c11a9e0 match across wrapped lines                       │
+│ 58be7d1 doc: the on_query delay                          │
+│                                                          │
+│ branch main · at a3f91c2 · behind 3                      │
+│ from lua/plugins/history.lua:1                           │
+├──────────────────────────────────────────────────────────┤
+│ u/U update  l log  x remove  ? keys                      │
+╰────────────────────────────────── o options · esc clear ─╯
+## 6b · A filter that matches nothing · 60 cells
+╭─ hako ───────────────────────────────────────────────────╮
+│ / faild                                          0 of 79 │
+├──────────────────────────────────────────────────────────┤
+│   Nothing matches faild.                                 │
+│                                                          │
+│   Words match names, descriptions and authors.           │
+│   States: failed updates missing off slow local          │
+│           pinned stray working                           │
+│   Tags: #git #ai #ui #panes #bar #files #search          │
+│         #sessions #time #navigation                      │
+│   Lists: from:official from:yuzu                         │
+│                                                          │
+│   ctrl+u clears the line; esc clears the filter.         │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+├──────────────────────────────────────────────────────────┤
+│ a add  f check  ? keys                                   │
+╰────────────────────────────────── o options · esc clear ─╯
+## 7 · x asks before it deletes · 60 cells
+╭─ hako ───────────────────────────────────────── remove? ─╮
+│ / filter                                      34 plugins │
+├──────────────────────────────────────────────────────────┤
+│ Installed ─────────────────────────────────────────── 34 │
+│   lazygit.ranma                                  1mo ago │
+│   linkhover.ranma                                 3w ago │
+│   links.ranma pinned                              v0.3.0 │
+│   marks.ranma                                     1w ago │
+│   media.ranma                                     2w ago │
+│   mobile.ranma                                    4d ago │
+│   notes.ranma                                     3w ago │
+│   openpath.ranma                                 2mo ago │
+│   pick.ranma                                     1mo ago │
+│ › pomodoro.ranma deletes                         3mo ago ┃
+│   ports.ranma                                     5d ago ┃
+│   quake.ranma                                    2mo ago ┃
+│   rename.ranma                                   6mo ago ┃
+│   sessions.ranma                                  1w ago ┃
+│   snippets.ranma                                 2mo ago ┃
+│   tidy.ranma                                      3w ago ┃
+│   todo.ranma                                     1mo ago ┃
+│   weather.ranma                                  4mo ago ┃
+│   yank.ranma                                      2w ago ┃
+│   zen.ranma                                        – off ┃
+│   zoom.ranma                                      3w ago ┃
+│                                                          ┃
+├──────────────────────────────────────────────────────────┤
+│ Remove pomodoro.ranma?                                   │
+│ Deletes its spec file and its clone:                     │
+│ lua/plugins/pomodoro.lua        1 spec                   │
+│ hako/pomodoro.ranma             84K                      │
+│ ranma reloads after; this screen stays open.             │
+│                                                          │
+├──────────────────────────────────────────────────────────┤
+│ y remove  esc keep it                                    │
+╰────────────────────────────────── o options · esc close ─╯
+## 8a · Browse is a group of the same list · 60 cells
+╭─ hako ───────────────────────────────────────────────────╮
+│ / filter                       34 plugins · 45 to browse │
+├──────────────────────────────────────────────────────────┤
+│ ▸ Installed ───────────────────────────────────────── 34 ┃
+│ Available from 2 lists ────────────────────────────── 45 ┃
+│   conflicts.ranma                                        ┃
+│   dotenv.ranma                                           ┃
+│ › focus.ranma                                            ┃
+│   gh-pr.ranma                                            ┃
+│   jumplist.ranma                                         ┃
+│   keycast.ranma unreviewed                               ┃
+│   lsp-status.ranma                                       ┃
+│   netwatch.ranma                                         ┃
+│   pomodoro2.ranma unreviewed                             │
+│   recent.ranma                                           │
+│   scrollmark.ranma                                       │
+│   sshmux.ranma                                           │
+│   timer.ranma unreviewed                                 │
+│   urlgrab.ranma                                          │
+│   worktree.ranma                                         │
+│   … 30 more                                              │
+│ Needs a newer ranma ────────────────────────────────── 1 │
+│   float.ranma                                needs 0.2.0 │
+│ Lists ──────────────────────────────────────────────── 2 │
+│   ranma plugins official                      38 plugins │
+│                                                          │
+├──────────────────────────────────────────────────────────┤
+│ Dims every pane but the focused one, so you              │
+│ always know where the keys go.                           │
+│ from ranma plugins                                       │
+│ needs ranma 0.1.0 or newer                               │
+│ masshirodev/focus.ranma                                  │
+│ tags panes, ui                                           │
+├──────────────────────────────────────────────────────────┤
+│ i/I install  w web  ? keys                               │
+╰────────────────────────────────── o options · esc close ─╯
+## 8b · One filter over both: /#git · 60 cells
+╭─ hako ───────────────────────────────────────────────────╮
+│ / #git                                           7 of 79 │
+├──────────────────────────────────────────────────────────┤
+│ Installed ──────────────────────────────────────────── 4 │
+│   blame.ranma                                     3w ago │
+│   git.ranma                                       6d ago │
+│   gitbar.ranma                                    2w ago │
+│   lazygit.ranma                                  1mo ago │
+│ Available ──────────────────────────────────────────── 3 │
+│ › conflicts.ranma                                        │
+│   gh-pr.ranma                                            │
+│   worktree.ranma                                         │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+├──────────────────────────────────────────────────────────┤
+│ Lists the files with conflict markers in the             │
+│ focused pane's repository; enter opens one.              │
+│ from ranma plugins                                       │
+│ needs git · ranma 0.1.0 or newer                         │
+│ masshirodev/conflicts.ranma                              │
+│ tags git                                                 │
+├──────────────────────────────────────────────────────────┤
+│ i/I install  w web  ? keys                               │
+╰────────────────────────────────── o options · esc clear ─╯
+## 9 · ? : the whole key map · 60 cells
+╭─ hako ───────────────────────────────────────────────────╮
+│ / filter                                      34 plugins │
+├─╭─ keys ───────────────────────────────────────────────╮─┤
+│ │ u U      update it · every row shown                 │ ┃
+│ │ i I      install it · every row shown                │ ┃
+│ │ x X      remove it · every stray shown          asks │ ┃
+│ │ r R      back to the lock · every row                │ ┃
+│ │ c C      cancel its task · the whole run             │ ┃
+│ │ S        sync: install and update all                │ ┃
+│ │ f        check for updates                           │ ┃
+│ │ a        add owner/repo or a URL                     │ ┃
+│ │ l        what updates brought                        │ ┃
+│ │ e        open the error at its line                  │ ┃
+│ │ w        its page in the browser                     │ ┃
+│ │ o        its options in settings                     │ ┃
+│ │ t        turn a list off · on                   list │ ┃
+│ │ on a group heading ───────────────────────────────── │ │
+│ │ u i x c  act on that group                           │ │
+│ │ enter    fold or open it                             │ │
+│ │ ranma ────────────────────────────────────────────── │ │
+│ │ ↑↓ j k   move                                        │ │
+│ │ tab      next group                                  │ │
+│ │ /        filter: words, states, #tag                 │ │
+│ │ space    peek at the panes                           │ │
+│ │ esc      clear the filter · close                    │ │
+│ ╰─ any key ────────────────────────────────────────────╯ │
+├──────────────────────────────────────────────────────────┤
+│ Up to date. Updated 2 days ago: 3 commits,               │
+│ l shows what they brought.                               │
+│ branch main · at 4be1c07 · load 0.2ms                    │
+│ tags bar, time · from ranma plugins                      │
+│ from lua/plugins/clock.lua:1                             │
+│                                                          │
+├──────────────────────────────────────────────────────────┤
+│ u/U update  l log  x remove  ? keys                      │
+╰────────────────────────────────── o options · esc close ─╯

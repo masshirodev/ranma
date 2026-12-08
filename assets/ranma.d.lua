@@ -401,6 +401,22 @@ function ranma.open_here(path) end
 ---@param path string
 function ranma.download_here(path) end
 
+---Hold back the reloads a file change sets off (a plugin about to rewrite
+---its files); `release_reload` lets one go if any came. A reload asked for
+---still goes at once. Let go by itself after 10 minutes.
+---`ranma.has("hold_reload")`.
+---@param name string
+function ranma.hold_reload(name) end
+
+---@param name string
+function ranma.release_reload(name) end
+
+---Whether a screen opened with this `id` and `keep` waits, kept over the
+---reload, for `ranma.screen` to take it back. `ranma.has("screen.keep")`.
+---@param id string
+---@return boolean
+function ranma.screen_kept(id) end
+
 ---Run a bar module again now (data fetched in the background shows at once).
 ---@param name string
 function ranma.refresh_module(name) end
@@ -681,7 +697,7 @@ function ranma.input(spec) end
 ---@field input? { prefix?: string, text?: string } A line typed in the filter's place.
 
 ---A block of a screen. The first field is its kind:
----{ "heading", text, tag?, count? }
+---{ "heading", text, tag?, count?, id?, fold?, keys?, detail?, group? }  (id: selectable; fold: enter folds it)
 ---{ "row", id=, name=, mark={ glyph, role }, note=, value=, select=false, keys={ ranma.ScreenKey }, detail={ blocks }, on_change=fun(dir: 1|-1), on_edit=fun(text), group= }
 ---{ "text", text, role?, strong?, max? }
 ---{ "facts", { label, value, role?, strong? }, ... }
@@ -707,13 +723,19 @@ function ranma.input(spec) end
 ---@field body? ranma.Block[]
 ---@field empty? string What an empty body says.
 ---@field on_close? fun() The user (or another screen) closed it.
+---@field id? string Its name: `ranma.screen` with the id of an open screen takes it over in place.
+---@field keep? boolean Stay over a reload until the new Lua takes it back by `id` (about 2 s).
+---@field rule? string|{ [1]: string, [2]: ranma.Role? }[] A line of status in the rule above the keys.
+---@field rule_keys? { [1]: string, [2]: string }[] Keys named on that rule's right.
+---@field footer? string A dim sentence in the keys' place.
 
 ---@class ranma.Screen
 local Screen = {}
 
 ---Change what it names: title, query, status, subtitle, count, body, keys,
----card, on_query, on_close, select (a row's id). The selection follows its
----row's id. A field left out stays; status, subtitle or count = false clears it.
+---card, on_query, on_close, rule, rule_keys, footer, select (a row's id). The
+---selection follows its row's id. A field left out stays; status, subtitle,
+---count, rule or footer = false clears it.
 ---@param t table
 function Screen:set(t) end
 

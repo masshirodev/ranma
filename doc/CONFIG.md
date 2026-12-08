@@ -1716,6 +1716,8 @@ Inside a bind function, a hook, a module's `render`, a timer, or a
 | `ranma.copy(text)` | Put text on the clipboard of the terminal driving ranma, as copy mode's yank does (OSC 52, so over SSH too). |
 | `ranma.open_here(path)` | Open a file of this machine (an absolute path) with the desktop's opener on the machine at the keyboard: here when this ranma is that one, else fetched over the ssh of the ranma around it and opened there. Only pictures, PDFs, audio and video. Runs in the background; a failure is a toast. See [Opening a far file here](#opening-a-far-file-here). `ranma.has("open_here")`. |
 | `ranma.download_here(path)` | Copy a file of this machine (an absolute path) into the Downloads folder of the machine at the keyboard and open that folder there: fetched over the ssh of the ranma around it, as `open_here` fetches. Any file, not a folder. Runs in the background; a toast says where it went, or why not. See [Downloading a far file here](#downloading-a-far-file-here). `ranma.has("download_here")`. |
+| `ranma.hold_reload(name)`, `ranma.release_reload(name)` | Hold back the reloads a file change sets off while a plugin rewrites its files, and let one go at the release. See [Holding reloads](#holding-reloads). `ranma.has("hold_reload")`. |
+| `ranma.screen_kept(id)` | Whether a screen opened with this `id` and `keep` was kept over the reload and waits to be taken back. See [Kept over a reload](#kept-over-a-reload). `ranma.has("screen.keep")`. |
 | `ranma.refresh_module(name)` | Run a bar module again now, so data a plugin fetched in the background (a `ranma.spawn`'s `on_exit`) shows at once rather than at the next interval. |
 | `ranma.module_shown(name)` | Whether that module is on screen now (placed in the bar, with a bar showing). `ranma.state().modules` lists them all. |
 | `ranma.toast("text", { urgent, timeout, on_click })` | Show a toast (see [Toasts](#toasts-and-ranma-notify)); `on_click` runs when it is clicked. |
@@ -2078,7 +2080,7 @@ s:close()
 
 | Block | |
 | --- | --- |
-| `{ "heading", text, tag =, count = }` | A title, a dim tag, a rule and a count, as settings' groups. |
+| `{ "heading", text, tag =, count = }` | A title, a dim tag, a rule and a count, as settings' groups. With an `id` it can be selected like a row (its `name` is `text`) and takes `keys`, `detail` and `group`; with `fold` too it folds (see [Groups that fold](#groups-that-fold)). |
 | `{ "row", id =, name =, ... }` | A selectable line: `name`, `mark = { "•", role }`, `note` (a second, dim column, shown on wide screens), `value`, `select = false`, `keys`, `detail` (the blocks shown under the list while it is selected), `on_change(dir)` and `on_edit(text)` for an editable value. |
 | `{ "text", "…", role =, strong =, max = }` | A wrapped paragraph, `max` lines (4), the last ending in `…`. |
 | `{ "facts", { label, value, role =, strong = }, ... }` | `label value · label value`; pairs go from the end when there is no room. |
@@ -2125,15 +2127,100 @@ work. The keys card is the plugin's to spell out (`u U   update it · all`).
 When the card explains `o` itself, ranma does not add its own `o` line.
 
 `s:set { ... }` changes what it names (`title`, `query`, `status`, `subtitle`, `count`,
-`body`, `keys`, `card`, `on_query`, `on_close`, and `select`, a row's id to
-select), up to a few times a second. A field left out (or `nil`) stays as it
-was; `status = false`, `subtitle = false` or `count = false` takes it away.
+`body`, `keys`, `card`, `on_query`, `on_close`, `rule`, `rule_keys`, `footer`,
+and `select`, a row's id to select), up to a few times a second. A field left
+out (or `nil`) stays as it was; `status = false`, `subtitle = false`,
+`count = false`, `rule = false` or `footer = false` takes it away.
 The screen is redrawn at most every 100 ms whatever the rate. The selection
 follows its row's `id`; a row that goes hands it to the row taking its place.
 Nothing marks what changed: say it with roles, and with the status.
 
 A screen may open already answering a query (`query = "panic"`, with
 `filter = "plugin"`): the pattern a prompt asked for, which `/` then edits.
+
+**The filter line.** `ctrl+u` clears what is typed. A filter the user typed
+and kept with `enter` is cleared by the first `esc`, and the second closes the
+screen; the bottom edge says `esc clear` meanwhile. A query the screen opened
+with, or one `s:set` gave it, is the plugin's: `esc` closes over it.
+
+### Groups that fold
+
+```lua
+{ "heading", "Installed", id = "g:installed", fold = true, count = 31,
+  tag = "1 off · 1 slow · rest fine",
+  keys = { { "u", "update these", update_group } } },
+```
+
+A heading with `fold` folds with `enter`: the rows under it, to the next
+heading, are hidden, and it is drawn `▸ Installed`. `fold = true` starts it
+folded, `fold = false` open; from then on the user's choice holds, through
+`s:set { body = … }` as long as the heading keeps its `id`, so a plugin can
+redraw every second without opening what was folded. A heading that folds
+says what it hides in its `tag`. While a filter is typed every fold is open (a
+match is never hidden), and clearing it folds them again. `tab` stops on a
+heading that can be selected, so it walks a folded list group by group.
+`enter` is ranma's on a heading that folds: binding it is an error. `fold`,
+`keys`, `detail` and `group` on a heading without an `id` are errors too.
+Only rows fold: text after the last heading stays in view.
+
+### The rule and the footer
+
+```lua
+s:set {
+  rule = { { "4 running", "accent" }, { " · ", "dim" }, { "1 queued" } },
+  rule_keys = { { "c/C", "cancel" } },
+}
+s:set { footer = "Keys wait a moment for the reload." }
+```
+
+`rule` puts a line of status in the rule above the keys, on the left, in
+segments `{ text, role }` (or plain text), cut at the end when there is no
+room. `rule_keys` names keys on the rule's right, as the bottom edge names
+`esc close`: only named, so what they do is still the screen's or a row's
+`keys`. `footer` puts a dim sentence where the keys are, for the moment
+when no key does anything worth naming. An ask still takes the footer
+over a `footer`.
+
+### Kept over a reload
+
+A reload drops every plugin's Lua, and with it every plugin screen: the
+screen's functions belonged to the Lua that went. A screen opened with an `id`
+and `keep = true` stays instead, drawn as it was, for about two seconds:
+
+```lua
+ranma.screen { title = "hako", id = "hako", keep = true, ... }
+```
+
+While it waits, its status says `reloading`, its footer `Keys wait a moment
+for the reload.`, and keys do nothing but `esc`, which closes it; any pushed
+view or ask is gone, and its `on_close` is not called (nobody is left to hear
+it). The new Lua takes it back by calling `ranma.screen` with the same `id`:
+the new description replaces the old where the user is, keeping the
+selection, the scroll, the typed filter (a `filter = "plugin"` screen hears
+it at once in `on_query`) and the folds. Unclaimed after two seconds (the
+plugin is gone, or failed to load), it closes. `ranma.screen` with the `id`
+of a screen already open adopts it the same way, reload or not.
+
+`ranma.screen_kept(id)` says whether a screen with that `id` is waiting to
+be taken back: a plugin's `after_load` reopens its screen only then. It reads
+what was true before the handler ran.
+
+### Holding reloads
+
+```lua
+ranma.hold_reload("hako")       -- about to write into plugin folders
+-- ... clone, pull, checkout ...
+ranma.release_reload("hako")    -- one reload now, if anything changed
+```
+
+ranma reloads by itself when a file it loaded changes. A plugin that changes
+many of them at once (a plugin manager updating twenty plugins) holds those
+reloads: they wait, and the release sets off one, if any came. A reload asked
+for (the `reload_config` action, `ranma.action`) still goes at once and lets
+go of every hold, which belonged to the Lua it drops. A hold not released
+within 10 minutes is let go, with a warning in the journal, so a plugin that
+forgot never keeps an edit from loading. Holds are named, so two plugins
+holding at once do not release each other.
 
 **Asking: `s:ask { blocks, keys, input }`.** A question in the detail area,
 answered from the footer: the settings panel's "close with 2 unsaved
@@ -2754,6 +2841,7 @@ the spelling against this table:
 | `action.unname_workspace` | the `unname_workspace` action |
 | `border.gradient` | `colors.border_*_gradient` and `border.gradient_angle` |
 | `download_here` | `ranma.download_here`, which downloads a file of this machine into the Downloads folder of the machine at the keyboard |
+| `hold_reload` | `ranma.hold_reload` and `ranma.release_reload` |
 | `hook.before_close` | the `before_close` event, whose handler can keep a pane |
 | `hook.float_change` | the `float_change` event |
 | `hook.layout_change` | the `layout_change` event |
@@ -2777,6 +2865,10 @@ the spelling against this table:
 | `rule.group` | a window rule's `group` |
 | `rule.match` | window rules matching `program`, `cwd` and `host` |
 | `rule.style` | a window rule's `style` |
+| `screen.fold` | a screen's headings with `id` (selectable, with keys and detail) and `fold` |
+| `screen.footer` | a screen's `footer`, ctrl+u in its filter line, and `esc` clearing a typed filter first |
+| `screen.keep` | a screen's `id` and `keep`, and `ranma.screen_kept` |
+| `screen.rule` | a screen's `rule` and `rule_keys` |
 | `theme.palette` | a theme's `[palette]` |
 | `theme.roles` | a theme's `[roles.<name>]` |
 | `hint_pattern` | `ranma.hint_pattern`, `hint_alphabet` and `hint_urls` |

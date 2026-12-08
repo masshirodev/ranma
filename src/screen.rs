@@ -155,6 +155,12 @@ pub enum Block {
         text: String,
         tag: Option<String>,
         count: Option<String>,
+        /// A heading that can be selected, as a row can: its id, its keys and
+        /// its detail (its `name` is the heading's text). `None`: a title only.
+        row: Option<Box<Row>>,
+        /// A heading that folds (`enter`): `Some(true)` starts folded. Needs
+        /// `row`, since the fold is remembered by its id.
+        fold: Option<bool>,
     },
     Row(Row),
     Text {
@@ -465,22 +471,30 @@ fn draw_row(s: &mut Grid, x0: i32, y: i32, cw: i32, r: &Row, sel: bool, query: &
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_head(
-    s: &mut Grid,
-    x0: i32,
-    y: i32,
-    cw: i32,
-    text: &str,
-    tag: &Option<String>,
-    count: &Option<String>,
-    hch: char,
-) {
-    let cnt = count.clone().unwrap_or_default();
-    let tag_w = tag.as_ref().map(|t| len(t) + 1).unwrap_or(0);
-    let name_max = (cw - tag_w - if cnt.is_empty() { 0 } else { len(&cnt) + 1 } - 4).max(1);
-    let mut x = s.put(x0, y, &trunc(text, name_max), st("bar_accent").bold());
-    if let Some(t) = tag {
-        x = s.put(x + 1, y, t, st("bar_dim"));
+fn draw_head(s: &mut Grid, x0: i32, y: i32, cw: i32, h: &Head, sel: bool, hch: char) {
+    let (strong, dim) = if sel {
+        s.fill(x0 - 1, y, cw + 2, 1, St::default().bg("picker_selected_bg"));
+        (
+            st("picker_selected_fg").bold(),
+            st("picker_selected_fg").fade(0.4),
+        )
+    } else {
+        (st("bar_accent").bold(), st("bar_dim"))
+    };
+    let cnt = h.count.clone().unwrap_or_default();
+    let mut x = x0;
+    if h.folded {
+        x = s.put(x, y, "▸ ", strong);
+    }
+    let tag_w = h.tag.as_ref().map(|t| len(t) + 1).unwrap_or(0);
+    let name_max =
+        (cw - (x - x0) - tag_w - if cnt.is_empty() { 0 } else { len(&cnt) + 1 } - 4).max(1);
+    x = s.put(x, y, &trunc(&h.text, name_max), strong);
+    if let Some(t) = &h.tag {
+        let room = cw - (x - x0) - 1 - if cnt.is_empty() { 0 } else { len(&cnt) + 1 } - 2;
+        if room > 0 {
+            x = s.put(x + 1, y, &trunc(t, room), dim);
+        }
     }
     let end = if cnt.is_empty() {
         x0 + cw
@@ -489,11 +503,11 @@ fn draw_head(
     };
     x += 1;
     while x < end {
-        s.set(x, y, hch, st("bar_dim"));
+        s.set(x, y, hch, dim);
         x += 1;
     }
     if !cnt.is_empty() {
-        s.put(x0 + cw - len(&cnt), y, &cnt, st("bar_dim"));
+        s.put(x0 + cw - len(&cnt), y, &cnt, dim);
     }
 }
 
@@ -598,10 +612,21 @@ fn log_window(lines: usize, n: usize, at: Option<usize>) -> (usize, usize) {
     (start, n)
 }
 
+/// A heading as it is laid out: folded or not, and its id when it can be
+/// selected.
+#[derive(Debug, Clone)]
+struct Head {
+    text: String,
+    tag: Option<String>,
+    count: Option<String>,
+    folded: bool,
+    id: Option<String>,
+}
+
 /// One row of a laid-out screen.
 #[derive(Debug, Clone)]
 enum Line {
-    Head(String, Option<String>, Option<String>),
+    Head(Head),
     Row(Row),
     Text(String, Role, bool),
     Facts(Vec<Fact>),
@@ -614,11 +639,29 @@ enum Line {
 /// Blocks to one-row lines; `ind` is 2 in the list (under the names) and 0
 /// in the detail area.
 fn layout_blocks(blocks: &[Block], cw: i32, ind: i32) -> Vec<Line> {
+    layout_folded(blocks, cw, ind, &|_| false)
+}
+
+/// [`layout_blocks`], with `folded` saying which headings to draw folded.
+fn layout_folded(blocks: &[Block], cw: i32, ind: i32, folded: &dyn Fn(&str) -> bool) -> Vec<Line> {
     let mut out = Vec::new();
     for b in blocks {
         match b {
-            Block::Heading { text, tag, count } => {
-                out.push(Line::Head(text.clone(), tag.clone(), count.clone()))
+            Block::Heading {
+                text,
+                tag,
+                count,
+                row,
+                fold,
+            } => {
+                let id = row.as_ref().map(|r| r.id.clone());
+                out.push(Line::Head(Head {
+                    text: text.clone(),
+                    tag: tag.clone(),
+                    count: count.clone(),
+                    folded: fold.is_some() && id.as_deref().is_some_and(folded),
+                    id,
+                }))
             }
             Block::Row(r) => out.push(Line::Row(r.clone())),
             Block::Text {
@@ -665,7 +708,7 @@ fn draw_line(
     hch: char,
 ) {
     match line {
-        Line::Head(t, tag, count) => draw_head(s, x, y, cw, t, tag, count, hch),
+        Line::Head(h) => draw_head(s, x, y, cw, h, sel, hch),
         Line::Row(r) => draw_row(s, x, y, cw, r, sel, query),
         Line::Text(t, role, strong) => {
             s.put(x + ind, y, t, role_st(*role, false, *strong));
@@ -778,6 +821,9 @@ pub struct Screen {
     /// The selected row, by id.
     pub sel: Option<String>,
     pub query: String,
+    /// The query is one the user typed (not one the plugin opened the
+    /// screen with or set): `esc` clears it before it closes the screen.
+    pub typed: bool,
     pub filtering: bool,
     pub help: bool,
     pub peek: bool,
@@ -792,6 +838,26 @@ pub struct Screen {
     pub ask: Option<Ask>,
     /// The view `s:push` covered; `esc` goes back to it. One level deep.
     pub back: Option<Box<Back>>,
+
+    /// Folds the user made, by heading id: they win over a heading's own
+    /// `fold`, and last as long as the screen (a reload it is kept over
+    /// included).
+    pub folds: std::collections::HashMap<String, bool>,
+    /// A line of status on the rule above the keys (`rule`): its segments,
+    /// and the keys named on its right (`rule_keys`). It costs no row.
+    pub rule: Option<Vec<(String, Role)>>,
+    pub rule_keys: Vec<(String, String)>,
+    /// Text in place of the keys (`footer`): a moment's word, such as a
+    /// reload's.
+    pub footer: Option<String>,
+    /// The plugin's own name for the screen (`id`), and whether a reload
+    /// keeps it (`keep`): the new Lua takes it over by calling
+    /// `ranma.screen` with the same id.
+    pub name: Option<String>,
+    pub keep: bool,
+    /// Kept over a reload, and waiting for the new Lua to take it: keys
+    /// wait, and `esc` closes it.
+    pub adopting: bool,
 }
 
 /// What a key asks of the app.
@@ -819,12 +885,14 @@ pub enum Outcome {
 }
 
 impl Screen {
-    /// Rows that can be selected, in the order they are shown (filtered).
+    /// Rows that can be selected, in the order they are shown (filtered and
+    /// folded): a heading that can be selected is one.
     fn rows(&self) -> Vec<&Row> {
         self.shown_body()
             .iter()
             .filter_map(|b| match b {
                 Block::Row(r) if r.select => self.body_row(&r.id),
+                Block::Heading { row: Some(r), .. } => self.body_row(&r.id),
                 _ => None,
             })
             .collect()
@@ -833,32 +901,101 @@ impl Screen {
     fn body_row(&self, id: &str) -> Option<&Row> {
         self.body.iter().find_map(|b| match b {
             Block::Row(r) if r.id == id => Some(r),
+            Block::Heading { row: Some(r), .. } if r.id == id => Some(r.as_ref()),
             _ => None,
         })
     }
 
-    /// The body as shown: with `filter = names` and a query, the rows whose
-    /// name holds it (and the headings above them).
-    fn shown_body(&self) -> Vec<Block> {
-        if self.filter != Filter::Names || self.query.is_empty() {
-            return self.body.clone();
+    /// Whether the heading `id` is folded now. A filter opens every fold,
+    /// so what it found is never hidden; clearing it shows them folded again.
+    pub fn is_folded(&self, id: &str) -> bool {
+        if !self.query.is_empty() {
+            return false;
         }
-        let q = self.query.to_lowercase();
-        let mut out: Vec<Block> = Vec::new();
-        let mut pending: Option<Block> = None;
-        for b in &self.body {
-            match b {
-                Block::Heading { .. } => pending = Some(b.clone()),
-                Block::Row(r) if r.name.to_lowercase().contains(&q) => {
-                    if let Some(h) = pending.take() {
-                        out.push(h);
+        let own = self.body.iter().find_map(|b| match b {
+            Block::Heading {
+                row: Some(r),
+                fold: Some(f),
+                ..
+            } if r.id == id => Some(*f),
+            _ => None,
+        });
+        match own {
+            Some(f) => self.folds.get(id).copied().unwrap_or(f),
+            None => false,
+        }
+    }
+
+    /// The selected heading's id, when a heading that folds is selected.
+    fn selected_fold(&self) -> Option<String> {
+        let id = self.selected()?.id.clone();
+        self.body
+            .iter()
+            .any(|b| matches!(b, Block::Heading { row: Some(r), fold: Some(_), .. } if r.id == id))
+            .then_some(id)
+    }
+
+    /// The body as shown: with `filter = names` and a query, the rows whose
+    /// name holds it (and the headings above them); without one, a folded
+    /// heading without the rows under it (text, logs and the rest stay: a
+    /// note after the last group is not the group's).
+    fn shown_body(&self) -> Vec<Block> {
+        let filtered = if self.filter != Filter::Names || self.query.is_empty() {
+            self.body.clone()
+        } else {
+            let q = self.query.to_lowercase();
+            let mut out: Vec<Block> = Vec::new();
+            let mut pending: Option<Block> = None;
+            for b in &self.body {
+                match b {
+                    Block::Heading { .. } => pending = Some(b.clone()),
+                    Block::Row(r) if r.name.to_lowercase().contains(&q) => {
+                        if let Some(h) = pending.take() {
+                            out.push(h);
+                        }
+                        out.push(b.clone());
                     }
-                    out.push(b.clone());
+                    _ => {}
                 }
-                _ => {}
+            }
+            out
+        };
+        let mut out = Vec::with_capacity(filtered.len());
+        let mut hiding = false;
+        for b in filtered {
+            if let Block::Heading { row, .. } = &b {
+                hiding = row.as_ref().is_some_and(|r| self.is_folded(&r.id));
+                out.push(b);
+            } else if !(hiding && matches!(b, Block::Row(_))) {
+                out.push(b);
             }
         }
         out
+    }
+
+    /// `enter` on a heading that folds: fold it, or open it. Folding the
+    /// group the selection was in leaves the heading selected.
+    fn toggle_fold(&mut self, id: &str) {
+        let now = self.is_folded(id);
+        self.folds.insert(id.to_string(), !now);
+        self.sel = Some(id.to_string());
+    }
+
+    /// A screen the new Lua describes, taking over this one after a reload:
+    /// the plugin's content is the new screen's, and where the user is (the
+    /// selection, the scroll, the filter and the folds) is this one's.
+    pub fn adopt(&mut self, new: Screen) {
+        let keep = std::mem::take(self);
+        *self = new;
+        self.sel = keep.sel;
+        self.scroll = keep.scroll;
+        self.detail_rows = keep.detail_rows;
+        self.query = keep.query;
+        self.typed = keep.typed;
+        self.filtering = keep.filtering;
+        self.folds = keep.folds;
+        self.peek = keep.peek;
+        self.adopting = false;
     }
 
     /// The selected row: the one named by `sel`, or the first that can be.
@@ -926,6 +1063,12 @@ impl Screen {
         let mut after_head = false;
         for b in &body {
             match b {
+                // A heading that can be selected is its group's stop: tab
+                // reaches a folded group too.
+                Block::Heading { row: Some(r), .. } => {
+                    firsts.push(r.id.clone());
+                    after_head = false;
+                }
                 Block::Heading { .. } => after_head = true,
                 Block::Row(r) if r.select && after_head => {
                     firsts.push(r.id.clone());
@@ -964,14 +1107,29 @@ impl Screen {
             return Outcome::Stay;
         }
         let name = key_name(k);
+        // Kept over a reload, the plugin's functions are gone until the new
+        // Lua takes the screen: keys wait, and esc still closes it.
+        if self.adopting {
+            return if name == "esc" {
+                Outcome::Close
+            } else {
+                Outcome::Stay
+            };
+        }
         if self.ask.is_some() {
             return self.ask_key(k, &name);
         }
         if self.filtering {
             match k.code {
+                KeyCode::Char('u') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.query.clear();
+                    self.typed = false;
+                    return self.query_changed();
+                }
                 KeyCode::Esc => {
                     self.filtering = false;
                     self.query.clear();
+                    self.typed = false;
                     return self.query_changed();
                 }
                 KeyCode::Enter => self.filtering = false,
@@ -983,10 +1141,12 @@ impl Screen {
                 KeyCode::End => self.move_by(isize::MAX),
                 KeyCode::Backspace => {
                     self.query.pop();
+                    self.typed = !self.query.is_empty();
                     return self.query_changed();
                 }
                 KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => {
                     self.query.push(c);
+                    self.typed = true;
                     return self.query_changed();
                 }
                 _ => {}
@@ -1020,6 +1180,13 @@ impl Screen {
                 self.pop();
                 return Outcome::Pop;
             }
+            // A filter the user typed and kept with enter is cleared before
+            // the screen closes; one the plugin opened it with is not.
+            "esc" if self.typed && !self.query.is_empty() => {
+                self.query.clear();
+                self.typed = false;
+                return self.query_changed();
+            }
             "esc" => return Outcome::Close,
             "q" if !self.plugin_binds("q") => return Outcome::Close,
             "/" if self.filter != Filter::Off => self.filtering = true,
@@ -1035,6 +1202,13 @@ impl Screen {
                 return self.plugin_key(&name);
             }
             "enter" => {
+                if let Some(id) = self.selected_fold() {
+                    // A filter has every fold open: there is nothing to fold.
+                    if self.query.is_empty() {
+                        self.toggle_fold(&id);
+                    }
+                    return Outcome::Stay;
+                }
                 if let Some(r) = self.selected()
                     && matches!(r.value, Some(Value::Field(_)))
                 {
@@ -1241,24 +1415,22 @@ impl Screen {
         let sep_x = x + 1 + ix;
         let x0 = if use_index { sep_x + 2 } else { x + 2 };
         let cw = (x + w - 2) - x0;
-        let items = layout_blocks(&body_blocks, cw, 2);
-        let selectable = items
-            .iter()
-            .any(|it| matches!(it, Line::Row(r) if r.select));
-        let sel_idx = if selectable {
-            items
-                .iter()
-                .position(|it| matches!(it, Line::Row(r) if Some(&r.id) == self.sel.as_ref()))
-                .or_else(|| {
-                    items
-                        .iter()
-                        .position(|it| matches!(it, Line::Row(r) if r.select))
-                })
-        } else {
-            None
+        let items = layout_folded(&body_blocks, cw, 2, &|id| self.is_folded(id));
+        // What can be selected: a row, or a heading that has an id.
+        let pick = |it: &Line| -> Option<String> {
+            match it {
+                Line::Row(r) if r.select => Some(r.id.clone()),
+                Line::Head(h) => h.id.clone(),
+                _ => None,
+            }
         };
+        let sel_idx = items
+            .iter()
+            .position(|it| pick(it).is_some_and(|id| Some(&id) == self.sel.as_ref()))
+            .or_else(|| items.iter().position(|it| pick(it).is_some()));
         let sel_row = sel_idx.and_then(|i| match &items[i] {
             Line::Row(r) => Some(r.clone()),
+            Line::Head(h) => h.id.as_deref().and_then(|id| self.body_row(id)).cloned(),
             _ => None,
         });
 
@@ -1337,7 +1509,9 @@ impl Screen {
             if self.options {
                 bottom.push(("o", "options"));
             }
-            bottom.push(("esc", "close"));
+            // esc clears a filter before it closes the screen.
+            let clears = self.typed && !self.query.is_empty();
+            bottom.push(("esc", if clears { "clear" } else { "close" }));
         }
         put_edge_keys(s, x + w - 2, y + h - 1, &bottom, bst_bg(none));
 
@@ -1375,7 +1549,7 @@ impl Screen {
             s.put(x + 2, q_y, "Groups", st("bar_dim"));
             let cur_head = sel_idx.and_then(|si| {
                 (0..=si).rev().find_map(|i| match &items[i] {
-                    Line::Head(t, _, _) => Some(t.clone()),
+                    Line::Head(h) => Some(h.text.clone()),
                     _ => None,
                 })
             });
@@ -1436,10 +1610,8 @@ impl Screen {
                 break;
             };
             let is_sel = sel_idx == Some((off + i) as usize);
-            if let Line::Row(r) = it
-                && r.select
-            {
-                rows_at.push(((list_top + i) as u16, r.id.clone()));
+            if let Some(id) = pick(it) {
+                rows_at.push(((list_top + i) as u16, id));
             }
             draw_line(s, it, x0, list_top + i, cw, 2, is_sel, &self.query, hch);
         }
@@ -1478,8 +1650,45 @@ impl Screen {
             }
         }
 
+        // The rule above the keys: a line of status on the left, the keys
+        // it names on the right, in the rule itself.
+        if let Some(segs) = &self.rule {
+            let right_w = if self.rule_keys.is_empty() {
+                0
+            } else {
+                self.rule_keys
+                    .iter()
+                    .map(|(k, l)| len(k) + 1 + len(l))
+                    .sum::<i32>()
+                    + 3 * (self.rule_keys.len() as i32 - 1)
+                    + 3
+            };
+            let max_x = x + w - 2 - right_w - 1;
+            let mut rx = s.put(x + 2, rule2, " ", rst);
+            for (t, role) in segs {
+                let room = max_x - rx - 1;
+                if room <= 0 {
+                    break;
+                }
+                let mut stl = role_st(*role, false, false);
+                stl.bg = Some(Paint::Role("toast_bg"));
+                rx = s.put(rx, rule2, &trunc(t, room), stl);
+            }
+            s.put(rx, rule2, " ", rst);
+            if !self.rule_keys.is_empty() {
+                let pairs: Vec<(&str, &str)> = self
+                    .rule_keys
+                    .iter()
+                    .map(|(k, l)| (k.as_str(), l.as_str()))
+                    .collect();
+                put_edge_keys(s, x + w - 2, rule2, &pairs, "toast_bg");
+            }
+        }
+
         if let Some(ask) = &self.ask {
             put_answers(s, x0, foot_y, &ask.keys);
+        } else if let Some(text) = &self.footer {
+            s.put(x0, foot_y, &trunc(text, cw), st("bar_dim"));
         } else {
             let foot = self.foot_keys(sel_row.as_ref(), wide, heads.len() >= 2);
             put_keys(s, x0, foot_y, &foot, x0 + cw);
@@ -1494,6 +1703,12 @@ impl Screen {
 
     fn foot_keys(&self, row: Option<&Row>, wide: bool, grouped: bool) -> Vec<(String, String)> {
         let mut k: Vec<(String, String)> = Vec::new();
+        if let Some(id) = row.and(self.selected_fold())
+            && self.query.is_empty()
+        {
+            let what = if self.is_folded(&id) { "open" } else { "fold" };
+            k.push(("enter".into(), what.into()));
+        }
         if let Some(r) = row {
             k.extend(value_keys(&r.value));
             k.extend(paired(&r.keys, &r.alts));
@@ -2018,6 +2233,8 @@ mod tests {
             text: s(t),
             tag: None,
             count: count.map(s),
+            row: None,
+            fold: None,
         }
     }
     fn text(t: &str, role: Role, strong: bool, max: usize) -> Block {
@@ -2251,6 +2468,8 @@ mod tests {
                     text: s("3 cargo"),
                     tag: Some(s("scrollback")),
                     count: Some(s("5")),
+                    row: None,
+                    fold: None,
                 },
                 m(
                     "m1",
@@ -2974,5 +3193,346 @@ mod tests {
         press(&mut d, "down");
         assert_eq!(d.scroll.get(), 1, "the arrows scroll instead");
         assert_eq!(press(&mut d, "c"), Outcome::Key(s("c"), None));
+    }
+
+    // ---- hako's reworked screen (doc/handoffs/HAKO_REWORK_MOCK.txt) ----
+
+    const HAKO: &str = include_str!("../doc/handoffs/HAKO_REWORK_MOCK.txt");
+
+    fn hako_mock(title: &str) -> Vec<String> {
+        let mut lines = HAKO.lines().skip_while(|l| *l != format!("## {title}"));
+        assert!(lines.next().is_some(), "no scene `{title}` in the mock");
+        lines
+            .take_while(|l| !l.starts_with("## "))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// A heading that can be selected, folding when `fold` says so.
+    fn group(id: &str, t: &str, count: &str, tag: Option<&str>, fold: Option<bool>) -> Block {
+        Block::Heading {
+            text: s(t),
+            tag: tag.map(s),
+            count: Some(s(count)),
+            row: Some(Box::new(Row::new(id, t))),
+            fold,
+        }
+    }
+
+    fn plugin(id: &str, value: &str, role: Role) -> Block {
+        Block::Row(Row {
+            value: Some(Value::Text(s(value), role)),
+            ..Row::new(id, id)
+        })
+    }
+
+    fn hako(body: Vec<Block>) -> Screen {
+        Screen {
+            title: s("hako"),
+            chip: s("HAKO"),
+            options: true,
+            filter: Filter::Plugin,
+            count: Some(s("34 plugins")),
+            detail: 6,
+            body,
+            ..Screen::default()
+        }
+    }
+
+    /// Scene 2: groups that need you open, the rest folded into one line
+    /// each, what is in it said in the heading's tag.
+    #[test]
+    fn hako_folded_groups_are_the_handoff_cell_for_cell() {
+        let mut media = Row {
+            value: Some(Value::Text(s("✗ load"), Role::Urgent)),
+            keys: keys(&[("e", "edit"), ("u", "update"), ("l", "log")]),
+            alts: keys(&[("u", "U")]),
+            detail: vec![
+                text(
+                    "lua/media/init.lua:42: attempt to index a nil",
+                    Role::Normal,
+                    false,
+                    1,
+                ),
+                text("value (field 'player')", Role::Normal, false, 1),
+                text(
+                    "e opens lua/media/init.lua:42 in a pane.",
+                    Role::Dim,
+                    false,
+                    1,
+                ),
+                text("branch main · at 9b2d6f8 · not loaded", Role::Dim, false, 1),
+                text("from lua/plugins/media.lua:1", Role::Dim, false, 1),
+            ],
+            ..Row::new("media.ranma", "media.ranma")
+        };
+        media.group = Some(s("media.ranma"));
+        let mut scr = hako(vec![
+            group("g:failed", "Failed", "1", None, Some(false)),
+            Block::Row(media),
+            group("g:updates", "Updates", "2", None, Some(false)),
+            plugin("history.ranma", "↑ 3", Role::Accent),
+            plugin("compose.ranma", "↑ 1", Role::Accent),
+            group(
+                "g:installed",
+                "Installed",
+                "31",
+                Some("1 off · 1 slow · rest fine"),
+                Some(true),
+            ),
+            plugin("agents.ranma", "1d ago", Role::Dim),
+            group(
+                "g:available",
+                "Available",
+                "45",
+                Some("from 2 lists"),
+                Some(true),
+            ),
+            plugin("focus.ranma", "", Role::Normal),
+            group("g:lists", "Lists", "2", None, Some(true)),
+            Block::Space,
+            text(
+                "Installed is folded while something above needs",
+                Role::Dim,
+                false,
+                1,
+            ),
+            text(
+                "you. enter on a folded group opens it; / opens all.",
+                Role::Dim,
+                false,
+                1,
+            ),
+        ]);
+        scr.status = Some((s("1 failed"), Role::Urgent));
+        scr.filter = Filter::Names;
+        scr.sel = Some(s("media.ranma"));
+        let style = BorderStyle::Rounded;
+        let g = scr.draw(60, 37, Some(36), &Lines::of(style, None), style);
+        compare(
+            &g,
+            &hako_mock("2 · Two updates, one failed load · 60 cells"),
+            0,
+            60,
+            0..36,
+            "hako · folded groups",
+        );
+        assert!(
+            !scr.rows().iter().any(|r| r.id == "agents.ranma"),
+            "a folded group's rows cannot be selected"
+        );
+    }
+
+    /// Scenes 3, 5a and 6a: the run on the rule above the keys, a word in
+    /// the keys' place while ranma reloads, and `esc clear` on the edge
+    /// while a filter the user typed stands.
+    #[test]
+    fn hako_rule_footer_and_clear_are_the_handoff_cell_for_cell() {
+        let style = BorderStyle::Rounded;
+        let draw = |scr: &Screen| scr.draw(60, 37, Some(36), &Lines::of(style, None), style);
+
+        let mut run = hako(Vec::new());
+        run.rule = Some(vec![
+            (s("4 running"), Role::Accent),
+            (s(" · "), Role::Dim),
+            (s("1 queued"), Role::Normal),
+        ]);
+        run.rule_keys = keys(&[("c/C", "cancel")]);
+        let want =
+            hako_mock("3 · An update of 3 running; the user installs from Available · 60 cells");
+        compare(
+            &draw(&run),
+            &want,
+            0,
+            60,
+            33..34,
+            "hako · the run on the rule",
+        );
+
+        let mut reload = hako(Vec::new());
+        reload.status = Some((s("reloading"), Role::Dim));
+        reload.rule = Some(vec![
+            (s("5 done"), Role::Normal),
+            (s(" · "), Role::Dim),
+            (s("reloading ranma"), Role::Dim),
+        ]);
+        reload.footer = Some(s("Keys wait a moment for the reload."));
+        let want = hako_mock("5a · The run ends and ranma reloads under the screen · 60 cells");
+        let g = draw(&reload);
+        compare(&g, &want, 0, 60, 0..1, "hako · reloading in the corner");
+        compare(
+            &g,
+            &want,
+            0,
+            60,
+            33..36,
+            "hako · the reload's rule and footer",
+        );
+
+        let mut filtered = hako(Vec::new());
+        filtered.count = Some(s("2 of 34"));
+        filtered.query = s("updates");
+        filtered.typed = true;
+        let want = hako_mock("6a · A filter by state: /updates · 60 cells");
+        let g = draw(&filtered);
+        compare(&g, &want, 0, 60, 1..2, "hako · the typed filter");
+        compare(&g, &want, 0, 60, 35..36, "hako · esc clears it");
+        filtered.typed = false;
+        assert!(
+            draw(&filtered).text(0, 60, 35).contains("esc close"),
+            "a query the plugin set is not the user's to clear"
+        );
+    }
+
+    #[test]
+    fn enter_folds_a_group_tab_reaches_it_and_a_filter_opens_it() {
+        let mut scr = hako(vec![
+            group("g:a", "Updates", "1", None, Some(false)),
+            plugin("a.ranma", "↑ 1", Role::Accent),
+            group("g:b", "Installed", "2", None, Some(true)),
+            plugin("b.ranma", "", Role::Normal),
+            plugin("c.ranma", "", Role::Normal),
+        ]);
+        let ids = |scr: &Screen| scr.rows().iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+        assert_eq!(
+            ids(&scr),
+            ["g:a", "a.ranma", "g:b"],
+            "Installed starts folded"
+        );
+        scr.sel = Some(s("a.ranma"));
+        press(&mut scr, "tab");
+        assert_eq!(
+            scr.sel.as_deref(),
+            Some("g:b"),
+            "tab stops on a folded heading"
+        );
+        assert_eq!(press(&mut scr, "enter"), Outcome::Stay);
+        assert_eq!(ids(&scr), ["g:a", "a.ranma", "g:b", "b.ranma", "c.ranma"]);
+        scr.sel = Some(s("a.ranma"));
+        press(&mut scr, "up");
+        press(&mut scr, "enter");
+        assert_eq!(
+            ids(&scr),
+            ["g:a", "g:b", "b.ranma", "c.ranma"],
+            "Updates folded"
+        );
+        assert_eq!(
+            scr.sel.as_deref(),
+            Some("g:a"),
+            "its heading stays selected"
+        );
+        assert!(
+            scr.foot_keys(scr.selected(), false, true)
+                .contains(&(s("enter"), s("open")))
+        );
+        // A filter opens every fold, and clearing it folds them again.
+        scr.query = s("ranma");
+        assert_eq!(ids(&scr).len(), 5);
+        assert!(!scr.is_folded("g:a"));
+        scr.query.clear();
+        assert!(scr.is_folded("g:a"));
+        // The fold outlives new content from the plugin.
+        scr.set_body(scr.body.clone());
+        assert!(scr.is_folded("g:a"));
+    }
+
+    /// A heading that can be selected has its own keys and detail; a
+    /// plain heading is a title, as before.
+    #[test]
+    fn a_selectable_heading_has_keys_of_its_own() {
+        let mut head = Row::new("g:up", "Updates");
+        head.keys = keys(&[("u", "update these")]);
+        let mut scr = hako(vec![
+            Block::Heading {
+                text: s("Updates"),
+                tag: None,
+                count: None,
+                row: Some(Box::new(head)),
+                fold: None,
+            },
+            plugin("a.ranma", "", Role::Normal),
+            head_plain("Other"),
+            plugin("b.ranma", "", Role::Normal),
+        ]);
+        scr.sel = Some(s("g:up"));
+        assert_eq!(press(&mut scr, "u"), Outcome::Key(s("u"), Some(s("g:up"))));
+        assert_eq!(
+            press(&mut scr, "enter"),
+            Outcome::Stay,
+            "enter on a heading that does not fold is the plugin's, which binds none"
+        );
+        let ids: Vec<String> = scr.rows().iter().map(|r| r.id.clone()).collect();
+        assert_eq!(
+            ids,
+            ["g:up", "a.ranma", "b.ranma"],
+            "a plain heading is not selectable"
+        );
+    }
+
+    fn head_plain(t: &str) -> Block {
+        head(t, None)
+    }
+
+    #[test]
+    fn esc_clears_a_typed_filter_then_closes_and_ctrl_u_clears_the_line() {
+        let mut scr = hako(vec![plugin("a.ranma", "", Role::Normal)]);
+        press(&mut scr, "/");
+        for c in ["f", "o"] {
+            press(&mut scr, c);
+        }
+        assert_eq!(scr.query, "fo");
+        scr.key(&KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert_eq!(scr.query, "", "ctrl+u clears the line");
+        press(&mut scr, "x");
+        press(&mut scr, "enter");
+        assert_eq!(scr.query, "x");
+        assert_eq!(
+            press(&mut scr, "esc"),
+            Outcome::Query(s("")),
+            "the first esc clears"
+        );
+        assert_eq!(press(&mut scr, "esc"), Outcome::Close, "the second closes");
+        let mut preset = hako(vec![plugin("a.ranma", "", Role::Normal)]);
+        preset.query = s("panic");
+        assert_eq!(
+            press(&mut preset, "esc"),
+            Outcome::Close,
+            "a plugin's query is not cleared"
+        );
+    }
+
+    /// Kept over a reload: keys wait for the new Lua, esc still closes, and
+    /// the new description takes over where the user was.
+    #[test]
+    fn a_kept_screen_waits_then_is_taken_over_where_the_user_was() {
+        let mut old = hako(vec![
+            group("g:a", "Updates", "1", None, Some(false)),
+            plugin("a.ranma", "↑ 1", Role::Accent),
+            plugin("b.ranma", "↑ 2", Role::Accent),
+        ]);
+        old.sel = Some(s("b.ranma"));
+        old.query = s("ranma");
+        old.typed = true;
+        old.folds.insert(s("g:a"), true);
+        old.adopting = true;
+        assert_eq!(press(&mut old, "u"), Outcome::Stay, "keys wait");
+        assert_eq!(press(&mut old, "esc"), Outcome::Close);
+        let mut new = hako(vec![
+            group("g:a", "Updates", "1", None, Some(false)),
+            plugin("a.ranma", "✓ +1", Role::Normal),
+            plugin("b.ranma", "✓ +2", Role::Normal),
+        ]);
+        new.status = Some((s("✓ 2 done"), Role::Normal));
+        old.adopt(new);
+        assert!(!old.adopting);
+        assert_eq!(old.sel.as_deref(), Some("b.ranma"));
+        assert_eq!(old.query, "ranma");
+        assert!(old.typed);
+        assert_eq!(old.folds.get("g:a"), Some(&true));
+        assert_eq!(old.status, Some((s("✓ 2 done"), Role::Normal)));
+        assert!(matches!(
+            old.selected().and_then(|r| r.value.clone()),
+            Some(Value::Text(t, _)) if t == "✓ +2"
+        ));
     }
 }

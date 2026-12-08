@@ -258,6 +258,8 @@ fn head(t: &str, n: u32) -> Block {
         text: s(t),
         tag: None,
         count: Some(n.to_string()),
+        row: None,
+        fold: None,
     }
 }
 
@@ -1026,6 +1028,8 @@ fn log_view() -> Screen {
         text: s(name),
         tag: Some(s(tag)),
         count: Some(n.to_string()),
+        row: None,
+        fold: None,
     };
     let mut scr = list("history");
     scr.push(Back {

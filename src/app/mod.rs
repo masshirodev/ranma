@@ -81,6 +81,8 @@ pub use upgrade::check_handover;
 const FRAME: Duration = Duration::from_micros(8_333);
 /// Editors save in several steps (write, rename, chmod); one reload for all of them.
 const RELOAD_DEBOUNCE: Duration = Duration::from_millis(150);
+/// The longest `ranma.hold_reload` holds before ranma lets go of it.
+const RELOAD_HOLD_MAX: Duration = Duration::from_secs(10 * 60);
 /// How often, at most, the workspaces module reads which program each pane runs.
 const PROGRAMS_EVERY: Duration = Duration::from_millis(500);
 /// How long a bar message stays. It was until the next key in WM mode, so an
@@ -356,6 +358,11 @@ pub struct App {
     /// Bumped on config reload so results of the old config's execs are dropped.
     module_generation: u64,
     reload_at: Option<Instant>,
+    /// Plugins holding back the reloads a file change sets off
+    /// (`ranma.hold_reload`), by name, and since when.
+    pub(super) reload_holds: std::collections::HashMap<String, Instant>,
+    /// A reload came while held: it goes when the last hold is released.
+    pub(super) reload_waiting: bool,
     /// What a reload loads, in place of the config directory: a test's
     /// config, so a reload under test never reads the user's files.
     #[cfg(test)]
@@ -657,6 +664,8 @@ impl App {
             module_running: HashSet::new(),
             module_generation: 0,
             reload_at: None,
+            reload_holds: Default::default(),
+            reload_waiting: false,
             #[cfg(test)]
             reload_with: None,
             picker: None,
@@ -3886,6 +3895,48 @@ impl App {
         self.reload_for(self.config.profile.clone(), false);
     }
 
+    /// `ranma.hold_reload(name)`: the reloads a file change sets off wait
+    /// until `release_reload(name)`, and come as one. A reload asked for
+    /// (the action, a key) still goes at once.
+    pub(super) fn hold_reload(&mut self, name: String) {
+        self.reload_holds.insert(name, Instant::now());
+    }
+
+    pub(super) fn release_reload(&mut self, name: &str) {
+        self.reload_holds.remove(name);
+    }
+
+    /// Whether a hold stands. One older than `RELOAD_HOLD_MAX` is let go
+    /// with a word in the log: a plugin that forgot its release must not
+    /// keep a config edit from ever loading.
+    fn reload_held(&mut self, now: Instant) -> bool {
+        let stale: Vec<String> = self
+            .reload_holds
+            .iter()
+            .filter(|(_, at)| now.duration_since(**at) >= RELOAD_HOLD_MAX)
+            .map(|(n, _)| n.clone())
+            .collect();
+        for n in stale {
+            crate::journal::warn(format!(
+                "reload: `{n}` held reloads for {} minutes without releasing them; letting go",
+                RELOAD_HOLD_MAX.as_secs() / 60
+            ));
+            self.reload_holds.remove(&n);
+        }
+        !self.reload_holds.is_empty()
+    }
+
+    /// When the oldest hold runs out, while a reload waits on it.
+    fn reload_hold_expiry(&self) -> Option<Instant> {
+        if !self.reload_waiting {
+            return None;
+        }
+        self.reload_holds
+            .values()
+            .min()
+            .map(|at| *at + RELOAD_HOLD_MAX)
+    }
+
     /// Load the configuration again, for `profile` (its setup runs in the
     /// load), and put it in use. `switching` is a profile switch that had to
     /// reload, which says so: what a reload drops (plugin screens, timers,
@@ -3954,10 +4005,14 @@ impl App {
         self.modules_shown.clear();
         // A plugin's screen holds functions of the Lua that just went:
         // it closes, without an on_close nobody is left to hear. The
-        // plugin, loaded again, opens it again if it wants it open.
-        self.plugin_screen = None;
-        self.stashed_screen = None;
+        // plugin, loaded again, opens it again if it wants it open. One
+        // opened with `keep` stays drawn, waiting for the new Lua to take
+        // it back (see `screen`).
+        self.keep_screens_over_reload();
         self.pending_screen = None;
+        // A hold on reloads was the old Lua's.
+        self.reload_holds.clear();
+        self.reload_waiting = false;
         // The new theme's colours are its own; the outer's go over
         // them again, if the setting still asks for them.
         self.own_colors = None;
@@ -4061,6 +4116,7 @@ impl App {
             },
             panes: self.panes.len(),
             client: self.client_facts(),
+            kept_screen: self.kept_screen_name(),
         }
     }
 
@@ -4186,6 +4242,8 @@ impl App {
                         config::Op::ScreenClose(id) => self.screen_close(id),
                         config::Op::Copy(text) => self.set_host_clipboard(&text, "lua", None),
                         config::Op::OpenHere(path) => self.open_here(path),
+                        config::Op::HoldReload(name) => self.hold_reload(name),
+                        config::Op::ReleaseReload(name) => self.release_reload(&name),
                         config::Op::DownloadHere(path) => self.download_here(path),
                         config::Op::RefreshModule(name) => {
                             if self.config.modules.contains_key(&name) {
@@ -4812,6 +4870,7 @@ impl App {
             .copied()
             .chain(self.piece_due.values().copied())
             .chain(self.reload_at)
+            .chain(self.reload_hold_expiry())
             .chain(self.programs_due)
             .chain(self.snapshot_due)
             .chain(self.toasts.next_expiry())
@@ -5142,6 +5201,17 @@ impl App {
         }
         self.expire_status(now);
         if self.reload_at.is_some_and(|t| t <= now) {
+            // A plugin in the middle of something that changes its files
+            // holds the reloads they would set off: one goes at the release.
+            if self.reload_held(now) {
+                self.reload_at = None;
+                self.reload_waiting = true;
+            } else {
+                self.reload_config();
+            }
+        }
+        if self.reload_waiting && !self.reload_held(now) {
+            self.reload_waiting = false;
             self.reload_config();
         }
         let due: Vec<String> = self
@@ -6423,6 +6493,7 @@ fn drop_by_priority(
 
 #[cfg(test)]
 mod tests {
+    use super::screen::KEYS_WAIT_FOR_TESTS;
     use super::*;
     use crate::theme::BorderStyle;
 
@@ -9980,6 +10051,102 @@ mod tests {
 
     fn ran(a: &App) -> Vec<String> {
         a.config.lua.load("return ran").eval().unwrap()
+    }
+
+    const KEPT: &str = r#"
+        s = ranma.screen {
+          title = "hako", id = "hako", keep = true, filter = "names",
+          body = {
+            { "heading", "Installed", id = "g:i", fold = false, count = 2 },
+            { "row", id = "a", name = "a.ranma" },
+            { "row", id = "b", name = "b.ranma", keys = { { "u", "update", function() end } } },
+          },
+        }
+    "#;
+
+    /// A screen opened with `keep` stays over a reload, waiting, and the
+    /// new Lua takes it back where the user was; one without closes.
+    #[test]
+    fn a_kept_screen_outlives_the_reload_and_is_taken_back() {
+        use crossterm::event::KeyCode;
+        let mut a = app(None);
+        a.reload_with = Some(Box::new(|p| {
+            crate::config::load_from_as(None, None, None, p)
+        }));
+        lua(&mut a, KEPT);
+        key(&mut a, KeyCode::Down);
+        key(&mut a, KeyCode::Down);
+        assert_eq!(a.plugin_screen().unwrap().screen.sel.as_deref(), Some("b"));
+        a.reload_config();
+        let ps = a.plugin_screen().expect("kept");
+        assert!(ps.screen.adopting);
+        assert_eq!(ps.screen.status.as_ref().unwrap().0, "reloading");
+        assert_eq!(ps.screen.footer.as_deref(), Some(KEYS_WAIT_FOR_TESTS));
+        assert!(ps.hooks.row_keys.is_empty(), "the old Lua's functions went");
+        let kept: bool = a
+            .call_lua(|lua| lua.load(r#"return ranma.screen_kept("hako")"#).eval())
+            .unwrap();
+        assert!(kept);
+        typed(&mut a, "u");
+        assert!(a.plugin_screen().is_some(), "keys wait");
+        lua(&mut a, &KEPT.replace("a.ranma", "a.ranma ✓"));
+        let ps = a.plugin_screen().unwrap();
+        assert!(!ps.screen.adopting);
+        assert_eq!(ps.screen.sel.as_deref(), Some("b"), "where the user was");
+        assert!(
+            ps.hooks
+                .row_keys
+                .contains_key(&("b".to_string(), "u".to_string()))
+        );
+        let kept: bool = a
+            .call_lua(|lua| lua.load(r#"return ranma.screen_kept("hako")"#).eval())
+            .unwrap();
+        assert!(!kept, "taken back");
+        // Not taken back in time: it closes.
+        a.reload_config();
+        a.screen_timers(Instant::now() + Duration::from_secs(3));
+        assert!(a.plugin_screen().is_none());
+        // Without keep, a reload closes it at once.
+        lua(&mut a, AGENTS);
+        a.reload_config();
+        assert!(a.plugin_screen().is_none());
+    }
+
+    /// Reloads a file change sets off wait while a plugin holds them and
+    /// come as one at the release; one asked for goes at once.
+    #[test]
+    fn held_reloads_wait_for_the_release_and_come_as_one() {
+        let loads = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut a = app(None);
+        let n = loads.clone();
+        a.reload_with = Some(Box::new(move |p| {
+            n.set(n.get() + 1);
+            crate::config::load_from_as(None, None, None, p)
+        }));
+        lua(&mut a, r#"ranma.hold_reload("hako")"#);
+        let now = Instant::now();
+        for _ in 0..3 {
+            a.reload_at = Some(now);
+            a.run_timers(now);
+        }
+        assert_eq!(loads.get(), 0, "held");
+        assert!(a.reload_waiting);
+        lua(&mut a, r#"ranma.release_reload("hako")"#);
+        a.run_timers(now);
+        assert_eq!(loads.get(), 1, "one reload for the three");
+        assert!(!a.reload_waiting);
+        // A hold forgotten for too long is let go.
+        a.hold_reload("forgot".into());
+        a.reload_at = Some(now);
+        a.run_timers(now);
+        assert_eq!(loads.get(), 1);
+        a.run_timers(now + RELOAD_HOLD_MAX + Duration::from_secs(1));
+        assert_eq!(loads.get(), 2);
+        // A reload asked for does not wait, and clears the holds.
+        a.hold_reload("hako".into());
+        a.reload_config();
+        assert_eq!(loads.get(), 3);
+        assert!(a.reload_holds.is_empty());
     }
 
     #[test]

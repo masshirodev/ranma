@@ -115,6 +115,12 @@ pub struct Update {
     pub alts: Option<Vec<(String, String)>>,
     /// Select this row (by id).
     pub select: Option<String>,
+    /// The rule's line of status (`Some(None)` takes it away), and the keys
+    /// on its right.
+    pub rule: Option<Option<Vec<(String, Role)>>>,
+    pub rule_keys: Option<Vec<(String, String)>>,
+    /// Text in place of the keys (`Some(None)` brings the keys back).
+    pub footer: Option<Option<String>>,
     /// `s:ask`: a question (`Some(Some)`), or none (`Some(None)`).
     pub ask: Option<Option<Ask>>,
     /// `s:push`: a view over this one.
@@ -155,6 +161,7 @@ impl Update {
         }
         if let Some(q) = self.query {
             s.query = q;
+            s.typed = false;
         }
         if let Some(v) = self.status {
             s.status = v;
@@ -180,6 +187,15 @@ impl Update {
         }
         if let Some(id) = self.select {
             s.sel = Some(id);
+        }
+        if let Some(r) = self.rule {
+            s.rule = r;
+        }
+        if let Some(k) = self.rule_keys {
+            s.rule_keys = k;
+        }
+        if let Some(f) = self.footer {
+            s.footer = f;
         }
         if let Some(ask) = self.ask {
             hooks.ask_keys = self.hooks.ask_keys.clone();
@@ -460,6 +476,59 @@ fn value(lua: &Lua, v: Value, who: &str) -> mlua::Result<Option<V>> {
     }))
 }
 
+/// A row's (or a selectable heading's) `keys` into it and `hooks`. `kept`
+/// are keys ranma uses on it (an editable value's arrows, a fold's enter).
+fn row_keys(
+    lua: &Lua,
+    b: &Table,
+    row: &mut Row,
+    hooks: &mut Hooks,
+    kept: &[&str],
+    w: &str,
+) -> mlua::Result<()> {
+    let id = row.id.clone();
+    for d in key_list(lua, b.get("keys")?, w)? {
+        let k = d.key;
+        if kept.contains(&k.as_str()) {
+            let why = if k == "enter" && !kept.contains(&"left") {
+                "folds the heading"
+            } else {
+                "changes the row's value"
+            };
+            return Err(err(format!("{w}: `{k}` {why}; ranma keeps it")));
+        }
+        if let Some(f) = d.f {
+            hooks.row_keys.insert((id.clone(), k.clone()), f);
+        }
+        if let Some((ak, af)) = d.all {
+            if let Some(af) = af {
+                hooks.row_keys.insert((id.clone(), ak.clone()), af);
+            }
+            row.alts.push((k.clone(), ak));
+        }
+        row.keys.push((k, d.label));
+    }
+    Ok(())
+}
+
+/// A row's (or a selectable heading's) `detail`: text, facts, progress and
+/// logs, shown under the list while it is selected.
+fn row_detail(lua: &Lua, b: &Table, row: &mut Row, hooks: &mut Hooks, w: &str) -> mlua::Result<()> {
+    if let Some(d) = b.get::<Option<Table>>("detail")? {
+        row.detail = blocks(lua, d, hooks, &mut Vec::new(), w)?;
+        if row
+            .detail
+            .iter()
+            .any(|b| matches!(b, Block::Row(_) | Block::Heading { .. }))
+        {
+            return Err(err(format!(
+                "{w}: a row's detail holds text, facts, progress and logs, not rows or headings"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Blocks from Lua, collecting the rows' functions into `hooks`.
 fn blocks(
     lua: &Lua,
@@ -477,14 +546,47 @@ fn blocks(
         let w = format!("{who}: {kind} block");
         out.push(match kind.as_str() {
             "heading" => {
-                only(&b, &["tag", "count"], &w)?;
+                only(&b, &["tag", "count", "id", "fold", "keys", "detail", "group"], &w)?;
+                let text: String = b.get(2)?;
+                let fold: Option<bool> = b.get("fold")?;
+                let row = match b.get::<Option<String>>("id")? {
+                    None => {
+                        for f in ["fold", "keys", "detail", "group"] {
+                            if b.contains_key(f)? {
+                                return Err(err(format!(
+                                    "{w} `{text}`: `{f}` needs an `id`, which makes the heading one you can select"
+                                )));
+                            }
+                        }
+                        None
+                    }
+                    Some(id) => {
+                        if ids.contains(&id) {
+                            return Err(err(format!("{w}: two rows have the id `{id}`")));
+                        }
+                        ids.push(id.clone());
+                        let w = format!("{who}: heading `{id}`");
+                        let mut row = Row {
+                            name: text.clone(),
+                            group: b.get("group")?,
+                            ..Row::new(&id, "")
+                        };
+                        // enter folds a heading that folds: ranma keeps it.
+                        let kept: &[&str] = if fold.is_some() { &["enter"] } else { &[] };
+                        row_keys(lua, &b, &mut row, hooks, kept, &w)?;
+                        row_detail(lua, &b, &mut row, hooks, &w)?;
+                        Some(Box::new(row))
+                    }
+                };
                 Block::Heading {
-                    text: b.get(2)?,
+                    text,
                     tag: b.get("tag")?,
                     count: match b.get::<Value>("count")? {
                         Value::Nil => None,
                         v => Some(str_or_num(v, &w)?),
                     },
+                    row,
+                    fold,
                 }
             }
             "row" => {
@@ -516,34 +618,19 @@ fn blocks(
                     group: b.get("group")?,
                     ..Row::new(&id, "")
                 };
-                for d in key_list(lua, b.get("keys")?, &w)? {
-                    let k = d.key;
-                    if editable && ["left", "right", "h", "l", "enter"].contains(&k.as_str()) {
-                        return Err(err(format!("{w}: `{k}` changes the row's value; ranma keeps it")));
-                    }
-                    if let Some(f) = d.f {
-                        hooks.row_keys.insert((id.clone(), k.clone()), f);
-                    }
-                    if let Some((ak, af)) = d.all {
-                        if let Some(af) = af {
-                            hooks.row_keys.insert((id.clone(), ak.clone()), af);
-                        }
-                        row.alts.push((k.clone(), ak));
-                    }
-                    row.keys.push((k, d.label));
-                }
+                let kept: &[&str] = if editable {
+                    &["left", "right", "h", "l", "enter"]
+                } else {
+                    &[]
+                };
+                row_keys(lua, &b, &mut row, hooks, kept, &w)?;
                 if let Some(f) = b.get::<Option<Function>>("on_change")? {
                     hooks.on_change.insert(id.clone(), key(lua, f)?);
                 }
                 if let Some(f) = b.get::<Option<Function>>("on_edit")? {
                     hooks.on_edit.insert(id.clone(), key(lua, f)?);
                 }
-                if let Some(d) = b.get::<Option<Table>>("detail")? {
-                    row.detail = blocks(lua, d, hooks, &mut Vec::new(), &w)?;
-                    if row.detail.iter().any(|b| matches!(b, Block::Row(_) | Block::Heading { .. })) {
-                        return Err(err(format!("{w}: a row's detail holds text, facts, progress and logs, not rows or headings")));
-                    }
-                }
+                row_detail(lua, &b, &mut row, hooks, &w)?;
                 Block::Row(row)
             }
             "text" => {
@@ -632,6 +719,45 @@ fn blocks(
     Ok(out)
 }
 
+/// The rule's line: text, or segments `{ text, role }` (a segment may be
+/// plain text).
+fn rule_segs(v: Value, who: &str) -> mlua::Result<Vec<(String, Role)>> {
+    match v {
+        Value::String(s) => Ok(vec![(s.to_str()?.to_string(), Role::Normal)]),
+        Value::Table(t) => {
+            let mut out = Vec::new();
+            for seg in t.sequence_values::<Value>() {
+                out.push(match seg? {
+                    Value::String(s) => (s.to_str()?.to_string(), Role::Normal),
+                    Value::Table(seg) => (str_or_num(seg.get(1)?, who)?, role(seg.get(2)?, who)?),
+                    other => {
+                        return Err(err(format!(
+                            "{who}: a rule segment is text or {{ text, role }}, not {}",
+                            other.type_name()
+                        )));
+                    }
+                });
+            }
+            Ok(out)
+        }
+        other => Err(err(format!(
+            "{who}: `rule` is text, a list of {{ text, role }}, or false, not {}",
+            other.type_name()
+        ))),
+    }
+}
+
+/// The keys named on the rule's right: `{ { "c/C", "cancel" } }`. Only
+/// named: what they do is the screen's or a row's keys.
+fn rule_keys(t: Table, who: &str) -> mlua::Result<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    for k in t.sequence_values::<Table>() {
+        let k = k.map_err(|_| err(format!("{who}: a rule key is {{ key, label }}")))?;
+        out.push((k.get(1)?, k.get::<Option<String>>(2)?.unwrap_or_default()));
+    }
+    Ok(out)
+}
+
 fn status(t: Option<Table>, who: &str) -> mlua::Result<Option<(String, Role)>> {
     match t {
         None => Ok(None),
@@ -639,9 +765,28 @@ fn status(t: Option<Table>, who: &str) -> mlua::Result<Option<(String, Role)>> {
     }
 }
 
-const SPEC_FIELDS: [&str; 16] = [
-    "title", "chip", "filter", "detail", "status", "subtitle", "count", "keys", "card", "options",
-    "body", "empty", "on_query", "on_close", "group", "query",
+const SPEC_FIELDS: [&str; 21] = [
+    "title",
+    "chip",
+    "filter",
+    "detail",
+    "status",
+    "subtitle",
+    "count",
+    "keys",
+    "card",
+    "options",
+    "body",
+    "empty",
+    "on_query",
+    "on_close",
+    "group",
+    "query",
+    "id",
+    "keep",
+    "rule",
+    "rule_keys",
+    "footer",
 ];
 
 /// Read `ranma.screen`'s table.
@@ -686,7 +831,26 @@ fn read_spec(lua: &Lua, t: &Table) -> mlua::Result<(Screen, Hooks)> {
         Some(b) => blocks(lua, b, &mut hooks, &mut Vec::new(), &who)?,
         None => Vec::new(),
     };
+    let name: Option<String> = t.get("id")?;
+    let keep = t.get::<Option<bool>>("keep")?.unwrap_or(false);
+    if keep && name.is_none() {
+        return Err(err(format!(
+            "{who}: `keep` needs an `id`: the new Lua takes the screen back by it"
+        )));
+    }
+    let rule = match t.get::<Value>("rule")? {
+        Value::Nil | Value::Boolean(false) => None,
+        v => Some(rule_segs(v, &who)?),
+    };
     let screen = Screen {
+        name,
+        keep,
+        rule,
+        rule_keys: match t.get::<Option<Table>>("rule_keys")? {
+            Some(k) => rule_keys(k, &who)?,
+            None => Vec::new(),
+        },
+        footer: t.get("footer")?,
         title,
         chip,
         options: t.get::<Option<bool>>("options")?.unwrap_or(false),
@@ -739,8 +903,20 @@ impl UserData for Handle {
             only(
                 &t,
                 &[
-                    "title", "query", "status", "subtitle", "count", "body", "keys", "card",
-                    "on_query", "on_close", "select",
+                    "title",
+                    "query",
+                    "status",
+                    "subtitle",
+                    "count",
+                    "body",
+                    "keys",
+                    "card",
+                    "on_query",
+                    "on_close",
+                    "select",
+                    "rule",
+                    "rule_keys",
+                    "footer",
                 ],
                 &who,
             )?;
@@ -779,6 +955,20 @@ impl UserData for Handle {
                 up.alts = Some(alts);
             }
             up.select = t.get("select")?;
+            if t.contains_key("rule")? {
+                up.rule = Some(match t.get::<Value>("rule")? {
+                    Value::Nil | Value::Boolean(false) => None,
+                    v => Some(rule_segs(v, &who)?),
+                });
+            }
+            if let Some(k) = t.get::<Option<Table>>("rule_keys")? {
+                up.rule_keys = Some(rule_keys(k, &who)?);
+            }
+            if cleared("footer")? {
+                up.footer = Some(None);
+            } else if t.contains_key("footer")? {
+                up.footer = Some(t.get("footer")?);
+            }
             if t.contains_key("card")? {
                 up.card = Some(card(t.get("card")?, &who)?);
             }
@@ -890,6 +1080,16 @@ impl UserData for Handle {
 }
 
 pub fn install(lua: &Lua, ranma: &Table) -> mlua::Result<()> {
+    // Whether a screen opened with this `id` and `keep` is waiting, kept over
+    // the reload that loaded this Lua, for `ranma.screen` to take it back.
+    ranma.set(
+        "screen_kept",
+        lua.create_function(|lua, id: String| {
+            Ok(lua
+                .app_data_ref::<Runtime>()
+                .is_some_and(|rt| rt.state.kept_screen.as_deref() == Some(id.as_str())))
+        })?,
+    )?;
     ranma.set(
         "screen",
         lua.create_function(|lua, t: Table| {
@@ -1139,5 +1339,155 @@ mod tests {
                 .to_string()
                 .contains("not at config load")
         );
+    }
+
+    /// A heading with an `id` can be selected, carries keys and a detail,
+    /// and folds with `fold`; enter is ranma's on one that folds.
+    #[test]
+    fn a_heading_can_be_selected_and_fold() {
+        let ops = open(
+            r#"
+            ranma.screen {
+              title = "hako", id = "hako", keep = true,
+              rule = { { "4 running", "accent" }, " · ", { "1 queued" } },
+              rule_keys = { { "c/C", "cancel" } },
+              footer = "a word",
+              body = {
+                { "heading", "Installed", id = "g:installed", fold = true, count = 31,
+                  tag = "rest fine", keys = { { "u", "update these", function() end } },
+                  detail = { { "text", "31 plugins" } } },
+                { "row", id = "a" },
+              },
+            }
+            "#,
+        )
+        .unwrap();
+        let Op::Screen(spec) = &ops[0] else {
+            panic!("{ops:?}")
+        };
+        let s = &spec.screen;
+        assert_eq!((s.name.as_deref(), s.keep), (Some("hako"), true));
+        assert_eq!(
+            s.rule.as_deref(),
+            Some(
+                &[
+                    ("4 running".to_string(), Role::Accent),
+                    (" · ".to_string(), Role::Normal),
+                    ("1 queued".to_string(), Role::Normal),
+                ][..]
+            )
+        );
+        assert_eq!(s.rule_keys, vec![("c/C".to_string(), "cancel".to_string())]);
+        assert_eq!(s.footer.as_deref(), Some("a word"));
+        let Block::Heading { row, fold, .. } = &s.body[0] else {
+            panic!()
+        };
+        let row = row.as_ref().expect("selectable");
+        assert_eq!(
+            (row.id.as_str(), row.name.as_str(), *fold),
+            ("g:installed", "Installed", Some(true))
+        );
+        assert_eq!(row.detail.len(), 1);
+        assert!(
+            spec.hooks
+                .row_keys
+                .contains_key(&("g:installed".to_string(), "u".to_string()))
+        );
+    }
+
+    #[test]
+    fn headings_rules_and_keep_are_read_strictly() {
+        for (src, says) in [
+            (
+                r#"ranma.screen { title = "t", body = { { "heading", "H", fold = true } } }"#,
+                "needs an `id`",
+            ),
+            (
+                r#"ranma.screen { title = "t", body = { { "heading", "H", keys = {} } } }"#,
+                "needs an `id`",
+            ),
+            (
+                r#"ranma.screen { title = "t", body = { { "heading", "H", id = "h", fold = false,
+                     keys = { { "enter", "x", function() end } } } } }"#,
+                "folds the heading",
+            ),
+            (
+                r#"ranma.screen { title = "t", body = { { "heading", "H", id = "x" }, { "row", id = "x" } } }"#,
+                "two rows have the id",
+            ),
+            (
+                r#"ranma.screen { title = "t", keep = true }"#,
+                "`keep` needs an `id`",
+            ),
+            (
+                r#"ranma.screen { title = "t", rule = 3 }"#,
+                "`rule` is text",
+            ),
+            (
+                r#"ranma.screen { title = "t", rule = { true } }"#,
+                "a rule segment",
+            ),
+        ] {
+            let e = open(src).unwrap_err().to_string();
+            assert!(e.contains(says), "{src}: {e}");
+        }
+    }
+
+    #[test]
+    fn set_changes_the_rule_and_the_footer_and_false_takes_them_away() {
+        let ops = open(
+            r#"
+            local s = ranma.screen { title = "t" }
+            s:set { rule = "5 done", rule_keys = { { "c", "cancel" } }, footer = "wait" }
+            s:set { rule = false, footer = false }
+            "#,
+        )
+        .unwrap();
+        let ups: Vec<&Update> = ops
+            .iter()
+            .filter_map(|o| match o {
+                Op::ScreenSet(_, u) => Some(u.as_ref()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ups[0].rule,
+            Some(Some(vec![("5 done".to_string(), Role::Normal)]))
+        );
+        assert_eq!(ups[0].rule_keys.as_ref().map(Vec::len), Some(1));
+        assert_eq!(ups[0].footer, Some(Some("wait".to_string())));
+        assert_eq!(
+            (ups[1].rule.clone(), ups[1].footer.clone()),
+            (Some(None), Some(None))
+        );
+        let mut scr = Screen::default();
+        let (mut h, mut b) = (Hooks::default(), None);
+        ups[0].clone().apply(&mut scr, &mut h, &mut b);
+        assert_eq!(scr.footer.as_deref(), Some("wait"));
+        ups[1].clone().apply(&mut scr, &mut h, &mut b);
+        assert_eq!((scr.rule.clone(), scr.footer.clone()), (None, None));
+    }
+
+    /// `ranma.screen_kept(id)` answers from the snapshot made before the
+    /// call: true only for the id of a screen kept over the reload.
+    #[test]
+    fn screen_kept_answers_for_the_kept_id_only() {
+        let cfg = load_from(None, None, None).unwrap();
+        let mut rt = Runtime::default();
+        rt.state.kept_screen = Some("hako".into());
+        cfg.lua.set_app_data(rt);
+        let (yes, no): (bool, bool) = cfg
+            .lua
+            .load(r#"return ranma.screen_kept("hako"), ranma.screen_kept("other")"#)
+            .eval()
+            .unwrap();
+        assert!(yes && !no);
+        cfg.lua.remove_app_data::<Runtime>();
+        let at_load: bool = cfg
+            .lua
+            .load(r#"return ranma.screen_kept("hako")"#)
+            .eval()
+            .unwrap();
+        assert!(!at_load, "at config load nothing is kept");
     }
 }

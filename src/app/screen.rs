@@ -24,11 +24,14 @@ use crate::screen::{Outcome, Screen};
 pub struct PluginScreen {
     pub id: u64,
     pub screen: Screen,
-    hooks: Hooks,
+    pub(super) hooks: Hooks,
     /// The callbacks of the view a `push` covered, for `esc` back.
     back_hooks: Option<Hooks>,
     /// When the plugin's `on_query` is next due (typing is debounced).
     query_due: Option<Instant>,
+    /// Kept over a reload: closed at this moment unless the new Lua has
+    /// taken it back by then.
+    adopt_until: Option<Instant>,
 }
 
 /// Where an input event goes while the slot is open.
@@ -46,6 +49,14 @@ pub(super) enum Route {
 const SCREEN_FRAME: Duration = Duration::from_millis(100);
 /// `on_query` runs this long after the last key typed into the filter.
 const QUERY_PAUSE: Duration = Duration::from_millis(150);
+/// How long a screen kept over a reload waits for the new Lua to take it
+/// back before it closes as an unkept one would.
+const ADOPT_WITHIN: Duration = Duration::from_secs(2);
+/// What a kept screen says while it waits.
+const RELOADING: &str = "reloading";
+const KEYS_WAIT: &str = "Keys wait a moment for the reload.";
+#[cfg(test)]
+pub(super) const KEYS_WAIT_FOR_TESTS: &str = KEYS_WAIT;
 
 impl App {
     pub fn plugin_screen(&self) -> Option<&PluginScreen> {
@@ -129,9 +140,81 @@ impl App {
         }
     }
 
+    /// A reload: a screen opened with `keep` stays drawn as it is, without
+    /// the functions of the Lua that went, until the new Lua calls
+    /// `ranma.screen` with its `id`; any other closes, as it always has.
+    pub(super) fn keep_screens_over_reload(&mut self) {
+        let until = Instant::now() + ADOPT_WITHIN;
+        for slot in [&mut self.plugin_screen, &mut self.stashed_screen] {
+            let Some(ps) = slot.as_mut() else {
+                continue;
+            };
+            if !ps.screen.keep {
+                *slot = None;
+                continue;
+            }
+            // A pushed view's functions went too: back to the list.
+            ps.screen.pop();
+            ps.screen.ask = None;
+            ps.screen.help = false;
+            ps.screen.adopting = true;
+            ps.screen.status = Some((RELOADING.into(), crate::screen::Role::Dim));
+            ps.screen.footer = Some(KEYS_WAIT.into());
+            ps.hooks = Hooks::default();
+            ps.back_hooks = None;
+            ps.query_due = None;
+            ps.adopt_until = Some(until);
+        }
+        self.dirty = true;
+    }
+
+    /// The `id` of a screen kept over a reload and not taken back yet.
+    pub(super) fn kept_screen_name(&self) -> Option<String> {
+        [&self.plugin_screen, &self.stashed_screen]
+            .into_iter()
+            .flatten()
+            .find(|ps| ps.screen.adopting)
+            .and_then(|ps| ps.screen.name.clone())
+    }
+
+    /// `ranma.screen` with the `id` of the screen already open (or under
+    /// settings): the new description takes it over where the user is,
+    /// instead of opening again. Returns the spec when no screen has that id.
+    fn adopt_screen(&mut self, spec: ScreenSpec) -> Option<ScreenSpec> {
+        let Some(name) = spec.screen.name.clone() else {
+            return Some(spec);
+        };
+        let Some(ps) = [self.plugin_screen.as_mut(), self.stashed_screen.as_mut()]
+            .into_iter()
+            .flatten()
+            .find(|ps| ps.screen.name.as_deref() == Some(name.as_str()))
+        else {
+            return Some(spec);
+        };
+        let mut screen = spec.screen;
+        if screen.options && screen.group.is_none() {
+            screen.group = Some(screen.title.clone());
+        }
+        ps.id = spec.id;
+        ps.screen.adopt(screen);
+        ps.hooks = spec.hooks;
+        ps.back_hooks = None;
+        ps.adopt_until = None;
+        // A plugin that answers the filter itself hears the query it is
+        // taking over, so what it draws matches what the line says.
+        ps.query_due = (ps.screen.filter == crate::screen::Filter::Plugin
+            && !ps.screen.query.is_empty())
+        .then(Instant::now);
+        self.dirty = true;
+        None
+    }
+
     /// `ranma.screen`: into the slot. Settings with unsaved edits asks first,
     /// and the screen opens once it is answered.
     pub(super) fn open_plugin_screen(&mut self, spec: ScreenSpec) {
+        let Some(spec) = self.adopt_screen(spec) else {
+            return;
+        };
         if let Some(st) = self.settings.as_mut() {
             if !st.panel.unsaved().is_empty() {
                 // The question needs an answer from the keyboard.
@@ -157,6 +240,7 @@ impl App {
             hooks: spec.hooks,
             back_hooks: None,
             query_due: None,
+            adopt_until: None,
         });
         self.picker = None;
         self.dirty = true;
@@ -232,6 +316,18 @@ impl App {
             self.screen_redraw_due = None;
             self.dirty = true;
         }
+        // Kept over a reload and never taken back (the plugin is gone, or
+        // failed to load): it closes now, as an unkept one did at once.
+        for slot in [&mut self.plugin_screen, &mut self.stashed_screen] {
+            if slot
+                .as_ref()
+                .and_then(|p| p.adopt_until)
+                .is_some_and(|t| t <= now)
+            {
+                *slot = None;
+                self.dirty = true;
+            }
+        }
         let due = self
             .plugin_screen
             .as_ref()
@@ -253,6 +349,12 @@ impl App {
             .and_then(|p| p.query_due)
             .into_iter()
             .chain(self.screen_redraw_due)
+            .chain(
+                [&self.plugin_screen, &self.stashed_screen]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|p| p.adopt_until),
+            )
             .min()
     }
 
