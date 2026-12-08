@@ -36,6 +36,12 @@ commit log has the detail.
 
 ### Changed
 
+- `open_here` and `download_here` from inside another ranma, when the ranma
+  at the keyboard is too old, now name that machine ("the ranma on the
+  machine you are typing at") and say to attach again after upgrading it,
+  since its version is read when a terminal attaches. "The ranma around
+  this one" read as the far machine.
+
 - In a plugin screen's filter, `ctrl+u` clears the line, and `esc` clears a
   filter the user typed before it closes the screen (the edge says
   `esc clear`). A query the plugin opened the screen with is not cleared.

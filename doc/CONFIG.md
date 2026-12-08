@@ -1338,6 +1338,13 @@ it in its ctrl+right-click list as "download to this desktop".
 - The same limits as opening: 50 MB, 30 seconds. A middle ranma in a chain
   keeps its copy under `$TMPDIR/ranma-open-UID/` only to pass it on; only
   the one at the keyboard writes into Downloads.
+- **Both ends need a build that has it.** The ranma at the keyboard says
+  which requests it takes when a terminal attaches to the one inside, and
+  that one remembers it for as long as the terminal stays attached. So after
+  upgrading the ranma at the keyboard, attach again (leave the ssh session
+  and come back, or detach and run `ranma`); until then the inner one still
+  says the ranma on the machine you are typing at is too old. The same goes
+  for `open_here`.
 - Called in the outermost ranma, the file is already on this machine, and
   it is copied into Downloads all the same.
 - The ranma around must speak nested protocol 4 or newer; with an older one

@@ -80,7 +80,7 @@ impl App {
         } else {
             self.toast(
                 format!(
-                    "{}: the ranma around this one is too old to {what}; upgrade it",
+                    "{}: the ranma on the machine you are typing at is too old to {what}; upgrade that one, then attach here again, since its version is read when a terminal attaches",
                     verb(want)
                 ),
                 Level::Urgent,
