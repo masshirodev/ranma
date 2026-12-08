@@ -1128,8 +1128,13 @@ mod tests {
         drop(guard);
         assert!(!path.exists());
         assert!(send_to(&path, "panes\n").is_err(), "nobody listens");
-        // One nobody answers on is left from a crash, and is replaced.
-        drop(UnixListener::bind(&path).unwrap());
+        // One nobody answers on is left from a crash, and is replaced. Left by
+        // a socket that never listens: a listening one, however soon closed,
+        // can be copied into a process another test forks in that moment
+        // (a pane's shell), which holds it open until it execs, so a connect
+        // reaches it and the file reads as a live ranma. macOS forks slowly
+        // enough to lose that race (card c513).
+        drop(std::os::unix::net::UnixDatagram::bind(&path).unwrap());
         assert!(path.exists());
         let (tx3, rx3) = std::sync::mpsc::channel();
         let again = listen_at(tx3, path.clone()).unwrap();
