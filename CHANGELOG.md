@@ -13,6 +13,8 @@ commit log has the detail.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-08
+
 ### Added
 
 - Plugin screens that outlive a reload: `ranma.screen { id = "…", keep =
@@ -33,18 +35,6 @@ commit log has the detail.
 - A screen's `rule` and `rule_keys` (a line of status and named keys in the
   rule above the keys) and `footer` (a sentence in the keys' place)
   (`ranma.has("screen.rule")`, `ranma.has("screen.footer")`).
-
-### Changed
-
-- `open_here` and `download_here` from inside another ranma, when the ranma
-  at the keyboard is too old, now name that machine ("the ranma on the
-  machine you are typing at") and say to attach again after upgrading it,
-  since its version is read when a terminal attaches. "The ranma around
-  this one" read as the far machine.
-
-- In a plugin screen's filter, `ctrl+u` clears the line, and `esc` clears a
-  filter the user typed before it closes the screen (the edge says
-  `esc clear`). A query the plugin opened the screen with is not cleared.
 
 - `ranma.download_here(path)` (`ranma.has("download_here")`): a file of the
   machine a ranma runs on, copied into the Downloads folder of the machine at
@@ -72,6 +62,16 @@ commit log has the detail.
   name.
 
 ### Changed
+
+- `open_here` and `download_here` from inside another ranma, when the ranma
+  at the keyboard is too old, now name that machine ("the ranma on the
+  machine you are typing at") and say to attach again after upgrading it,
+  since its version is read when a terminal attaches. "The ranma around
+  this one" read as the far machine.
+
+- In a plugin screen's filter, `ctrl+u` clears the line, and `esc` clears a
+  filter the user typed before it closes the screen (the edge says
+  `esc clear`). A query the plugin opened the screen with is not cleared.
 
 - The restore offer's `Enter` (and `y`) now restores and runs each pane's
   command; `w` restores with them waiting on their prompts, as `Enter` did.
@@ -721,7 +721,8 @@ manager; TOML themes; upgrading a running server in place; ranma inside ranma
 over SSH; copy mode, hints, images, and the tmux shim. README.md is the tour
 and doc/CONFIG.md the reference.
 
-[Unreleased]: https://github.com/masshirodev/ranma/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/masshirodev/ranma/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/masshirodev/ranma/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/masshirodev/ranma/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/masshirodev/ranma/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/masshirodev/ranma/compare/v0.2.4...v0.3.0
