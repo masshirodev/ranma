@@ -587,6 +587,12 @@ pub struct App {
     frameless_was: Option<PaneId>,
     /// Where `save_layout` writes and `load_layout` reads (see `layouts`).
     layouts_dir: Option<std::path::PathBuf>,
+    /// The config directory the keyboard reads and writes: the themes the
+    /// picker and the settings panel list, and the `settings.toml` they and
+    /// `export_settings` write. `config::config_dir()` at start; tests point
+    /// it at a directory of their own, or `None`, so they never touch the
+    /// user's (card c488).
+    config_dir: Option<std::path::PathBuf>,
     /// This server's snapshot of itself (see `snapshots`); `None` standalone.
     snapshots: Option<snapshots::Snapshots>,
     snapshot_due: Option<Instant>,
@@ -707,6 +713,7 @@ impl App {
             placement_shapes: HashMap::new(),
             placement_state: HashMap::new(),
             layouts_dir: crate::layouts::dir(),
+            config_dir: config::config_dir(),
             snapshots: None,
             snapshot_due: None,
             restore_offer: None,
@@ -6579,8 +6586,10 @@ mod tests {
         let config = crate::config::load_from(None, None, user).unwrap();
         let (tx, _rx) = std::sync::mpsc::channel();
         let mut a = App::new(config, tx, 80, 24);
-        // Never the user's saved layouts: a test would count them, or write there.
+        // Never the user's saved layouts or config directory: a test would
+        // count them, or write there.
         a.layouts_dir = None;
+        a.config_dir = None;
         a
     }
 
@@ -9245,6 +9254,7 @@ mod tests {
             let (tx, rx) = std::sync::mpsc::channel();
             let mut a = App::new(config, tx, 100, 20);
             a.layouts_dir = None;
+            a.config_dir = None;
             a.run_action("exec sleep 5".parse().unwrap());
             let id = a.focused().unwrap();
             pump(&mut a, &rx, |a| a.panes.contains_key(&id));

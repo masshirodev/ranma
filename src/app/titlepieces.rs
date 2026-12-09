@@ -796,6 +796,7 @@ mod tests {
         let (tx, _rx) = std::sync::mpsc::channel();
         let mut a = App::new(config, tx, 60, 12);
         a.layouts_dir = None;
+        a.config_dir = None;
         a
     }
 

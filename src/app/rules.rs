@@ -275,6 +275,7 @@ mod tests {
         let (tx, _rx) = std::sync::mpsc::channel();
         let mut a = App::new(config, tx, 80, 24);
         a.layouts_dir = None;
+        a.config_dir = None;
         for id in [1, 2] {
             let ws = a.workspaces.get_mut(&1).unwrap();
             ws.tree.insert(id, None, None, Placement::Dwindle);

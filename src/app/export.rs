@@ -28,7 +28,7 @@ pub(crate) struct PendingExport {
 impl App {
     /// The action: in the config directory there is.
     pub(super) fn export_settings(&mut self, mode: Option<Mode>) {
-        let Some(dir) = config::config_dir() else {
+        let Some(dir) = self.config_dir.clone() else {
             self.status = Some("export_settings: no config directory".into());
             return;
         };
@@ -351,6 +351,7 @@ mod tests {
         let (tx, _rx) = std::sync::mpsc::channel();
         let mut a = App::new(config, tx, 80, 24);
         a.layouts_dir = None;
+        a.config_dir = Some(dir.0.clone());
         a
     }
 

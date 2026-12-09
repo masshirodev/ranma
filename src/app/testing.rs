@@ -17,6 +17,7 @@ pub(super) fn app(user: Option<&str>) -> (App, Receiver<AppEvent>) {
     let (tx, events) = std::sync::mpsc::channel();
     let mut a = App::new(config, tx, 80, 24);
     a.layouts_dir = None;
+    a.config_dir = None;
     (a, events)
 }
 

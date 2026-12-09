@@ -75,7 +75,7 @@ impl App {
         let mut panel = Panel::new(
             entries,
             self.palette(),
-            crate::theme::names(config::config_dir().as_deref()),
+            crate::theme::names(self.config_dir.as_deref()),
         );
         panel.scope = scope.map(|(_, back)| (all, back));
         self.slot_keys = true;
@@ -249,7 +249,7 @@ impl App {
                 _ => {}
             }
         }
-        let dirs = crate::theme::theme_dirs(config::config_dir().as_deref());
+        let dirs = crate::theme::theme_dirs(self.config_dir.as_deref());
         let (new_theme, _) =
             crate::theme::load_over_unset(&settings.theme, &dirs, Some(&theme), &unset_theme)
                 .map_err(|e| format!("{e:#}"))?;
@@ -288,7 +288,7 @@ impl App {
     /// which reads them back the way a start does; until it does, they are
     /// already in force, since they were applied as they were made.
     fn save_settings(&mut self, close: bool) {
-        let Some(dir) = config::config_dir() else {
+        let Some(dir) = self.config_dir.clone() else {
             self.settings_error("no config directory to save settings.toml in");
             return;
         };

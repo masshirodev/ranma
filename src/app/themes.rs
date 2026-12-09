@@ -19,14 +19,14 @@ impl App {
     /// A theme as the configuration builds it: the named file, with
     /// `settings.toml`'s `[theme]` over it.
     fn theme_over(&self, name: &str) -> anyhow::Result<Theme> {
-        let dirs = crate::theme::theme_dirs(config::config_dir().as_deref());
+        let dirs = crate::theme::theme_dirs(self.config_dir.as_deref());
         let overlay = self.config.values.borrow().layers.panel_theme.clone();
         Ok(crate::theme::load_over(name, &dirs, Some(&overlay))?.0)
     }
 
     pub(super) fn open_theme_picker(&mut self) {
         let current = self.config.settings.theme.clone();
-        let items = crate::theme::names(config::config_dir().as_deref())
+        let items = crate::theme::names(self.config_dir.as_deref())
             .into_iter()
             .map(|name| {
                 // A theme that would not load says why, and is not shown. One
@@ -106,7 +106,7 @@ impl App {
         };
         self.show_theme(theme);
         self.config.settings.theme = name.clone();
-        let Some(dir) = config::config_dir() else {
+        let Some(dir) = self.config_dir.clone() else {
             self.status = Some("no config directory to save settings.toml in".into());
             return;
         };
@@ -172,6 +172,223 @@ fn first_line(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::missing_detail;
+    use crate::app::App;
+    use std::path::{Path, PathBuf};
+
+    /// An app whose config directory is a test's own, holding `files`
+    /// (path, text): never the user's, which these tests would write to.
+    fn app_in(tag: &str, files: &[(&str, &str)], src: &str) -> (App, PathBuf) {
+        let dir = crate::scratch::dir(&format!("themes-{tag}"));
+        for (path, text) in files {
+            let p = dir.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        (
+            app_from(
+                crate::config::load_from(None, None, Some(src)).unwrap(),
+                Some(&dir),
+            ),
+            dir,
+        )
+    }
+
+    fn app_from(config: crate::config::Config, dir: Option<&Path>) -> App {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut a = App::new(config, tx, 80, 24);
+        a.layouts_dir = None;
+        a.config_dir = dir.map(Path::to_path_buf);
+        a
+    }
+
+    const SUMI: (&str, &str) = ("themes/sumi.toml", "[colors]\ntoast_bg = \"#123456\"\n");
+    const BROKEN: (&str, &str) = ("themes/broken.toml", "inherits = \"nowhere\"\n");
+
+    fn rows(a: &App) -> Vec<(String, String, bool)> {
+        a.picker
+            .as_ref()
+            .unwrap()
+            .visible()
+            .iter()
+            .map(|it| (it.label.clone(), it.detail.clone(), it.current))
+            .collect()
+    }
+
+    fn select(a: &mut App, name: &str) {
+        let p = a.picker.as_mut().unwrap();
+        p.selected = p.visible().iter().position(|it| it.label == name).unwrap();
+    }
+
+    fn saved(dir: &Path) -> toml::Table {
+        crate::config::read_settings_file(&dir.join(crate::config::SETTINGS_FILE))
+            .unwrap()
+            .set
+    }
+
+    #[test]
+    fn the_picker_lists_the_themes_in_its_config_directory() {
+        let (mut a, _dir) = app_in("list", &[SUMI, BROKEN], "");
+        a.open_theme_picker();
+        let listed = rows(&a);
+        let labels: Vec<&str> = listed.iter().map(|r| r.0.as_str()).collect();
+        assert_eq!(labels, ["default", "broken", "sumi"]);
+        assert!(
+            listed[0].2 && !listed[2].2,
+            "the theme in use is marked: {listed:?}"
+        );
+        assert!(
+            listed[1].1.starts_with("✗ ") && listed[1].1.contains("nowhere"),
+            "{listed:?}"
+        );
+        assert_eq!(
+            listed[2].1, "",
+            "sumi loads and lacks no role the bar names"
+        );
+
+        let mut a = app_from(crate::config::load_from(None, None, None).unwrap(), None);
+        a.open_theme_picker();
+        assert_eq!(
+            rows(&a).iter().map(|r| r.0.clone()).collect::<Vec<_>>(),
+            ["default"],
+            "no config directory: the built-in only"
+        );
+    }
+
+    #[test]
+    fn moving_onto_a_theme_shows_it_and_closing_puts_the_old_one_back() {
+        let (mut a, _dir) = app_in("preview", &[SUMI], "");
+        let before = a.config.theme.clone();
+        a.open_theme_picker();
+        select(&mut a, "sumi");
+        a.preview_theme();
+        assert_eq!(
+            a.config.theme,
+            a.theme_over("sumi").unwrap(),
+            "shown as it is reached"
+        );
+        assert_ne!(a.config.theme, before);
+        a.picker = None;
+        a.end_theme_preview();
+        assert_eq!(a.config.theme, before, "put back");
+        assert_eq!(a.config.settings.theme, "default");
+        assert!(
+            !_dir.join(crate::config::SETTINGS_FILE).exists(),
+            "nothing written"
+        );
+    }
+
+    #[test]
+    fn choosing_a_theme_writes_it_to_settings_toml_in_the_config_directory() {
+        let src = r#"
+            seen = {}
+            ranma.on("option_change", function(e)
+              seen[#seen + 1] = e.key .. "=" .. tostring(e.value) .. "<" .. tostring(e.previous)
+                .. (e.saved and " saved" or "")
+            end)
+        "#;
+        let settings = ("settings.toml", "[set]\nmouse = \"hover\"\n");
+        let (mut a, dir) = app_in("choose", &[SUMI, settings], src);
+        a.open_theme_picker();
+        a.choose_theme("sumi".into());
+        assert_eq!(a.config.settings.theme, "sumi");
+        assert_eq!(a.config.theme, a.theme_over("sumi").unwrap());
+        let set = saved(&dir);
+        assert_eq!(set.get("theme").and_then(|v| v.as_str()), Some("sumi"));
+        assert_eq!(
+            set.get("mouse").and_then(|v| v.as_str()),
+            Some("hover"),
+            "what the file held is kept"
+        );
+        assert_eq!(
+            a.config.values.borrow().layers.panel_set,
+            set,
+            "and in force"
+        );
+        assert!(a.theme_preview.is_none());
+        let t: mlua::Table = a.config.lua.globals().get("seen").unwrap();
+        let seen: Vec<String> = t.sequence_values::<String>().map(|v| v.unwrap()).collect();
+        assert_eq!(seen, ["theme=sumi<default saved"]);
+
+        // A config directory not made yet is made.
+        let dir = crate::scratch::dir("themes-fresh").join("ranma");
+        let mut a = app_from(
+            crate::config::load_from(None, None, None).unwrap(),
+            Some(&dir),
+        );
+        a.choose_theme("default".into());
+        assert_eq!(
+            saved(&dir).get("theme").and_then(|v| v.as_str()),
+            Some("default")
+        );
+    }
+
+    #[test]
+    fn a_theme_that_does_not_load_or_cannot_be_saved_says_why() {
+        let (mut a, dir) = app_in("fail", &[SUMI, BROKEN], "");
+        let before = a.config.theme.clone();
+        a.choose_theme("broken".into());
+        assert!(
+            a.status
+                .as_deref()
+                .is_some_and(|s| s.starts_with("theme broken: ")),
+            "{:?}",
+            a.status
+        );
+        assert_eq!(
+            (&a.config.theme, a.config.settings.theme.as_str()),
+            (&before, "default")
+        );
+        assert!(
+            !dir.join(crate::config::SETTINGS_FILE).exists(),
+            "nothing written"
+        );
+
+        std::fs::write(dir.join(crate::config::SETTINGS_FILE), "[nonsense]\n").unwrap();
+        a.choose_theme("sumi".into());
+        assert!(
+            a.status
+                .as_deref()
+                .is_some_and(|s| s.starts_with("saving the theme: ")),
+            "{:?}",
+            a.status
+        );
+        assert_eq!(a.config.settings.theme, "sumi", "shown, though not saved");
+
+        let mut a = app_from(crate::config::load_from(None, None, None).unwrap(), None);
+        a.choose_theme("default".into());
+        assert_eq!(
+            a.status.as_deref(),
+            Some("no config directory to save settings.toml in")
+        );
+    }
+
+    #[test]
+    fn a_theme_the_profile_in_use_overrides_is_saved_and_said_to_wait() {
+        let src = r#"ranma.profile("p", { theme = { base = "default" } })"#;
+        let dir = crate::scratch::dir("themes-profile");
+        std::fs::create_dir_all(dir.join("themes")).unwrap();
+        std::fs::write(dir.join(SUMI.0), SUMI.1).unwrap();
+        let mut cfg = crate::config::load_from_as(None, None, Some(src), Some("p")).unwrap();
+        cfg.use_profile(Some("p")).unwrap();
+        let mut a = app_from(cfg, Some(&dir));
+        a.choose_theme("sumi".into());
+        assert_eq!(
+            saved(&dir).get("theme").and_then(|v| v.as_str()),
+            Some("sumi")
+        );
+        let toasts: Vec<String> = a
+            .toast_layout()
+            .iter()
+            .map(|(t, _, _)| t.text.clone())
+            .collect();
+        assert!(
+            toasts.contains(
+                &"profile p sets theme to default; sumi is saved but won't take while p is in use"
+                    .to_string()
+            ),
+            "{toasts:?}"
+        );
+    }
 
     #[test]
     fn a_theme_lacking_roles_says_so_on_its_row() {
