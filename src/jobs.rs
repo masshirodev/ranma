@@ -554,7 +554,7 @@ fn read_capped(mut r: impl Read) -> String {
 
 /// Read lines and hand them over in batches: whatever arrived within
 /// [`LINE_BATCH`] of the first line of a batch goes in one.
-fn forward_lines(r: impl Read + Send + 'static, mut send: impl FnMut(Vec<String>)) {
+fn forward_lines(r: impl Read + Send + 'static, send: impl FnMut(Vec<String>)) {
     let (ltx, lrx) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
         for line in std::io::BufReader::new(r).lines() {
@@ -564,11 +564,22 @@ fn forward_lines(r: impl Read + Send + 'static, mut send: impl FnMut(Vec<String>
             }
         }
     });
-    while let Ok(first) = lrx.recv() {
+    batch_lines(&lrx, LINE_BATCH, send);
+}
+
+/// The batching half of `forward_lines`, apart from the pipe so a test can
+/// say when each line arrives: a batch starts at the first line and takes
+/// whatever else comes within `window`; the lines' end sends what is held.
+fn batch_lines(
+    lines: &std::sync::mpsc::Receiver<String>,
+    window: Duration,
+    mut send: impl FnMut(Vec<String>),
+) {
+    while let Ok(first) = lines.recv() {
         let mut batch = vec![first];
-        let until = Instant::now() + LINE_BATCH;
+        let until = Instant::now() + window;
         loop {
-            match lrx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            match lines.recv_timeout(until.saturating_duration_since(Instant::now())) {
                 Ok(l) => batch.push(l),
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => {
@@ -634,20 +645,58 @@ mod tests {
         );
     }
 
+    /// Every line of a real process, in order, and all of them before its
+    /// exit. Where the batches split is not asserted here: that hangs on
+    /// when the process writes and when the reader is scheduled, which a
+    /// busy box moves (card c518). `batches_*` below covers the split.
     #[test]
-    fn lines_arrive_in_batches_before_the_exit() {
+    fn lines_arrive_before_the_exit() {
         let (tx, rx) = channel();
         start(
             2,
-            spec(&["sh", "-c", "printf 'a\\nb\\n'; sleep 0.3; echo c"], true),
+            spec(&["sh", "-c", "printf 'a\\nb\\n'; sleep 0.1; echo c"], true),
             tx,
         )
         .unwrap();
         let ev = events(2, &rx);
-        assert_eq!(ev[0], JobEvent::Lines(vec!["a".into(), "b".into()]));
-        assert_eq!(ev[1], JobEvent::Lines(vec!["c".into()]));
-        let JobEvent::Exit(e) = &ev[2] else { panic!() };
+        let (exit, batches) = ev.split_last().unwrap();
+        let lines: Vec<String> = batches
+            .iter()
+            .flat_map(|b| match b {
+                JobEvent::Lines(l) => l.clone(),
+                other => panic!("not lines: {other:?}"),
+            })
+            .collect();
+        assert_eq!(lines, ["a", "b", "c"]);
+        let JobEvent::Exit(e) = exit else { panic!() };
         assert_eq!((e.code, e.stdout.as_deref()), (Some(0), None));
+    }
+
+    /// Lines already waiting go in one batch; a line sent only after that
+    /// batch went starts the next; the end sends what is held. The test
+    /// decides when each line arrives, so the window only decides how long
+    /// a batch waits before it goes, never what is in it.
+    #[test]
+    fn batches_hold_what_arrived_together_and_start_again_after() {
+        let (ltx, lrx) = std::sync::mpsc::channel::<String>();
+        let (btx, brx) = std::sync::mpsc::channel::<Vec<String>>();
+        ltx.send("a".into()).unwrap();
+        ltx.send("b".into()).unwrap();
+        let batcher = std::thread::spawn(move || {
+            batch_lines(&lrx, Duration::from_millis(50), |b| btx.send(b).unwrap())
+        });
+        assert_eq!(brx.recv().unwrap(), ["a", "b"]);
+        ltx.send("c".into()).unwrap();
+        assert_eq!(brx.recv().unwrap(), ["c"]);
+        // A batch still open when the lines end is sent, not dropped.
+        ltx.send("d".into()).unwrap();
+        ltx.send("e".into()).unwrap();
+        drop(ltx);
+        // Both are sent before the end, in one batch or two: what is
+        // asserted is that nothing is lost when the lines stop.
+        let rest: Vec<String> = brx.iter().flatten().collect();
+        assert_eq!(rest, ["d", "e"]);
+        batcher.join().unwrap();
     }
 
     #[test]

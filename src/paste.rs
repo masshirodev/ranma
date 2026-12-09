@@ -1059,10 +1059,19 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("ranma-paste-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        // The far side's TMPDIR is this test's own: in the shared one, every
+        // test process of the user writes the same `ranma-paste-UID/<hash>`
+        // (the content is fixed) and removes it after, so two suites at once
+        // (two worktrees) deleted each other's upload mid-read (card c518).
+        let far_tmp = dir.join("far");
+        std::fs::create_dir_all(&far_tmp).unwrap();
         let ssh = dir.join("fake-ssh");
         std::fs::write(
             &ssh,
-            "#!/bin/sh\nfor a; do last=$a; done\nexec sh -c \"$last\"\n",
+            format!(
+                "#!/bin/sh\nfor a; do last=$a; done\nTMPDIR={} exec sh -c \"$last\"\n",
+                typed(&[far_tmp.display().to_string()])
+            ),
         )
         .unwrap();
         std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1082,12 +1091,13 @@ mod tests {
             far[0].ends_with(&format!("/{}/build__1_.zip", hash_of(b"PK not really"))),
             "{typed}"
         );
-        assert!(far[0].contains("/ranma-paste-"), "{typed}");
+        assert!(
+            far.iter()
+                .all(|f| f.starts_with(&format!("{}/ranma-paste-", far_tmp.display()))),
+            "{typed}"
+        );
         assert_eq!(std::fs::read(far[0]).unwrap(), b"PK not really");
         assert_eq!(std::fs::read(far[1]).unwrap(), b"<p>hi</p>");
-        for f in far {
-            let _ = std::fs::remove_dir_all(Path::new(f).parent().unwrap());
-        }
 
         // A folder is refused before anything is sent.
         let job = Job {
