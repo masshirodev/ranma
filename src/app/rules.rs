@@ -8,7 +8,7 @@ use crate::config::Rule;
 use crate::layout::{PaneId, Placement};
 
 /// Whose badges a rule's are, beside plugins'.
-pub(super) const RULES_OWNER: &str = "rules";
+pub(super) const RULES_OWNER: &str = crate::config::RULES_BADGE_OWNER;
 
 impl App {
     /// `opening`: the pane is new, and `open_pane_with` has already floated

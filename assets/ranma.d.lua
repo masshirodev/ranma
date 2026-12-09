@@ -221,7 +221,7 @@ function ranma.bar(bar) end
 function ranma.module(name, def) end
 
 ---@class ranma.Titlebar
----@field left? (string|table)[] Piece names: built-ins (title, sync, badges, index, tabs, icon) or ranma.title_piece's; a table of names (with style = "role") is one pill.
+---@field left? (string|table)[] Piece names: built-ins (title, sync, badges, index, tabs, icon), badge:<owner> for one owner's badge, or ranma.title_piece's; a table of names (with style = "role") is one pill.
 ---@field center? (string|table)[]
 ---@field right? (string|table)[]
 
@@ -250,6 +250,12 @@ function ranma.hint_pattern(regex, opts) end
 ---@param name string
 ---@param def ranma.TitlePiece
 function ranma.title_piece(name, def) end
+
+---Declare a badge owner your plugin passes to pane:badge, while loading, so
+---a title row may place that badge by name: `badge:<owner>`. Declaring the
+---same owner twice is fine. `ranma.has("badge_owner")`.
+---@param owner string One word: `"ports"`, `"kizuna.mail"`.
+function ranma.badge_owner(owner) end
 
 ---@class ranma.Rule
 ---@field command? string Glob against an exec pane's command.

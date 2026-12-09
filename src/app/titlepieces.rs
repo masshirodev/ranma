@@ -355,7 +355,10 @@ impl App {
                 Some(i) => one(format!(" {i} "), Ink::Title, INDEX),
                 None => Item::default(),
             },
-            "badges" => self.badge_item(id, n),
+            "badges" => self.badge_item(id, n, None),
+            other if other.starts_with(crate::config::BADGE_PIECE) => {
+                self.badge_item(id, n, other.strip_prefix(crate::config::BADGE_PIECE))
+            }
             // The program's glyph, from [icons]; it stays with ⇉ as the
             // title gives way.
             "icon" => {
@@ -414,10 +417,22 @@ impl App {
     }
 
     /// The badges' ladder: their words go first, then calm badges one by
-    /// one (dim, normal, accent), then urgent ones.
-    fn badge_item(&self, id: PaneId, n: usize) -> Item {
+    /// one (dim, normal, accent), then urgent ones. `owner` is one owner's
+    /// badge (`badge:<owner>`); `None` is `badges`, every badge the title
+    /// row does not place by name.
+    fn badge_item(&self, id: PaneId, n: usize, owner: Option<&str>) -> Item {
         use crate::screen::Role;
-        let mut badges = self.badges_of(id);
+        let placed: Vec<&str> = self
+            .config
+            .titlebar
+            .iter()
+            .flat_map(|t| t.all())
+            .filter_map(|n| n.strip_prefix(crate::config::BADGE_PIECE))
+            .collect();
+        let mut badges = self.badges_of_where(id, |o| match owner {
+            Some(want) => o == want,
+            None => !placed.contains(&o),
+        });
         if badges.is_empty() {
             return Item::default();
         }
@@ -841,6 +856,35 @@ mod tests {
         assert_eq!(row_text(&a, 1, 10), " 1  ⇉   X");
         assert_eq!(row_text(&a, 1, 6), " ⇉  X");
         assert_eq!(row_text(&a, 1, 2), " ⇉");
+    }
+
+    #[test]
+    fn a_badge_placed_by_owner_leaves_the_others_to_badges() {
+        let mut a = app(r#"
+            ranma.badge_owner("ports")
+            ranma.badge_owner("git")
+            ranma.titlebar { left = { "badge:ports", "index" }, right = { "badges" } }
+        "#);
+        with_pane(&mut a, 1);
+        badge(&mut a, 1, "git", "±", "main", Role::Dim);
+        badge(&mut a, 1, "ports", "▸", ":3000", Role::Normal);
+        badge(&mut a, 1, "agent", "!", "waiting", Role::Urgent);
+        // ports on the left, alone; the rest, declared or not, at `badges`.
+        assert_eq!(
+            row_text(&a, 1, 40),
+            " ▸ :3000  1            ± main ! waiting"
+        );
+        // Unlisted, `badges` still holds every badge not placed by name.
+        let mut a = app(r#"
+            ranma.badge_owner("ports")
+            ranma.titlebar { right = { "badge:ports" } }
+        "#);
+        with_pane(&mut a, 1);
+        badge(&mut a, 1, "ports", "▸", ":3000", Role::Normal);
+        badge(&mut a, 1, "agent", "!", "waiting", Role::Urgent);
+        let row = row_text(&a, 1, 40);
+        assert!(row.starts_with(" ! waiting"), "{row}");
+        assert!(row.ends_with("▸ :3000"), "{row}");
     }
 
     #[test]

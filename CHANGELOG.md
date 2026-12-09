@@ -13,6 +13,24 @@ commit log has the detail.
 
 ## [Unreleased]
 
+### Added
+
+- Place one plugin's badge where you want it on the title row:
+  `ranma.titlebar { left = { "title", "badge:ports" }, right = { "badges" } }`.
+  `badges` then holds the badges not placed by name. A plugin declares the
+  owner it badges under with `ranma.badge_owner("ports")` while loading
+  (`ranma.has("badge_owner")`); naming an owner nobody declared is an error
+  at load that lists the ones declared. `rules`, `ranma.rule`'s badges, is
+  always declared.
+
+### Fixed
+
+- `label = "number"` on the workspaces module no longer empties
+  `{program}`, `{icon}` and `{cwd}` in `border.title_format` (and the
+  `[tabs]` formats and the `icon` piece). ranma stopped reading what runs in
+  each pane when workspaces did not need it, though the border did: a
+  `" {index}:{program}[ {cwd} {title} ]"` title read `1:`.
+
 ## [0.6.0] - 2026-12-08
 
 ### Added

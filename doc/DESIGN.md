@@ -2785,6 +2785,19 @@ where it changed something.
   listed, the badges come after `title`. If `sync` is not listed, the mark
   goes before it. A plugin's badge, or a warning that you are typing into
   several panes, must not vanish because a config left a name out.
+- **One owner's badge can be placed by name** (c516): `badge:<owner>`.
+  `badges` was one piece because badges came before `ranma.titlebar`, and
+  the titlebar wrapped "all badges after the title" whole; nothing argued
+  for keeping them together. `badges` now holds the badges not placed by
+  name, so the rule above still holds for a plugin installed later.
+  Owners are made up at run time (`pane:badge(owner, ...)`), and a config
+  is checked when it loads, before any badge is set, so a misspelled owner
+  could not be told from one whose plugin has not badged yet. A plugin
+  therefore declares its owners while loading (`ranma.badge_owner`), as it
+  declares its options, and a name nobody declared is an error listing
+  those that are. The piece is an owner, not each badge: what a plugin
+  badges under one owner (one badge per pane) is the plugin's, the way a
+  module's text is.
 - **A look is a theme plus `init.lua` lines, and a profile can carry
   both** (F11). The theme never names pieces, for the reason a theme
   cannot regroup the bar's modules. So `choose_theme` from a look with

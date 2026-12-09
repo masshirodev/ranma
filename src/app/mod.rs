@@ -946,10 +946,20 @@ impl App {
 
     /// A pane's badges, in the order their owners first set one.
     pub fn badges_of(&self, id: PaneId) -> Vec<crate::screen::Badge> {
+        self.badges_of_where(id, |_| true)
+    }
+
+    /// A pane's badges whose owner passes `keep`, in the owners' order.
+    pub fn badges_of_where(
+        &self,
+        id: PaneId,
+        keep: impl Fn(&str) -> bool,
+    ) -> Vec<crate::screen::Badge> {
         let Some(list) = self.badges.get(&id) else {
             return Vec::new();
         };
-        let mut out: Vec<&(String, crate::screen::Badge)> = list.iter().collect();
+        let mut out: Vec<&(String, crate::screen::Badge)> =
+            list.iter().filter(|(o, _)| keep(o)).collect();
         out.sort_by_key(|(o, _)| self.badge_owners.iter().position(|x| x == o));
         out.into_iter().map(|(_, b)| b.clone()).collect()
     }
@@ -4936,9 +4946,12 @@ impl App {
     /// it sets, so it cannot keep itself awake.
     fn note_programs(&mut self, now: Instant, follow_up: bool) {
         // Numbers only needs no program names, unless a rule matches on
-        // what runs in a pane.
+        // what runs in a pane or a border title shows its program or
+        // directory: those are read here too (c514).
         let rules = self.config.rules.iter().any(crate::config::Rule::is_late);
-        if (self.config.workspaces_numbers_only && !rules) || self.programs_due.is_some() {
+        let (program, cwd) = self.border_facts_wanted();
+        let needed = rules || program || cwd;
+        if (self.config.workspaces_numbers_only && !needed) || self.programs_due.is_some() {
             return;
         }
         match self.programs_read {
@@ -4950,6 +4963,30 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Whether a border title, a tab or a title piece shows a pane's program
+    /// and its directory: `(program, cwd)`. Only those are read for the
+    /// border, and their need keeps the reading going even where the
+    /// workspaces are labelled by number.
+    fn border_facts_wanted(&self) -> (bool, bool) {
+        // A pane's own title format can name them where the theme's does not.
+        let fmt = &self.config.theme.border.title_format;
+        let own = |v: &str| self.pane_looks.values().any(|(_, l)| l.uses(v));
+        let tabs = &self.config.theme.tabs;
+        // An icon is the program's: naming one reads the program.
+        let piece = self
+            .config
+            .titlebar
+            .as_ref()
+            .is_some_and(|t| t.all().any(|n| n == "icon"));
+        (
+            ["program", "icon"]
+                .iter()
+                .any(|v| fmt.uses(v) || own(v) || tabs.uses(v))
+                || piece,
+            fmt.uses("cwd") || own("cwd") || tabs.uses("cwd"),
+        )
     }
 
     fn read_programs(&mut self, now: Instant) {
@@ -4980,23 +5017,7 @@ impl App {
         // Rules on what runs in a pane, before the border facts: a rule's
         // style may give a pane a title that names its program.
         self.apply_late_rules();
-        // A pane's own title format can name them where the theme's does not.
-        let fmt = &self.config.theme.border.title_format;
-        let own = |v: &str| self.pane_looks.values().any(|(_, l)| l.uses(v));
-        let tabs = &self.config.theme.tabs;
-        // An icon is the program's: naming one reads the program.
-        let piece = self
-            .config
-            .titlebar
-            .as_ref()
-            .is_some_and(|t| t.all().any(|n| n == "icon"));
-        let (program, cwd) = (
-            ["program", "icon"]
-                .iter()
-                .any(|v| fmt.uses(v) || own(v) || tabs.uses(v))
-                || piece,
-            fmt.uses("cwd") || own("cwd") || tabs.uses("cwd"),
-        );
+        let (program, cwd) = self.border_facts_wanted();
         let facts: HashMap<PaneId, (Option<String>, Option<String>)> = if program || cwd {
             let home = dirs::home_dir();
             self.visible
@@ -9855,6 +9876,31 @@ mod tests {
         assert_eq!(a.programs_due, Some(k + PROGRAMS_EVERY));
         a.run_timers(k + PROGRAMS_EVERY);
         assert_eq!(a.programs_due, None);
+    }
+
+    /// Workspaces labelled by number need no program names, but a border
+    /// title that shows one still does (c514: `{index}:{program}[ {cwd} ]`
+    /// drew `1:`, its program never read).
+    #[test]
+    fn numbered_workspaces_still_read_what_a_border_title_shows() {
+        let mut a = app(Some("ranma.module('workspaces', { label = 'number' })"));
+        let t = Instant::now();
+        a.note_programs(t, false);
+        assert_eq!(
+            a.programs_read, None,
+            "nothing shows a program: idle stays idle"
+        );
+        for fmt in [" {index}:{program} ", " {cwd} ", " {icon} "] {
+            let mut a = app(Some("ranma.module('workspaces', { label = 'number' })"));
+            a.config.theme.border.title_format = crate::theme::Format::parse(fmt).unwrap();
+            a.note_programs(t, false);
+            assert_eq!(a.programs_read, Some(t), "{fmt}");
+        }
+        let mut a = app(Some(
+            "ranma.module('workspaces', { label = 'number' }) ranma.titlebar { left = { 'icon' } }",
+        ));
+        a.note_programs(t, false);
+        assert_eq!(a.programs_read, Some(t), "the icon piece");
     }
 
     fn title(a: &mut App) -> String {

@@ -846,6 +846,10 @@ impl ModuleNested {
 /// What a pane's title row may show without a `ranma.title_piece`
 /// (DESIGN.md, "Title bars a theme can build").
 pub const BUILTIN_PIECES: [&str; 6] = ["title", "sync", "badges", "index", "tabs", "icon"];
+/// A title piece naming one owner's badge: `badge:ports`.
+pub const BADGE_PIECE: &str = "badge:";
+/// The owner of the badges `ranma.rule` sets, declared by ranma itself.
+pub const RULES_BADGE_OWNER: &str = "rules";
 
 /// `ranma.titlebar`: the pieces a pane's title row shows, in order, on each
 /// side. Unset, the row is the theme's `title_format` at `title_align`.
@@ -1351,7 +1355,7 @@ fn copy_mode_opt(
 /// Parse `ranma.title_piece`'s definition, strictly.
 fn parse_title_piece(lua: &Lua, name: &str, opts: &Table) -> mlua::Result<TitlePieceDef> {
     let who = format!("ranma.title_piece(\"{name}\")");
-    if BUILTIN_PIECES.contains(&name) {
+    if BUILTIN_PIECES.contains(&name) || name.starts_with(BADGE_PIECE) {
         return Err(rt_err(format!(
             "{who}: `{name}` is built in; list it in ranma.titlebar as it is"
         )));
@@ -1807,6 +1811,9 @@ struct Builder {
     bar: BarLayout,
     titlebar: Option<TitleLayout>,
     title_pieces: HashMap<String, TitlePieceDef>,
+    /// Badge owners declared with `ranma.badge_owner`, which a title row
+    /// may place by name (`badge:<owner>`).
+    badge_owners: Vec<String>,
     copy_binds: HashMap<Chord, Bind>,
     hint_patterns: Vec<HintPattern>,
     modules: HashMap<String, ModuleDef>,
@@ -2783,6 +2790,7 @@ pub const CAPABILITIES: &[&str] = &[
     "action.keyboard",
     "action.toolbar_target",
     "action.unname_workspace",
+    "badge_owner",
     "border.gradient",
     "download_here",
     "hint_pattern",
@@ -3281,6 +3289,24 @@ fn install_api(
                 .ok_or_else(loading_only)?
                 .hint_patterns
                 .push(HintPattern { regex, action });
+            Ok(())
+        })?,
+    )?;
+
+    ranma.set(
+        "badge_owner",
+        lua.create_function(|lua, name: String| {
+            let who = format!("ranma.badge_owner(\"{name}\")");
+            if name.is_empty() || name.chars().any(char::is_whitespace) {
+                return Err(rt_err(format!(
+                    "{who}: an owner is one word, the name its plugin passes to pane:badge"
+                )));
+            }
+            let mut b = lua.app_data_mut::<Builder>().ok_or_else(loading_only)?;
+            // A plugin sourced again (a profile's setup) declares again: no error.
+            if !b.badge_owners.contains(&name) {
+                b.badge_owners.push(name);
+            }
             Ok(())
         })?,
     )?;
@@ -4715,7 +4741,18 @@ fn load_layers(
         }));
     for (who, names) in layouts {
         for (i, name) in names.iter().enumerate() {
-            if !BUILTIN_PIECES.contains(&name.as_str()) && !builder.title_pieces.contains_key(*name)
+            if let Some(owner) = name.strip_prefix(BADGE_PIECE) {
+                if owner != RULES_BADGE_OWNER && !builder.badge_owners.iter().any(|o| o == owner) {
+                    let known: Vec<&str> = std::iter::once(RULES_BADGE_OWNER)
+                        .chain(builder.badge_owners.iter().map(String::as_str))
+                        .collect();
+                    let known = format!("declared: {}", known.join(", "));
+                    anyhow::bail!(
+                        "{who}: `{name}` names a badge owner nobody declared ({known}; a plugin declares its own with ranma.badge_owner)"
+                    );
+                }
+            } else if !BUILTIN_PIECES.contains(&name.as_str())
+                && !builder.title_pieces.contains_key(*name)
             {
                 anyhow::bail!(
                     "{who}: unknown piece `{name}` (define it with ranma.title_piece, or use a built-in: {})",
@@ -5725,6 +5762,30 @@ mod tests {
         ] {
             assert_eq!(a.parse::<Action>().unwrap().to_string(), a);
         }
+    }
+
+    #[test]
+    fn a_badge_piece_names_a_declared_owner() {
+        let load = |src: &str| load_from(None, None, Some(src)).map_err(|e| format!("{e:#}"));
+        // Declared after the titlebar names it, as a plugin may be.
+        assert!(
+            load(r#"ranma.titlebar { left = { "badge:ports" } } ranma.badge_owner("ports")"#)
+                .is_ok()
+        );
+        // ranma.rule's badges are ranma's own, always declared.
+        assert!(load(r#"ranma.titlebar { left = { "badge:rules" } }"#).is_ok());
+        let err = load(r#"ranma.badge_owner("ports") ranma.titlebar { left = { "badge:prots" } }"#)
+            .unwrap_err();
+        assert!(
+            err.contains("badge:prots") && err.contains("rules, ports"),
+            "{err}"
+        );
+        let err = load(r#"ranma.badge_owner("a b")"#).unwrap_err();
+        assert!(err.contains("one word"), "{err}");
+        let err = load(r#"ranma.title_piece("badge:x", { text = "x" })"#).unwrap_err();
+        assert!(err.contains("built in"), "{err}");
+        // Declaring twice is a plugin sourced again, not a mistake.
+        assert!(load(r#"ranma.badge_owner("p") ranma.badge_owner("p")"#).is_ok());
     }
 
     #[test]

@@ -1150,7 +1150,8 @@ top = "   "
 | --- | --- |
 | `title` | the theme's `border.title_format` for the pane, so the theme keeps its say over the text |
 | `sync` | `⇉` while the pane takes synchronized input |
-| `badges` | the plugins' badges (`pane:badge`), each glyph and word in its role |
+| `badges` | the plugins' badges (`pane:badge`), each glyph and word in its role, but those placed by name with `badge:<owner>` |
+| `badge:<owner>` | one owner's badge, where you want it: `badge:ports`, `badge:kizuna`. See [One badge by name](#one-badge-by-name). |
 | `index` | the pane's place in its workspace, from 1 |
 | `icon` | its program's glyph from the theme's `[icons]`; it stays with `⇉` as a narrow pane gives way |
 | `tabs` | in a group, its tabs by the theme's `[tabs]` formats, caps and separator, the active one in the tab colours; a click on one shows its pane. Listed, a group has no tab row of its own: the row goes back to its panes, and `title` is not drawn in a grouped pane (its tabs name it). Outside a group, nothing. |
@@ -1159,6 +1160,31 @@ top = "   "
 goes before `title` and the badges after it (at the left side's end when
 `title` is not listed either). A warning that you are typing into several
 panes, or a plugin's mark, never vanishes because a name was left out.
+
+#### One badge by name
+
+`badges` holds every plugin's badge in one place. To put one plugin's badge
+somewhere else, name its owner, the name the plugin passes to `pane:badge`:
+
+```lua
+ranma.titlebar {
+  left = { "sync", "title", "badge:ports" },  -- the ports a pane serves, by its title
+  right = { "index", "badge:kizuna", "badges" },  -- the agent's profile, then the rest
+}
+```
+
+`badges` then holds the badges not placed by name, so a plugin you install
+later still shows without a change here. A `badge:<owner>` piece gives way
+as `badges` does (its word first, then the badge; urgent ones last) and goes
+in a pill like any piece: `{ "badge:ports", style = "sys" }`.
+
+The owner has to be declared, or the name is an error at load that lists
+the owners that are: a plugin declares its own with
+`ranma.badge_owner("ports")` while it loads (see [Pane
+handles](#pane-handles)), and `rules`, the badges of `ranma.rule`, is
+always declared. One plugin may own several: kizuna's identity badge is
+`kizuna` and its mail badge `kizuna.mail`. A badge a plugin sets under an
+owner it never declared still shows, at `badges`.
 
 #### A role the theme lacks
 
@@ -1805,7 +1831,7 @@ the order written, actions and pane methods together:
 | `:paste(text)` | Paste it, bracketed if the program asked for that. |
 | `:keys(chord, ...)` | Press keys, spelled as in binds: `p:keys("ctrl+c")`. |
 | `:scroll_to(line)` | Scroll so the line is on screen: a scrollback line lands mid-view. |
-| `:badge(owner, glyph, word, role)` | Your plugin's mark on the pane's border, after its title: `p:badge("agents", "?", "waiting", "urgent")`. `owner` is your plugin's name; one badge per owner per pane, replaced by the next call, taken off with no glyph (`p:badge("agents")`). The glyph (one or two characters) carries the meaning without colour; the word (12 at most) goes first on a narrow pane; then the title is cut, calm badges go (dim, normal, accent), the title goes, and urgent badges last. Badges keep the order their owners first set one, and are cleared on a reload. |
+| `:badge(owner, glyph, word, role)` | Your plugin's mark on the pane's border, after its title: `p:badge("agents", "?", "waiting", "urgent")`. `owner` is your plugin's name; one badge per owner per pane, replaced by the next call, taken off with no glyph (`p:badge("agents")`). The glyph (one or two characters) carries the meaning without colour; the word (12 at most) goes first on a narrow pane; then the title is cut, calm badges go (dim, normal, accent), the title goes, and urgent badges last. Badges keep the order their owners first set one, and are cleared on a reload. Declare `owner` while loading with `ranma.badge_owner(owner)`, so a title row can place your badge by name (`badge:<owner>`, see [One badge by name](#one-badge-by-name)); `ranma.has("badge_owner")`. |
 | `:style(looks)` | The pane's own looks over the theme, kept until it closes (over a reload and an upgrade, not a restored snapshot): `p:style { border_active = "#f38ba8", active_bg = "#200000" }`. Keys, all optional and strict: `border_active`, `border_inactive`, `border_floating` and their `_gradient` lists, `gradient_angle`, `border_style` and `floating_style` (not `none`: whether panes have borders is the layout's), `border_chars`, `title`, `title_align`, `title_format`, `indicator`, `title_style` and `title_active_style` (attribute lists), `active_bg`, `inactive_bg`, `floating_bg`, `dim_unfocused`, the title row's `title_bg_active`, `title_bg_inactive`, `title_bg_floating`, `title_fg_active`, `title_fg_inactive`, `title_fg_floating`, `title_corner_left` and `title_corner_right`, and `palette = { color1 = "#…", … }`. Not `edges`, which shape every pane's inner area. A later call replaces the keys it names and keeps the rest (a rule's `style` included); `p:style()` clears them all. |
 | `:copy_mode(line, col)` | Focus it and enter copy mode with the cursor there, scrolled into view. |
 
@@ -2846,6 +2872,7 @@ the spelling against this table:
 | `action.keyboard` | the `keyboard` action, which opens a phone's keyboard |
 | `action.toolbar_target` | the `toolbar_target` action, and toolbar buttons that follow the focus into a ranma inside |
 | `action.unname_workspace` | the `unname_workspace` action |
+| `badge_owner` | `ranma.badge_owner`, and `badge:<owner>` pieces in `ranma.titlebar` |
 | `border.gradient` | `colors.border_*_gradient` and `border.gradient_angle` |
 | `download_here` | `ranma.download_here`, which downloads a file of this machine into the Downloads folder of the machine at the keyboard |
 | `hold_reload` | `ranma.hold_reload` and `ranma.release_reload` |

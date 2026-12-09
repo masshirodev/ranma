@@ -1665,7 +1665,10 @@ the theme's \fBborder.title_format\fR for the pane, so the theme keeps its say o
 \fB⇉\fR while the pane takes synchronized input
 .TP
 \fBbadges\fR
-the plugins' badges (\fBpane:badge\fR), each glyph and word in its role
+the plugins' badges (\fBpane:badge\fR), each glyph and word in its role, but those placed by name with \fBbadge:<owner>\fR
+.TP
+\fBbadge:<owner>\fR
+one owner's badge, where you want it: \fBbadge:ports\fR, \fBbadge:kizuna\fR. See One badge by name\fR.
 .TP
 \fBindex\fR
 the pane's place in its workspace, from 1
@@ -1680,6 +1683,32 @@ in a group, its tabs by the theme's \fB[tabs]\fR formats, caps and separator, th
 goes before \fBtitle\fR and the badges after it (at the left side's end when
 \fBtitle\fR is not listed either). A warning that you are typing into several
 panes, or a plugin's mark, never vanishes because a name was left out.
+.SS "One badge by name"
+.PP
+\fBbadges\fR holds every plugin's badge in one place. To put one plugin's badge
+somewhere else, name its owner, the name the plugin passes to \fBpane:badge\fR:
+.PP
+.RS 4
+.nf
+ranma.titlebar {
+  left = { "sync", "title", "badge:ports" },  \-\- the ports a pane serves, by its title
+  right = { "index", "badge:kizuna", "badges" },  \-\- the agent's profile, then the rest
+}
+.fi
+.RE
+.PP
+\fBbadges\fR then holds the badges not placed by name, so a plugin you install
+later still shows without a change here. A \fBbadge:<owner>\fR piece gives way
+as \fBbadges\fR does (its word first, then the badge; urgent ones last) and goes
+in a pill like any piece: \fB{ "badge:ports", style = "sys" }\fR.
+.PP
+The owner has to be declared, or the name is an error at load that lists
+the owners that are: a plugin declares its own with
+\fBranma.badge_owner("ports")\fR while it loads (see Pane
+handles\fR), and \fBrules\fR, the badges of \fBranma.rule\fR, is
+always declared. One plugin may own several: kizuna's identity badge is
+\fBkizuna\fR and its mail badge \fBkizuna.mail\fR. A badge a plugin sets under an
+owner it never declared still shows, at \fBbadges\fR.
 .SS "A role the theme lacks"
 .PP
 A \fBstyle\fR, \fBhover_style\fR or group \fBstyle\fR names a role, and a role is a
@@ -2495,7 +2524,7 @@ Press keys, spelled as in binds: \fBp:keys("ctrl+c")\fR.
 Scroll so the line is on screen: a scrollback line lands mid\-view.
 .TP
 \fB:badge(owner, glyph, word, role)\fR
-Your plugin's mark on the pane's border, after its title: \fBp:badge("agents", "?", "waiting", "urgent")\fR. \fBowner\fR is your plugin's name; one badge per owner per pane, replaced by the next call, taken off with no glyph (\fBp:badge("agents")\fR). The glyph (one or two characters) carries the meaning without colour; the word (12 at most) goes first on a narrow pane; then the title is cut, calm badges go (dim, normal, accent), the title goes, and urgent badges last. Badges keep the order their owners first set one, and are cleared on a reload.
+Your plugin's mark on the pane's border, after its title: \fBp:badge("agents", "?", "waiting", "urgent")\fR. \fBowner\fR is your plugin's name; one badge per owner per pane, replaced by the next call, taken off with no glyph (\fBp:badge("agents")\fR). The glyph (one or two characters) carries the meaning without colour; the word (12 at most) goes first on a narrow pane; then the title is cut, calm badges go (dim, normal, accent), the title goes, and urgent badges last. Badges keep the order their owners first set one, and are cleared on a reload. Declare \fBowner\fR while loading with \fBranma.badge_owner(owner)\fR, so a title row can place your badge by name (\fBbadge:<owner>\fR, see One badge by name\fR); \fBranma.has("badge_owner")\fR.
 .TP
 \fB:style(looks)\fR
 The pane's own looks over the theme, kept until it closes (over a reload and an upgrade, not a restored snapshot): \fBp:style { border_active = "#f38ba8", active_bg = "#200000" }\fR. Keys, all optional and strict: \fBborder_active\fR, \fBborder_inactive\fR, \fBborder_floating\fR and their \fB_gradient\fR lists, \fBgradient_angle\fR, \fBborder_style\fR and \fBfloating_style\fR (not \fBnone\fR: whether panes have borders is the layout's), \fBborder_chars\fR, \fBtitle\fR, \fBtitle_align\fR, \fBtitle_format\fR, \fBindicator\fR, \fBtitle_style\fR and \fBtitle_active_style\fR (attribute lists), \fBactive_bg\fR, \fBinactive_bg\fR, \fBfloating_bg\fR, \fBdim_unfocused\fR, the title row's \fBtitle_bg_active\fR, \fBtitle_bg_inactive\fR, \fBtitle_bg_floating\fR, \fBtitle_fg_active\fR, \fBtitle_fg_inactive\fR, \fBtitle_fg_floating\fR, \fBtitle_corner_left\fR and \fBtitle_corner_right\fR, and \fBpalette = { color1 = "#…", … }\fR. Not \fBedges\fR, which shape every pane's inner area. A later call replaces the keys it names and keeps the rest (a rule's \fBstyle\fR included); \fBp:style()\fR clears them all.
@@ -3691,6 +3720,9 @@ the \fBtoolbar_target\fR action, and toolbar buttons that follow the focus into 
 .TP
 \fBaction.unname_workspace\fR
 the \fBunname_workspace\fR action
+.TP
+\fBbadge_owner\fR
+\fBranma.badge_owner\fR, and \fBbadge:<owner>\fR pieces in \fBranma.titlebar\fR
 .TP
 \fBborder.gradient\fR
 \fBcolors.border_*_gradient\fR and \fBborder.gradient_angle\fR
