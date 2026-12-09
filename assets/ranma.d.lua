@@ -202,10 +202,11 @@ function ranma.on(event, fn) end
 function ranma.bar(bar) end
 
 ---@class ranma.Module
----@field render? fun(): (string|{ text: string, style?: "normal"|"dim"|"accent"|"urgent" }|nil)
+---@field render? fun(): (string|{ text: string, style?: "normal"|"dim"|"accent"|"urgent" }|table<string, string|number>|nil) With fields, a table of them.
 ---@field on_click? fun() Called when the module is clicked.
 ---@field exec? string A shell command; its first line is the text.
----@field format? string For exec: %s is the output line.
+---@field fields? string[] For render: the names of the values it returns, shown through format. render then returns a table of them (plus style).
+---@field format? string For exec: %s is the output line. For render with fields: the default text, a format naming them ("↓ {down}  ↑ {up}"). With neither render nor exec, replaces the format of a module defined elsewhere.
 ---@field interval? number Seconds between runs (required for exec).
 ---@field timeout? number For exec: seconds a run may take before it is killed (5 by default).
 ---@field nested? "follow"|"own"|"hide" Whose value it shows while the focus is in a ranma inside this one.

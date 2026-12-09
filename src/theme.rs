@@ -793,7 +793,7 @@ impl Format {
     }
 
     /// Every placeholder must be one of `known`; `key` names it in the error.
-    fn check(&self, key: &str, known: &[&str]) -> Result<(), String> {
+    pub(crate) fn check(&self, key: &str, known: &[&str]) -> Result<(), String> {
         match self.vars().into_iter().find(|v| !known.contains(v)) {
             Some(v) => Err(format!(
                 "{key}: unknown placeholder `{{{v}}}` (expected {})",

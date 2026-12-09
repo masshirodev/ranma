@@ -2785,6 +2785,21 @@ where it changed something.
   listed, the badges come after `title`. If `sync` is not listed, the mark
   goes before it. A plugin's badge, or a warning that you are typing into
   several panes, must not vanish because a config left a name out.
+- **A module's text is a format of fields its plugin names** (c515). The
+  owner wants everything customizable, text included: bar-extras' net drew
+  `↓ 1.2M  ↑ 40K` with two spaces the only way to change was to edit the
+  plugin. A plugin's `ranma.module` declares `fields` and a default
+  `format`, its `render` returns the values, and a user's `ranma.module`
+  with neither render nor exec replaces the format (and the other display
+  options), checked at the end of the load so either call may come first.
+  The unit is the module, not an id on every fragment of its text: each
+  field a user can name is a promise the plugin keeps, and a few per module
+  keep the promises few, where ids on every fragment would freeze each
+  plugin's internals. A render that returns a key it did not declare is an
+  error on the bar, strict as config is. Prose (toasts, help lines, screen
+  sentences) is left out: that is translation, a strings table per plugin,
+  and needs a design of its own. Title pieces do not take fields yet; they
+  could the same way.
 - **One owner's badge can be placed by name** (c516): `badge:<owner>`.
   `badges` was one piece because badges came before `ranma.titlebar`, and
   the titlebar wrapped "all badges after the title" whole; nothing argued

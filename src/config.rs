@@ -760,8 +760,13 @@ pub fn modules<S: AsRef<str>>(names: &[S]) -> Vec<TitleEntry> {
 
 #[derive(Debug, Clone)]
 pub enum ModuleKind {
-    /// A Lua function returning a string or `{ text = ..., style = ... }`.
-    Lua(Rc<RegistryKey>),
+    /// A Lua function returning a string or `{ text = ..., style = ... }`;
+    /// with `fields`, a table of those fields, shown through a format the
+    /// user may replace (card c515).
+    Lua {
+        render: Rc<RegistryKey>,
+        fields: Option<ModuleFields>,
+    },
     /// A shell command; its first line of output is the text.
     Exec {
         command: String,
@@ -774,6 +779,25 @@ pub enum ModuleKind {
     Cpu { format: Option<String> },
     /// Memory in use, from /proc/meminfo. `%s` is `24.1G`.
     Mem { format: Option<String> },
+}
+
+/// A module's named values and the format that shows them: a plugin's
+/// default, or the user's `ranma.module(name, { format = ... })`.
+#[derive(Debug, Clone)]
+pub struct ModuleFields {
+    pub names: Vec<String>,
+    pub format: theme::Format,
+}
+
+impl ModuleFields {
+    /// `fmt` read as this module's format: every placeholder one of its
+    /// fields.
+    fn format(&self, who: &str, fmt: &str) -> Result<theme::Format, String> {
+        let f = theme::Format::parse(fmt).map_err(|e| format!("{who}: format {e}"))?;
+        let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        f.check(&format!("{who}: format"), &names)?;
+        Ok(f)
+    }
 }
 
 impl ModuleKind {
@@ -1820,6 +1844,12 @@ struct Builder {
     module_styles: HashMap<String, String>,
     module_hover_styles: HashMap<String, String>,
     module_fits: HashMap<String, ModuleFit>,
+    /// `ranma.module(name, { format = ... })` over a module defined
+    /// elsewhere, applied once the whole load is done (c515).
+    module_formats: HashMap<String, String>,
+    /// Modules a config set options on without defining them: each must be
+    /// defined by the end of the load.
+    module_options_only: Vec<String>,
     workspaces_shown: u8,
     workspaces_numbers_only: bool,
     separator_text: Option<String>,
@@ -2792,6 +2822,7 @@ pub const CAPABILITIES: &[&str] = &[
     "action.unname_workspace",
     "badge_owner",
     "border.gradient",
+    "module.fields",
     "download_here",
     "hint_pattern",
     "hold_reload",
@@ -3663,15 +3694,30 @@ fn install_api(
                 .iter()
                 .find(|k| {
                     ![
-                        "render", "exec", "format", "interval", "on_click", "nested", "style",
-                        "timeout",
+                        "render", "exec", "format", "fields", "interval", "on_click", "nested",
+                        "style", "timeout", "priority", "min_width", "max_width",
                     ]
                     .contains(&k.as_str())
                 })
             {
                 return Err(rt_err(format!(
-                    "ranma.module(\"{name}\"): unknown option `{k}` (expected render, exec, format, interval, timeout, on_click, nested, style, hover_style, priority, min_width, max_width)"
+                    "ranma.module(\"{name}\"): unknown option `{k}` (expected render, exec, fields, format, interval, timeout, on_click, nested, style, hover_style, priority, min_width, max_width)"
                 )));
+            }
+            // Neither render nor exec: options for a module defined
+            // elsewhere, a plugin's above all, checked once the whole load is
+            // done, so the order of the two calls does not matter (c515).
+            let defines = keys.iter().any(|k| {
+                ["render", "exec", "fields", "interval", "on_click", "nested", "timeout"]
+                    .contains(&k.as_str())
+            });
+            if !defines {
+                let mut b = lua.app_data_mut::<Builder>().ok_or_else(loading_only)?;
+                if let Some(fmt) = opts.get::<Option<String>>("format")? {
+                    b.module_formats.insert(name.clone(), fmt);
+                }
+                b.module_options_only.push(name);
+                return Ok(());
             }
             let nested = ModuleNested::parse(&name, &opts)?;
             let on_click = match opts.get::<Option<Function>>("on_click")? {
@@ -3690,6 +3736,7 @@ fn install_api(
             let render: Option<Function> = opts.get("render")?;
             let exec: Option<String> = opts.get("exec")?;
             let format: Option<String> = opts.get("format")?;
+            let fields: Option<Vec<String>> = opts.get("fields")?;
             let timeout: Option<f64> = opts.get("timeout")?;
             if let Some(t) = timeout
                 && !(0.1..=600.0).contains(&t)
@@ -3703,14 +3750,52 @@ fn install_api(
                     "ranma.module(\"{name}\"): timeout is an exec module's: a command run past it is killed"
                 )));
             }
+            let who = format!("ranma.module(\"{name}\")");
             let kind = match (render, exec) {
                 (Some(f), None) => {
-                    if format.is_some() {
-                        return Err(rt_err(format!(
-                            "ranma.module(\"{name}\"): format only applies to exec modules"
-                        )));
+                    let fields = match (fields, format) {
+                        (None, None) => None,
+                        (None, Some(_)) => {
+                            return Err(rt_err(format!(
+                                "{who}: a render module's format shows its fields: declare them (fields = {{ \"down\", \"up\" }}) and return them from render"
+                            )));
+                        }
+                        (Some(_), None) => {
+                            return Err(rt_err(format!(
+                                "{who}: fields need a default format that shows them (format = \"{{down}} {{up}}\")"
+                            )));
+                        }
+                        (Some(names), Some(fmt)) => {
+                            if names.is_empty() {
+                                return Err(rt_err(format!("{who}: fields is empty")));
+                            }
+                            if let Some(n) = names.iter().find(|n| {
+                                n.is_empty()
+                                    || n.as_str() == "style"
+                                    || n.as_str() == "text"
+                                    || !n.chars().all(|c| c.is_alphanumeric() || c == '_')
+                            }) {
+                                return Err(rt_err(format!(
+                                    "{who}: field `{n}` (a field is a word of letters, digits and _, and not `style` or `text`, which a render returns as before)"
+                                )));
+                            }
+                            let mut f = ModuleFields {
+                                names,
+                                format: theme::Format::parse("").expect("empty"),
+                            };
+                            f.format = f.format(&who, &fmt).map_err(rt_err)?;
+                            Some(f)
+                        }
+                    };
+                    ModuleKind::Lua {
+                        render: Rc::new(lua.create_registry_value(f)?),
+                        fields,
                     }
-                    ModuleKind::Lua(Rc::new(lua.create_registry_value(f)?))
+                }
+                (None, Some(_)) if fields.is_some() => {
+                    return Err(rt_err(format!(
+                        "{who}: fields are a render module's; an exec module shows its output line through format's %s"
+                    )));
                 }
                 (None, Some(command)) => {
                     if interval.is_none() {
@@ -3728,7 +3813,7 @@ fn install_api(
                 }
                 _ => {
                     return Err(rt_err(format!(
-                        "ranma.module(\"{name}\"): give exactly one of render or exec"
+                        "{who}: give exactly one of render or exec (or neither, to set options on a module a plugin defines)"
                     )));
                 }
             };
@@ -4707,6 +4792,34 @@ fn load_layers(
             && let Some(def) = system_module(&name, None, None, ModuleNested::Follow)
         {
             builder.modules.insert(name, def);
+        }
+    }
+    // Options set on a module defined elsewhere (a plugin's), after the
+    // whole load, so either call may come first (c515). A format is read
+    // as the module reads one: a fields module's against its fields, an
+    // exec or system module's as its `%s` line.
+    for name in std::mem::take(&mut builder.module_options_only) {
+        let who = format!("ranma.module(\"{name}\")");
+        let Some(def) = builder.modules.get_mut(&name) else {
+            anyhow::bail!(
+                "{who}: sets options on a module nobody defined (define it with render or exec, or check the name its plugin gives it)"
+            );
+        };
+        let Some(fmt) = builder.module_formats.remove(&name) else {
+            continue;
+        };
+        match &mut def.kind {
+            ModuleKind::Lua {
+                fields: Some(f), ..
+            } => {
+                f.format = f.format(&who, &fmt).map_err(|e| anyhow::anyhow!(e))?;
+            }
+            ModuleKind::Lua { fields: None, .. } => anyhow::bail!(
+                "{who}: format: `{name}` shows text its plugin writes, with no fields to format; its plugin has to offer them (fields and a format in its ranma.module)"
+            ),
+            ModuleKind::Exec { format, .. }
+            | ModuleKind::Cpu { format }
+            | ModuleKind::Mem { format } => *format = Some(fmt),
         }
     }
     // Checked after the whole file ran, so a module may be defined after the
@@ -5789,6 +5902,82 @@ mod tests {
     }
 
     #[test]
+    fn a_modules_fields_and_format_are_read_strictly() {
+        let load = |src: &str| load_from(None, None, Some(src)).map_err(|e| format!("{e:#}"));
+        let net = r#"ranma.module("net", { fields = { "down", "up" }, format = "{down} {up}", render = function() end })"#;
+        assert!(load(net).is_ok());
+        // A default format naming what the module does not offer.
+        let err = load(&net.replace("{up}\"", "{upp}\"")).unwrap_err();
+        assert!(
+            err.contains("{upp}") && err.contains("{down}, {up}"),
+            "{err}"
+        );
+        // The user's format, checked against the plugin's fields.
+        let err = load(&format!(
+            r#"{net} ranma.module("net", {{ format = "{{dwon}}" }})"#
+        ))
+        .unwrap_err();
+        assert!(
+            err.contains("{dwon}") && err.contains("{down}, {up}"),
+            "{err}"
+        );
+        // Options on a module nobody defines.
+        let err = load(r#"ranma.module("nett", { format = "{down}" })"#).unwrap_err();
+        assert!(
+            err.contains("nett") && err.contains("nobody defined"),
+            "{err}"
+        );
+        // A text module has nothing to format.
+        let err = load(
+            r#"ranma.module("t", { render = function() end }) ranma.module("t", { format = "x" })"#,
+        )
+        .unwrap_err();
+        assert!(err.contains("no fields"), "{err}");
+        // An exec module's format, replaced: still its %s line.
+        let cfg = load(r#"ranma.module("e", { exec = "true", interval = 5, format = "a %s" }) ranma.module("e", { format = "b %s" })"#)
+            .unwrap();
+        assert!(
+            matches!(&cfg.modules["e"].kind, ModuleKind::Exec { format: Some(f), .. } if f == "b %s")
+        );
+        // Options without a format set nothing else apart, and still need a module.
+        assert!(
+            load(&format!(
+                r#"{net} ranma.module("net", {{ style = "dim", priority = 5 }})"#
+            ))
+            .is_ok()
+        );
+        for (src, want) in [
+            (
+                r#"ranma.module("x", { format = "{a}", render = function() end })"#,
+                "declare them",
+            ),
+            (
+                r#"ranma.module("x", { fields = { "a" }, render = function() end })"#,
+                "default format",
+            ),
+            (
+                r#"ranma.module("x", { fields = {}, format = "", render = function() end })"#,
+                "fields is empty",
+            ),
+            (
+                r#"ranma.module("x", { fields = { "style" }, format = "", render = function() end })"#,
+                "`style`",
+            ),
+            (
+                r#"ranma.module("x", { fields = { "a b" }, format = "", render = function() end })"#,
+                "`a b`",
+            ),
+            (
+                r#"ranma.module("x", { fields = { "a" }, format = "{a}", exec = "true", interval = 1 })"#,
+                "render module's",
+            ),
+        ] {
+            let err = load(src).unwrap_err();
+            assert!(err.contains(want), "{src}: {err}");
+        }
+    }
+
+    #[test]
     fn title_pieces_are_read_strictly() {
         let err = |src: &str| format!("{:#}", with_user(src).unwrap_err());
         let ok = with_user(
@@ -6814,7 +7003,7 @@ mod tests {
     fn bar_and_modules() {
         let cfg = load_from(None, None, None).unwrap();
         assert_eq!(names(&cfg.bar.left), vec!["mode", "session", "workspaces"]);
-        assert!(matches!(cfg.modules["clock"].kind, ModuleKind::Lua(_)));
+        assert!(matches!(cfg.modules["clock"].kind, ModuleKind::Lua { .. }));
 
         let cfg = with_user(
             r#"
@@ -7009,7 +7198,7 @@ mod tests {
             ("ranma.module('x', { exec = 'true' })", "needs an interval"),
             (
                 "ranma.module('x', { render = function() end, format = '%s' })",
-                "format only",
+                "declare them",
             ),
             (
                 "ranma.module('x', { render = function() end, every = 5 })",

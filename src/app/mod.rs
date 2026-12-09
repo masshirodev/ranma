@@ -5299,13 +5299,15 @@ impl App {
                 });
                 self.set_module_value(name.to_string(), seg);
             }
-            ModuleKind::Lua(key) => {
-                let Ok(f) = self.config.lua.registry_value::<Function>(key) else {
+            ModuleKind::Lua { render, fields } => {
+                let Ok(f) = self.config.lua.registry_value::<Function>(render) else {
                     return;
                 };
+                let fields = fields.clone();
                 let seg = match self.call_lua(|_| f.call::<Value>(())) {
                     Some(v) => lua_segment(
                         &v,
+                        fields.as_ref(),
                         &self.config.theme.roles,
                         &format!("ranma.module(\"{name}\")"),
                     ),
@@ -5325,7 +5327,7 @@ impl App {
             .config
             .modules
             .iter()
-            .filter(|(_, m)| m.interval.is_none() && matches!(m.kind, ModuleKind::Lua(_)))
+            .filter(|(_, m)| m.interval.is_none() && matches!(m.kind, ModuleKind::Lua { .. }))
             .map(|(n, _)| n.clone())
             .collect();
         for n in names {
@@ -6284,12 +6286,33 @@ fn sys_style(percent: u8) -> Style {
     }
 }
 
-/// What a Lua module returned, as bar pieces.
+/// What a Lua module returned, as bar pieces. A module with `fields`
+/// returns them in a table, shown through its format (c515).
 fn lua_segment(
     v: &Value,
+    fields: Option<&crate::config::ModuleFields>,
     roles: &std::collections::BTreeMap<String, crate::theme::RoleDef>,
     who: &str,
 ) -> Segment {
+    // A table with `text` is a state the fields do not cover ("net down"),
+    // shown as it is, as is a plain string.
+    if let (Some(f), Value::Table(t)) = (fields, v)
+        && t.get::<Value>("text").is_ok_and(|v| v.is_nil())
+    {
+        return match module_fields_text(f, t) {
+            Ok(text) => {
+                let style: Option<String> = t.get("style").ok().flatten();
+                let st = style
+                    .as_deref()
+                    .map_or(Style::Normal, |s| Style::from_name_or_normal(s, roles, who));
+                vec![Piece::new(text, st)]
+            }
+            Err(e) => {
+                crate::journal::error(format!("{who}: {e}"));
+                vec![Piece::new(e, Style::Urgent).on_click(Click::Logs)]
+            }
+        };
+    }
     match v {
         Value::Nil => Vec::new(),
         Value::String(s) => vec![Piece::new(s.to_string_lossy(), Style::Normal)],
@@ -6310,6 +6333,40 @@ fn lua_segment(
             Style::Urgent,
         )],
     }
+}
+
+/// A fields module's table through its format. Strict, as config is: a key
+/// that is not one of its fields (or `style`) is an error naming it, and a
+/// value is a string or a number.
+fn module_fields_text(f: &crate::config::ModuleFields, t: &mlua::Table) -> Result<String, String> {
+    let mut values: HashMap<String, String> = HashMap::new();
+    for pair in t.pairs::<Value, Value>() {
+        let (k, v) = pair.map_err(|e| e.to_string())?;
+        let Value::String(k) = k else {
+            return Err(format!(
+                "returned a {} key, not a field name",
+                k.type_name()
+            ));
+        };
+        let k = k.to_string_lossy();
+        if k == "style" {
+            continue;
+        }
+        if !f.names.contains(&k) {
+            return Err(format!(
+                "returned `{k}`, not one of its fields ({})",
+                f.names.join(", ")
+            ));
+        }
+        let v = match v {
+            Value::String(s) => s.to_string_lossy(),
+            Value::Integer(i) => i.to_string(),
+            Value::Number(n) => n.to_string(),
+            other => return Err(format!("field `{k}` is a {}, not text", other.type_name())),
+        };
+        values.insert(k, v);
+    }
+    Ok(f.format.render(|n| values.get(n).cloned()))
 }
 
 /// The bytes a chord would have sent had it not been the leader.
@@ -7082,6 +7139,63 @@ mod tests {
         assert_eq!(a.segment("feed")[0].text, "old");
         a.run_bind("z".parse().unwrap(), false);
         assert_eq!(a.segment("feed")[0].text, "new", "at once, no interval");
+    }
+
+    /// A plugin's module offers fields and a default format; the user's
+    /// config replaces the format, before or after the plugin defines it,
+    /// and a render returning anything but its fields is an error on the bar
+    /// (c515).
+    #[test]
+    fn a_fields_module_shows_them_through_the_users_format() {
+        let plugin = r#"
+            down = "1.2M"
+            ranma.module("net", {
+              fields = { "down", "up", "iface" },
+              format = "↓ {down}  ↑ {up}",
+              render = function() return { down = down, up = 40, style = "dim" } end,
+            })"#;
+        let mut a = app(Some(plugin));
+        a.run_module("net");
+        assert_eq!(a.segment("net")[0].text, "↓ 1.2M  ↑ 40");
+        assert_eq!(a.segment("net")[0].style, Style::Dim);
+        // The user's format, written before the plugin's module and after.
+        for user in [
+            format!(
+                r#"ranma.module("net", {{ format = "{{down}} │ {{up}}[ on {{iface}}]" }}) {plugin}"#
+            ),
+            format!(
+                r#"{plugin} ranma.module("net", {{ format = "{{down}} │ {{up}}[ on {{iface}}]" }})"#
+            ),
+        ] {
+            let mut a = app(Some(&user));
+            a.run_module("net");
+            assert_eq!(
+                a.segment("net")[0].text,
+                "1.2M │ 40",
+                "no iface: its part is dropped"
+            );
+        }
+        // A render returning what it did not declare, or a table as a value.
+        let mut a = app(Some(&format!("{plugin} down = {{}}")));
+        a.run_module("net");
+        assert!(a.segment("net")[0].text.contains("field `down` is a table"));
+        let mut a = app(Some(&plugin.replace("up = 40", "upp = 40")));
+        a.run_module("net");
+        let seg = &a.segment("net")[0];
+        assert!(
+            seg.text.contains("returned `upp`") && seg.text.contains("down, up, iface"),
+            "{}",
+            seg.text
+        );
+        assert_eq!(seg.style, Style::Urgent);
+        // A state the fields do not cover: its text as it is.
+        let mut a = app(Some(&plugin.replace(
+            "return { down = down, up = 40, style = \"dim\" }",
+            "return { text = \"net down\", style = \"urgent\" }",
+        )));
+        a.run_module("net");
+        assert_eq!(a.segment("net")[0].text, "net down");
+        assert_eq!(a.segment("net")[0].style, Style::Urgent);
     }
 
     #[test]
@@ -9410,7 +9524,7 @@ mod tests {
         roles.insert("git".to_string(), git);
         let seg = |code: &str| {
             let v: Value = lua.load(code).eval().unwrap();
-            lua_segment(&v, &roles, "test")
+            lua_segment(&v, None, &roles, "test")
         };
         let s = seg(r#"return { text = "main", style = "git" }"#);
         assert_eq!((s[0].text.as_str(), s[0].style), ("main", Style::Role(git)));

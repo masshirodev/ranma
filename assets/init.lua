@@ -589,6 +589,11 @@ ranma.module("title", { nested = "hide" })
 --   ranma.module("cpu", { interval = 1, format = "CPU %s" })
 --   ranma.bar { right = { "cpu", "mem", "update", "datetime" } }
 
+-- A plugin's module, without render or exec: its options, and its text when
+-- the plugin offers fields (bar-extras' net offers down, up and iface). A
+-- placeholder it does not offer is an error naming the ones it does:
+--   ranma.module("net", { format = "{down} │ {up}", priority = 10 })
+
 -- separator takes only its text ("│" unset), drawn in colors.separator and
 -- styles.separator; it has no priority, going with the modules beside it:
 --   ranma.module("separator", { text = " | " })

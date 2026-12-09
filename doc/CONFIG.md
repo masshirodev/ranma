@@ -1098,7 +1098,8 @@ ranma.module("where", { render = function() return "ws " .. ranma.state().worksp
 | `render` | A Lua function returning a string, or `{ text = "...", style = "..." }` with `style` one of `normal`, `dim`, `accent`, `urgent`, or a role the theme declares (`[roles.<name>]`, see [Themes](#themes)); a name the theme in use does not have is drawn as `normal`, and the log says so once (see [A role the theme lacks](#a-role-the-theme-lacks)). `nil` hides the module. |
 | `exec` | A command run by `/bin/sh -c`, off ranma's own thread, killed (with anything it started) after `timeout` (5 seconds unless given). A slow command skips ticks instead of piling up. |
 | `timeout` | For `exec`: seconds a run may take before it is killed with what it started, 0.1-600; 5 by default. Longer for a slow network check, shorter for what should be instant. |
-| `format` | For `exec`: the text, with `%s` replaced by the output line. |
+| `fields` | For `render`: the names of the values it returns, `{ "down", "up" }`, which a `format` shows. With it, `render` returns a table of those values (strings or numbers; a missing one is no value), plus `style` if it likes, and the text is its format filled in. See [Changing a module's text](#changing-a-modules-text). |
+| `format` | For `exec`: the text, with `%s` replaced by the output line. For `render` with `fields`: the default text, a [format](#formats) naming its fields, `"↓ {down}  ↑ {up}"`. |
 | `interval` | Seconds between runs; required for `exec`. Aligned to the wall clock: `60` runs on the minute, not 60 s after ranma started. |
 | `style` | A role the module stands on: its ground and caps (see [The bar](#the-bar)). Every module takes it, built-in ones too. |
 | `hover_style` | The role its text takes while the pointer is over it. Every module takes it. |
@@ -1107,9 +1108,54 @@ ranma.module("where", { render = function() return "ws " .. ranma.state().worksp
 | `on_click` | A function a click on the module calls (a plugin's module opening its screen). A module without one is not clickable. |
 | `nested` | Whose value it shows while the focused pane runs a ranma inside this one (over ssh): `"follow"` (default) shows that ranma's module of the same name when it has one, and this one's otherwise; `"own"` always shows this one's (a clock); `"hide"` follows, but shows nothing when the ranma inside has no module of that name (something about the focused pane, which is wrong about a pane running ssh). See [ranma inside ranma](#ranma-inside-ranma). |
 
-Give exactly one of `render` or `exec`. A module that fails shows its error in the
+Give exactly one of `render` or `exec`, or neither to set options on a
+module defined elsewhere (below). A module that fails shows its error in the
 `urgent` style instead of its text. Modules never run while a frame is drawn; the
 bar shows their last result.
+
+### Changing a module's text
+
+`ranma.module(name, opts)` with neither `render` nor `exec` sets options on
+a module defined elsewhere, a plugin's above all: `format`, `style`,
+`hover_style`, `priority`, `min_width` and `max_width`. It may come before
+or after the plugin defines the module; a name nobody defines is an error
+at load.
+
+`format` replaces the module's text. A module whose plugin offers fields
+(its `ranma.module` lists them in `fields`) takes a [format](#formats) of
+them, with the `[...]` of a part that shows only when its values are there:
+
+```lua
+-- bar-extras' net is "↓ 1.2M  ↑ 40K"; this makes it "1.2M │ 40K", with the
+-- interface after it when there is one.
+ranma.module("net", { format = "{down} │ {up}[ on {iface}]" })
+```
+
+A placeholder the module does not offer is an error at load that lists the
+ones it does, and those lists are what each plugin's README documents. An
+`exec` module, `cpu` and `mem` take their own `%s` format here as they do
+when you define them. A module that shows text its plugin writes, with no
+fields, has nothing to format: its plugin has to offer fields first
+(`ranma.has("module.fields")`), and the error says so.
+
+For a plugin: declare the fields and a default format, and return the
+values; your users get the rest for free.
+
+```lua
+ranma.module("net", {
+  fields = { "down", "up", "iface" },
+  format = "↓ {down}  ↑ {up}",
+  interval = 2,
+  render = function() return { down = rx, up = tx, iface = dev } end,
+})
+```
+
+A field is a word (letters, digits, `_`) and never `style` or `text`, which
+a render returns as before: `style` is the module's role, and a string or a
+table with `text` is shown as it is, for a state the fields do not cover
+(`{ text = "net down", style = "urgent" }`). Choose names you will keep: a
+user's format names them, so renaming one later is a change to their
+config.
 
 ## Title bars — `ranma.titlebar` and `ranma.title_piece`
 
@@ -2872,6 +2918,7 @@ the spelling against this table:
 | `action.keyboard` | the `keyboard` action, which opens a phone's keyboard |
 | `action.toolbar_target` | the `toolbar_target` action, and toolbar buttons that follow the focus into a ranma inside |
 | `action.unname_workspace` | the `unname_workspace` action |
+| `module.fields` | `fields` in `ranma.module`, and setting a module's `format` from another `ranma.module` call |
 | `badge_owner` | `ranma.badge_owner`, and `badge:<owner>` pieces in `ranma.titlebar` |
 | `border.gradient` | `colors.border_*_gradient` and `border.gradient_angle` |
 | `download_here` | `ranma.download_here`, which downloads a file of this machine into the Downloads folder of the machine at the keyboard |

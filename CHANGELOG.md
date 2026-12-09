@@ -15,6 +15,16 @@ commit log has the detail.
 
 ### Added
 
+- Change what a plugin's bar module says: `ranma.module("net", { format =
+  "{down} │ {up}" })`. A plugin's module declares the values it shows
+  (`fields = { "down", "up" }`) and a default format, and returns the values
+  from `render`; your `format` replaces the text, written before or after
+  the plugin defines it, and a placeholder the module does not offer is an
+  error at load that lists those it does (`ranma.has("module.fields")`).
+  `ranma.module(name, opts)` with neither `render` nor `exec` now sets
+  options (format, style, hover_style, priority, min_width, max_width) on a
+  module defined elsewhere; a name nobody defines is an error.
+
 - Place one plugin's badge where you want it on the title row:
   `ranma.titlebar { left = { "title", "badge:ports" }, right = { "badges" } }`.
   `badges` then holds the badges not placed by name. A plugin declares the

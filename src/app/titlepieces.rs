@@ -112,6 +112,7 @@ impl App {
                 }) {
                     Some(v) => lua_segment(
                         &v,
+                        None,
                         &self.config.theme.roles,
                         &format!("ranma.title_piece(\"{name}\")"),
                     ),

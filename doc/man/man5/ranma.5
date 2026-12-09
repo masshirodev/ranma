@@ -1592,8 +1592,11 @@ A command run by \fB/bin/sh \-c\fR, off ranma's own thread, killed (with anythin
 \fBtimeout\fR
 For \fBexec\fR: seconds a run may take before it is killed with what it started, 0.1\-600; 5 by default. Longer for a slow network check, shorter for what should be instant.
 .TP
+\fBfields\fR
+For \fBrender\fR: the names of the values it returns, \fB{ "down", "up" }\fR, which a \fBformat\fR shows. With it, \fBrender\fR returns a table of those values (strings or numbers; a missing one is no value), plus \fBstyle\fR if it likes, and the text is its format filled in. See Changing a module's text\fR.
+.TP
 \fBformat\fR
-For \fBexec\fR: the text, with \fB%s\fR replaced by the output line.
+For \fBexec\fR: the text, with \fB%s\fR replaced by the output line. For \fBrender\fR with \fBfields\fR: the default text, a format\fR naming its fields, \fB"↓ {down}  ↑ {up}"\fR.
 .TP
 \fBinterval\fR
 Seconds between runs; required for \fBexec\fR. Aligned to the wall clock: \fB60\fR runs on the minute, not 60 s after ranma started.
@@ -1616,9 +1619,57 @@ A function a click on the module calls (a plugin's module opening its screen). A
 \fBnested\fR
 Whose value it shows while the focused pane runs a ranma inside this one (over ssh): \fB"follow"\fR (default) shows that ranma's module of the same name when it has one, and this one's otherwise; \fB"own"\fR always shows this one's (a clock); \fB"hide"\fR follows, but shows nothing when the ranma inside has no module of that name (something about the focused pane, which is wrong about a pane running ssh). See ranma inside ranma\fR.
 .PP
-Give exactly one of \fBrender\fR or \fBexec\fR. A module that fails shows its error in the
+Give exactly one of \fBrender\fR or \fBexec\fR, or neither to set options on a
+module defined elsewhere (below). A module that fails shows its error in the
 \fBurgent\fR style instead of its text. Modules never run while a frame is drawn; the
 bar shows their last result.
+.SS "Changing a module's text"
+.PP
+\fBranma.module(name, opts)\fR with neither \fBrender\fR nor \fBexec\fR sets options on
+a module defined elsewhere, a plugin's above all: \fBformat\fR, \fBstyle\fR,
+\fBhover_style\fR, \fBpriority\fR, \fBmin_width\fR and \fBmax_width\fR. It may come before
+or after the plugin defines the module; a name nobody defines is an error
+at load.
+.PP
+\fBformat\fR replaces the module's text. A module whose plugin offers fields
+(its \fBranma.module\fR lists them in \fBfields\fR) takes a format\fR of
+them, with the \fB[...]\fR of a part that shows only when its values are there:
+.PP
+.RS 4
+.nf
+\-\- bar\-extras' net is "↓ 1.2M  ↑ 40K"; this makes it "1.2M │ 40K", with the
+\-\- interface after it when there is one.
+ranma.module("net", { format = "{down} │ {up}[ on {iface}]" })
+.fi
+.RE
+.PP
+A placeholder the module does not offer is an error at load that lists the
+ones it does, and those lists are what each plugin's README documents. An
+\fBexec\fR module, \fBcpu\fR and \fBmem\fR take their own \fB%s\fR format here as they do
+when you define them. A module that shows text its plugin writes, with no
+fields, has nothing to format: its plugin has to offer fields first
+(\fBranma.has("module.fields")\fR), and the error says so.
+.PP
+For a plugin: declare the fields and a default format, and return the
+values; your users get the rest for free.
+.PP
+.RS 4
+.nf
+ranma.module("net", {
+  fields = { "down", "up", "iface" },
+  format = "↓ {down}  ↑ {up}",
+  interval = 2,
+  render = function() return { down = rx, up = tx, iface = dev } end,
+})
+.fi
+.RE
+.PP
+A field is a word (letters, digits, \fB_\fR) and never \fBstyle\fR or \fBtext\fR, which
+a render returns as before: \fBstyle\fR is the module's role, and a string or a
+table with \fBtext\fR is shown as it is, for a state the fields do not cover
+(\fB{ text = "net down", style = "urgent" }\fR). Choose names you will keep: a
+user's format names them, so renaming one later is a change to their
+config.
 .SH "TITLE BARS — \fBranma.titlebar\fR AND \fBranma.title_piece\fR"
 .PP
 A pane's title row is its top edge (or its bottom one, with \fBborder.title =
@@ -3720,6 +3771,9 @@ the \fBtoolbar_target\fR action, and toolbar buttons that follow the focus into 
 .TP
 \fBaction.unname_workspace\fR
 the \fBunname_workspace\fR action
+.TP
+\fBmodule.fields\fR
+\fBfields\fR in \fBranma.module\fR, and setting a module's \fBformat\fR from another \fBranma.module\fR call
 .TP
 \fBbadge_owner\fR
 \fBranma.badge_owner\fR, and \fBbadge:<owner>\fR pieces in \fBranma.titlebar\fR
