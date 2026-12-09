@@ -246,7 +246,7 @@ impl App {
             spec.footer = footer(keys);
         } else if p.is_prompt() {
             spec.shape = Shape::Prompt;
-            spec.query = p.query.clone();
+            spec.query = p.query.to_string();
             spec.footer = footer(match &p.kind {
                 Kind::RenameSession(_) => &[("↵", "rename"), ("esc", "")],
                 Kind::RenameWorkspace(_) => &[("↵", "name"), ("empty", "clears"), ("esc", "")],
@@ -303,7 +303,7 @@ impl App {
                     }
                 }
                 None => {
-                    spec.query = p.query.clone();
+                    spec.query = p.query.to_string();
                     spec.placeholder = s("type to filter");
                     spec.footer = footer(match p.kind {
                         Kind::Sessions => &[("^R", "rename"), ("esc", "")],
@@ -326,6 +326,17 @@ impl App {
                 spec.matches = 0;
             }
         }
+
+        // The caret, in the query as shown: the palette shows what follows
+        // its prefix, so both shift by the prefix.
+        let shift = p.query_shift(&spec.query);
+        spec.caret = Some(
+            p.query
+                .caret_byte()
+                .saturating_sub(shift)
+                .min(spec.query.len()),
+        );
+        spec.scroll = p.query.scroll().saturating_sub(shift);
 
         // The area above or below the bar; the box sits a third of the way
         // down it.

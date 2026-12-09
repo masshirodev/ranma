@@ -508,8 +508,11 @@ binds of their own, `ranma.bind(key, action, { mode = "copy" })` to the
 `copy_*` actions (see [Actions](#actions)), so any of them can be rebound,
 freed with `ranma.unbind(key, { mode = "copy" })`, or all dropped with
 `ranma.unbind_all({ mode = "copy" })` to start from nothing; a key bound to
-nothing does nothing there. The search prompt's own editing (typing,
-Backspace, Ctrl+u, Enter, Esc) stays fixed. The defaults:
+nothing does nothing there. The search prompt's own editing stays fixed:
+`Enter`, `Esc`, and the keys of [a line with a caret](#typing-a-line) (`←→`,
+`ctrl+a` `ctrl+e`, `ctrl+w`, `ctrl+u`, a paste at the caret). Moving the caret
+does not search again; changing the query does, from where the search
+started. The defaults:
 
 | Keys | Do |
 | --- | --- |
@@ -1974,10 +1977,10 @@ screen (see [Screens](#screens-ranmascreen)).
 | `↑↓` `j` `k` | Move. `tab` jumps to the next group, `shift+tab` back. |
 | `pageup` `pagedown`, `home` `end` | A page (the rows on screen, less one), and the first and last option. |
 | `←→` `h` `l` | Change the value: the next choice, on/off, a step of a number, the theme's next colour. |
-| `enter` | Type a value (a number, a colour, text), or flip a choice. `enter` applies it, `esc` cancels, `ctrl+u` clears. |
+| `enter` | Type a value (a number, a colour, text), or flip a choice. `enter` applies it, `esc` cancels; the value is [a line with a caret](#typing-a-line) (`←→`, `home` `end`, `ctrl+u`, a paste). |
 | `r` | Back to the default. |
 | `u` | Undo the unsaved edit. |
-| `/` | Filter by name; `enter` keeps the filter and goes back to the list, `esc` clears it. |
+| `/` | Filter by name; `enter` keeps the filter and goes back to the list, `esc` clears it. `ctrl+a` `ctrl+e` and `alt+b` `alt+f` move its caret, since `←→` and `home` `end` keep their meanings. |
 | `space` | Peek: the panel folds to one row at the bottom, the workspace full width; `←→` still steps. |
 | `?` | The keys and the marks. |
 | `w` | Save to `settings.toml`. |
@@ -2091,6 +2094,45 @@ everything matches, it asks whether to take the exported settings out of
 `settings.toml`. With `y`, settings for a plugin that did not load stay there,
 and the file is removed when nothing else is left in it.
 
+## Typing a line
+
+Every line you type into in ranma (a picker's query, a prompt such as
+`ranma.input` or a rename, a value in the settings panel, the settings and
+screen filters, a screen's `s:ask` line, copy mode's search) is the same
+editor, with a caret you can move:
+
+| Keys | Do |
+| --- | --- |
+| `←` `→` | A character back, forward. |
+| `alt+b` `alt+f`, `ctrl+←` `ctrl+→` (or `alt+←` `alt+→`) | A word back, forward. A word is letters and digits, so `/` `.` `:` stop it. |
+| `home` `end`, `ctrl+a` `ctrl+e` | The start, the end. |
+| `backspace` `delete` | The character before, under the caret. |
+| `ctrl+w` | Back to the space before, as a shell's `ctrl+w`: a URL goes whole. |
+| `alt+backspace` `ctrl+backspace` | Back to the start of the word. |
+| `ctrl+u` `ctrl+k` | Everything before, after the caret. |
+| paste | Its first line, in at the caret. |
+
+A character is what you see: an accented letter written with a combining mark,
+or an emoji of several joined, is one step and one delete. A wide character
+takes two cells. A line longer than its field scrolls sideways to keep the
+caret in view, and only as far as it must.
+
+Where a key already meant something in a place, it still does, and the line
+does without it there:
+
+- **A picker with a list**: `home` `end` go to the first and last item and
+  `ctrl+k` moves up, as before; `ctrl+a` `ctrl+e` reach the line's ends.
+  A prompt has no list, so all of them edit it. In the palette the caret
+  stays after the `:` or `?`, and `backspace` right after it still takes it
+  (that changes the mode).
+- **The settings filter** (`/`): `←→` change the value and `home` `end` go to
+  the first and last option; `alt+b` `alt+f` and `ctrl+a` `ctrl+e` move the
+  caret. A value being typed (`enter` on one) has every key.
+- **A screen's filter**: `home` `end` stay the list's.
+- **A screen's `s:ask` line**: a key the ask names (`ctrl+e`, say) answers it
+  rather than editing, so a plugin's keys keep working; typing, `backspace`
+  and `ctrl+u` are the line's whatever the ask names.
+
 ## Pickers and prompts
 
 ```lua
@@ -2116,8 +2158,10 @@ along: `on_select` gets the item itself. Up to 10 000 items.
 
 Keys in every picker: `↑↓` (or `ctrl+p` `ctrl+n`, `ctrl+k` `ctrl+j`) move,
 `pageup` `pagedown` move a page (the rows shown, less one), `home` `end` go
-to the first and last item, `enter` picks, `esc` cancels, `ctrl+u` clears
-what was typed. Both open when
+to the first and last item, `enter` picks, `esc` cancels. The query is
+[a line with a caret](#typing-a-line): `←→` move along it, `ctrl+a` `ctrl+e`
+reach its ends, `ctrl+u` takes what is before the caret. In a prompt, which
+has no list, `home` `end` and `ctrl+k` edit the line too. Both open when
 your function returns and call back once something is chosen, inside the same
 budget as a bind. A callback may open the next picker. Only from a bind, hook,
 module or timer.
@@ -2230,7 +2274,9 @@ Nothing marks what changed: say it with roles, and with the status.
 A screen may open already answering a query (`query = "panic"`, with
 `filter = "plugin"`): the pattern a prompt asked for, which `/` then edits.
 
-**The filter line.** `ctrl+u` clears what is typed. A filter the user typed
+**The filter line.** It is [a line with a caret](#typing-a-line): `←→`
+move along it, `ctrl+a` `ctrl+e` reach its ends (`home` `end` are the
+list's), `ctrl+u` takes what is before the caret, and a paste goes in. A filter the user typed
 and kept with `enter` is cleared by the first `esc`, and the second closes the
 screen; the bottom edge says `esc clear` meanwhile. A query the screen opened
 with, or one `s:set` gave it, is the plugin's: `esc` closes over it.
@@ -2339,9 +2385,11 @@ does not mark rows or change the status: put a mark such as `deletes` on what
 would go, and a status such as `clean?`, yourself.
 
 `input = { prefix = "+", text = "" }` makes the first row a line being typed,
-in the filter's place: letters go into it, `backspace` and `ctrl+u` edit it,
-and `enter` (an answer to name in `keys`) calls its function with the text as
-the second argument.
+in the filter's place, [a line with a caret](#typing-a-line): letters,
+`backspace` and `ctrl+u` always edit it, a paste goes in at the caret, and
+the other editing keys (`←→`, `ctrl+a`, `ctrl+e`, ...) edit it unless the ask
+names them in `keys`, where they answer instead. `enter` (an answer to name
+in `keys`) calls its function with the text as the second argument.
 
 **One step back: `s:push { ... }` and `s:pop()`.** A view over the list (a log,
 one item's commits) with its own `body`, `subtitle`, `count`, `status`, `keys`,

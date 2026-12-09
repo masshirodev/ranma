@@ -114,8 +114,9 @@ impl App {
         match ev {
             Event::Key(k) if k.kind != KeyEventKind::Release => self.settings_key(&k),
             Event::Paste(text) => {
-                if let Some((t, _)) = self.settings.as_mut().and_then(|s| s.panel.edit.as_mut()) {
-                    t.push_str(text.trim_end_matches('\n'));
+                if let Some(st) = self.settings.as_mut()
+                    && st.panel.paste(&text)
+                {
                     self.dirty = true;
                 }
             }

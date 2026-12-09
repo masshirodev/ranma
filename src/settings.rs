@@ -13,7 +13,9 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use toml::Value;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use crate::lineedit::{Edit, LineEdit, View};
 use crate::options::{Home, Kind, Layer, Layers, Opt, Unit};
 use crate::theme::{BorderStyle, Color};
 
@@ -136,6 +138,42 @@ impl Grid {
             x += 1;
         }
         x
+    }
+
+    /// Text from `x` in cells: a wide character takes two (the second is
+    /// blank, and the frame's diff skips it), a combining mark none, since a
+    /// cell here holds one character. Returns where it ended.
+    pub(crate) fn put_cells(&mut self, x: i32, y: i32, s: &str, st: St) -> i32 {
+        let mut x = x;
+        for ch in s.chars() {
+            let w = ch.width().unwrap_or(0) as i32;
+            if w == 0 {
+                continue;
+            }
+            self.set(x, y, ch, st);
+            for i in 1..w {
+                self.set(x + i, y, ' ', st);
+            }
+            x += w;
+        }
+        x
+    }
+
+    /// A line being typed, as `LineEdit::view` cut it, from `x`: the text
+    /// in `st`, and with `caret` the cell under the caret (a blank one at the
+    /// end) in that. Returns where the text ended, the caret's cell included.
+    pub(crate) fn put_view(&mut self, x: i32, y: i32, v: &View, st: St, caret: Option<St>) -> i32 {
+        let mut x = self.put_cells(x, y, &v.before, st);
+        match (caret, v.at.as_deref()) {
+            (Some(c), Some(at)) => x = self.put_cells(x, y, at, c),
+            (Some(c), None) => {
+                self.set(x, y, ' ', c);
+                x += 1;
+            }
+            (None, Some(at)) => x = self.put_cells(x, y, at, st),
+            (None, None) => {}
+        }
+        self.put_cells(x, y, &v.after, st)
     }
 
     pub(crate) fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, s: St) {
@@ -529,7 +567,7 @@ fn colour_of(v: &V) -> Option<Color> {
 struct RowCtx<'a> {
     query: &'a str,
     /// The text being typed into the selected row.
-    edit: Option<&'a str>,
+    edit: Option<&'a LineEdit>,
 }
 
 fn draw_row(s: &mut Grid, x0: i32, y: i32, cw: i32, e: &Entry, sel: bool, ctx: RowCtx) {
@@ -568,7 +606,10 @@ fn draw_row(s: &mut Grid, x0: i32, y: i32, cw: i32, e: &Entry, sel: bool, ctx: R
     let mut segs: Vec<(String, St)> = Vec::new();
     let mut p = |t: &str, st: St| segs.push((t.to_string(), st));
     let sp = if compact { "" } else { " " };
-    if let Some(text) = ctx.edit {
+    // The field being typed in, drawn as a run of its own after `segs`.
+    let mut field: Option<(View, i32)> = None;
+    if let Some(line) = ctx.edit {
+        let text = line.as_str();
         let ok = text.parse::<Color>().is_ok() || !matches!(o.kind, Kind::Color);
         p(&format!("[{sp}"), acc);
         if matches!(o.kind, Kind::Color) {
@@ -586,13 +627,12 @@ fn draw_row(s: &mut Grid, x0: i32, y: i32, cw: i32, e: &Entry, sel: bool, ctx: R
             );
             p(" ", base);
         }
-        let fld = st("toast_fg").bg("toast_bg");
-        p(text, fld);
-        p(" ", st("toast_bg").bg("toast_fg"));
-        let pad = (8 - len(text)).max(0);
-        if pad > 0 {
-            p(&" ".repeat(pad as usize), fld);
-        }
+        // Room for 8 characters and the caret at least (the handoff's
+        // field), at most what leaves the name some: a longer value scrolls
+        // in it to keep the caret in view.
+        let cells = (text.width() as i32 + 1).clamp(9, (cw - 18).max(9));
+        let view = line.view(cells as usize);
+        field = Some((view, cells));
         p(&format!("{sp}]"), acc);
     } else {
         match &o.kind {
@@ -693,7 +733,8 @@ fn draw_row(s: &mut Grid, x0: i32, y: i32, cw: i32, e: &Entry, sel: bool, ctx: R
             }
         }
     }
-    let vw: i32 = segs.iter().map(|(t, _)| len(t)).sum();
+    let field_w = field.as_ref().map_or(0, |f| f.1);
+    let vw: i32 = segs.iter().map(|(t, _)| t.width() as i32).sum::<i32>() + field_w;
     let vx = x0 + cw - vw;
     let name_max = (if wide { 24 } else { 22 }).min(vx - (x0 + 2) - 3);
     let nm = trunc(&o.name, name_max);
@@ -740,9 +781,28 @@ fn draw_row(s: &mut Grid, x0: i32, y: i32, cw: i32, e: &Entry, sel: bool, ctx: R
         }
     }
     let mut x = vx;
-    for (t, st) in segs {
-        x = s.put(x, y, &t, st);
+    // The field goes in before the closing bracket.
+    let close = if field.is_some() {
+        segs.len() - 1
+    } else {
+        segs.len()
+    };
+    for (i, (t, style)) in segs.into_iter().enumerate() {
+        if i == close
+            && let Some((view, cells)) = &field
+        {
+            let fld = st_field();
+            s.fill(x, y, *cells, 1, fld);
+            s.put_view(x, y, view, fld, Some(st("toast_bg").bg("toast_fg")));
+            x += cells;
+        }
+        x = s.put_cells(x, y, &t, style);
     }
+}
+
+/// A value being typed: the toast's colours, so it reads as an input.
+fn st_field() -> St {
+    st("toast_fg").bg("toast_bg")
 }
 
 fn draw_head(s: &mut Grid, x0: i32, y: i32, cw: i32, g: &GroupInfo, q: bool, hch: char) {
@@ -908,10 +968,11 @@ pub struct Panel {
     pub entries: Vec<Entry>,
     /// The selected option, by key: it stays selected as the list filters.
     pub sel: String,
-    pub query: String,
+    /// The filter (`/`), with its caret.
+    pub query: LineEdit,
     pub filtering: bool,
     /// The text being typed into the selected option, and why it was refused.
-    pub edit: Option<(String, Option<String>)>,
+    pub edit: Option<(LineEdit, Option<String>)>,
     /// Closing with unsaved edits: save, discard, or keep editing?
     pub confirm: bool,
     /// The keys-and-marks card is up.
@@ -962,7 +1023,7 @@ impl Panel {
         Panel {
             entries,
             sel,
-            query: String::new(),
+            query: LineEdit::new(),
             filtering: false,
             edit: None,
             confirm: false,
@@ -1209,7 +1270,7 @@ impl Panel {
                 _ => Err("on or off".into()),
             },
             Kind::Text => Ok(Some(Value::String(unescape(&text)))),
-            Kind::ThemeName => Ok(Some(Value::String(text.clone()))),
+            Kind::ThemeName => Ok(Some(Value::String(text.to_string()))),
         };
         match parsed {
             Ok(v) => {
@@ -1222,6 +1283,25 @@ impl Panel {
                 false
             }
         }
+    }
+
+    /// A paste: its first line goes in at the caret of the value being
+    /// typed, else of the filter while it is open. Elsewhere it is dropped,
+    /// as a typed character would do nothing either.
+    pub fn paste(&mut self, text: &str) -> bool {
+        let line = text.lines().next().unwrap_or("");
+        if let Some((t, why)) = self.edit.as_mut() {
+            *why = None;
+            return t.insert_str(line) == Edit::Changed;
+        }
+        if self.filtering && !self.confirm && !self.help {
+            let changed = self.query.insert_str(line) == Edit::Changed;
+            if changed {
+                self.keep_selection_visible();
+            }
+            return changed;
+        }
+        false
     }
 
     /// A key. The panel owns the keyboard while it is open.
@@ -1250,6 +1330,8 @@ impl Panel {
             };
         }
         if let Some((text, _)) = self.edit.as_mut() {
+            // Every key but Enter and Esc is the line's: nothing else in the
+            // panel can happen while a value is typed.
             match k.code {
                 KeyCode::Enter => {
                     return if self.commit_edit() {
@@ -1259,12 +1341,9 @@ impl Panel {
                     };
                 }
                 KeyCode::Esc => self.edit = None,
-                KeyCode::Backspace => {
-                    text.pop();
+                _ => {
+                    text.key(k);
                 }
-                KeyCode::Char('u') if k.modifiers.contains(KeyModifiers::CONTROL) => text.clear(),
-                KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => text.push(c),
-                _ => {}
             }
             if let Some((_, why)) = self.edit.as_mut() {
                 *why = None;
@@ -1298,14 +1377,13 @@ impl Panel {
                     self.filtering = false;
                     self.query.clear();
                 }
-                KeyCode::Backspace => {
-                    self.query.pop();
+                // ←→ step the value and Home/End the list, as they did
+                // before the filter had a caret: alt+b/f, ctrl+a/e move it.
+                _ => {
+                    if self.query.key(k) == Some(Edit::Changed) {
+                        self.keep_selection_visible();
+                    }
                 }
-                KeyCode::Char(c) if ch.is_some() => {
-                    self.query.push(c);
-                    self.keep_selection_visible();
-                }
-                _ => {}
             }
             return Outcome::Stay;
         }
@@ -1326,7 +1404,7 @@ impl Panel {
                 };
                 match e.opt.kind {
                     Kind::Bool | Kind::Enum(_) | Kind::ThemeName => return self.changed(true),
-                    _ => self.edit = Some((edit_text(&e.opt, &e.eff()), None)),
+                    _ => self.edit = Some((edit_text(&e.opt, &e.eff()).into(), None)),
                 }
             }
             (_, Some('r')) => {
@@ -1544,12 +1622,17 @@ impl Panel {
         // The query row.
         let shown_opts = list.iter().filter(|it| matches!(it, Item::Opt(_))).count();
         if !self.query.is_empty() {
-            let mut qx = s.put(x0, q_y, "/", st("bar_accent").bold());
-            qx = s.put(qx + 1, q_y, &self.query, st("toast_fg").bold());
-            if self.filtering {
-                s.set(qx, q_y, ' ', St::default().bg("toast_fg"));
-            }
             let t = format!("{shown_opts} of {total}");
+            let qx = s.put(x0, q_y, "/", st("bar_accent").bold());
+            let room = (cw - len(&t) - 3).max(1) as usize;
+            let caret = self.filtering.then(|| St::default().bg("toast_fg"));
+            s.put_view(
+                qx + 1,
+                q_y,
+                &self.query.view(room),
+                st("toast_fg").bold(),
+                caret,
+            );
             s.put(x0 + cw - len(&t), q_y, &t, st("bar_dim"));
         } else {
             let qx = s.put(x0, q_y, "/", st("bar_dim").bold());
@@ -1647,7 +1730,7 @@ impl Panel {
                 Item::Opt(ei) => {
                     let is_sel = (off + i) as usize == sel_idx;
                     let edit = if is_sel {
-                        self.edit.as_ref().map(|(t, _)| t.as_str())
+                        self.edit.as_ref().map(|(t, _)| t)
                     } else {
                         None
                     };
@@ -2693,7 +2776,7 @@ mod tests {
         }
         p.query = sc.query.into();
         p.filtering = sc.filtering;
-        p.edit = sc.edit.map(|t| (t.to_string(), None));
+        p.edit = sc.edit.map(|t| (t.into(), None));
         p.confirm = sc.confirm;
         p.help = sc.help;
         p.peek = sc.peek;
@@ -2940,6 +3023,121 @@ mod tests {
             .collect()
     }
 
+    fn chord(p: &mut Panel, code: KeyCode, m: KeyModifiers) -> Outcome {
+        p.key(&KeyEvent::new(code, m))
+    }
+
+    /// Characters typed as themselves (`press` reads some as keys).
+    fn typing(p: &mut Panel, text: &str) {
+        for c in text.chars() {
+            chord(p, KeyCode::Char(c), KeyModifiers::NONE);
+        }
+    }
+
+    /// Where the caret is drawn in the panel at `w` × `h`: its row's text
+    /// and the character under it.
+    fn drawn_caret(p: &Panel, w: u16, h: u16) -> Option<(String, char)> {
+        let g = p.draw(
+            w,
+            h,
+            Some(h - 1),
+            &Lines::of(BorderStyle::Rounded, None),
+            BorderStyle::Rounded,
+        );
+        let (x, y, pw, ph) = p.rect(w, h, Some(h - 1));
+        (y..y + ph).find_map(|row| {
+            (x..x + pw).find_map(|col| {
+                let c = g.get(col, row)?;
+                (c.bg == Paint::Role("toast_fg")).then(|| (g.text(x, x + pw, row), c.ch))
+            })
+        })
+    }
+
+    #[test]
+    fn a_typed_value_has_a_caret_that_scrolls_in_its_field() {
+        let mut p = Panel::new(fixture("rounded"), vec![], vec![]);
+        p.sel = "shell".into();
+        press(&mut p, "\n");
+        let url = "https://nightly.kumiko.ink/api/hours?from=2026-12-01&to=2026-12-31&group=day";
+        assert!(p.paste(url), "a paste goes into the value");
+        // The end of a long value is shown, the caret after it.
+        let (row, under) = drawn_caret(&p, 80, 24).unwrap();
+        assert_eq!(under, ' ');
+        assert!(row.contains("group=day") && !row.contains("https"), "{row}");
+        // To the start: the field scrolls back to it, caret on the `h`.
+        chord(&mut p, KeyCode::Char('a'), KeyModifiers::CONTROL);
+        let (row, under) = drawn_caret(&p, 80, 24).unwrap();
+        assert_eq!(under, 'h');
+        assert!(
+            row.contains("https://") && !row.contains("group=day"),
+            "{row}"
+        );
+        // Edit in the middle: a word forward and in.
+        chord(&mut p, KeyCode::Delete, KeyModifiers::NONE);
+        typing(&mut p, "H");
+        for _ in 0..5 {
+            chord(&mut p, KeyCode::Char('f'), KeyModifiers::ALT);
+        }
+        typing(&mut p, "/v2");
+        chord(&mut p, KeyCode::Right, KeyModifiers::NONE);
+        chord(&mut p, KeyCode::Right, KeyModifiers::CONTROL);
+        chord(&mut p, KeyCode::Char('k'), KeyModifiers::CONTROL);
+        chord(&mut p, KeyCode::End, KeyModifiers::NONE);
+        chord(&mut p, KeyCode::Left, KeyModifiers::NONE);
+        chord(&mut p, KeyCode::Home, KeyModifiers::NONE);
+        chord(&mut p, KeyCode::Char('e'), KeyModifiers::CONTROL);
+        assert_eq!(
+            p.edit.as_ref().unwrap().0,
+            "Https://nightly.kumiko.ink/api/v2/hours"
+        );
+        assert_eq!(press(&mut p, "\n"), [Outcome::Changed]);
+        assert_eq!(
+            eff(&p, "shell"),
+            s("Https://nightly.kumiko.ink/api/v2/hours")
+        );
+        // Nothing being typed and no filter open: a paste is dropped.
+        assert!(!p.paste("x"));
+    }
+
+    #[test]
+    fn a_wide_value_is_drawn_in_cells() {
+        let mut p = Panel::new(fixture("rounded"), vec![], vec![]);
+        p.sel = "shell".into();
+        press(&mut p, "\n");
+        typing(&mut p, "日本語");
+        chord(&mut p, KeyCode::Left, KeyModifiers::NONE);
+        let (row, under) = drawn_caret(&p, 80, 24).unwrap();
+        assert_eq!(under, '語');
+        // Each wide character takes its cell and a blank one after it.
+        assert!(row.contains("日 本 語 "), "{row}");
+    }
+
+    #[test]
+    fn the_filter_has_a_caret_and_keeps_the_lists_keys() {
+        let mut p = Panel::new(fixture("rounded"), vec![], vec![]);
+        press(&mut p, "/");
+        typing(&mut p, "hel");
+        chord(&mut p, KeyCode::Char('a'), KeyModifiers::CONTROL);
+        typing(&mut p, "s");
+        assert_eq!((p.query.as_str(), p.query.caret()), ("shel", 1));
+        assert_eq!(p.sel, "shell");
+        let (row, under) = drawn_caret(&p, 80, 24).unwrap();
+        assert_eq!(under, 'h');
+        assert!(row.contains("/ shel"), "{row}");
+        chord(&mut p, KeyCode::Backspace, KeyModifiers::NONE);
+        assert_eq!((p.query.as_str(), p.query.caret()), ("hel", 0));
+        // A paste goes in at the caret; ←→ still step the value, Home the list.
+        assert!(p.paste("s"));
+        chord(&mut p, KeyCode::Char('e'), KeyModifiers::CONTROL);
+        assert!(p.paste("l\nmore"));
+        assert_eq!(p.query, "shell");
+        let before = p.query.clone();
+        chord(&mut p, KeyCode::Left, KeyModifiers::NONE);
+        assert_eq!(p.query, before, "← is the value's");
+        chord(&mut p, KeyCode::Char('w'), KeyModifiers::CONTROL);
+        assert_eq!(p.query, "");
+    }
+
     fn eff(p: &Panel, k: &str) -> V {
         p.entries.iter().find(|e| e.opt.key == k).unwrap().eff()
     }
@@ -2988,12 +3186,12 @@ mod tests {
         );
         press(&mut p, "\n");
         assert_eq!(p.edit.as_ref().unwrap().0, "0");
-        press(&mut p, "\x08");
+        press(&mut p, "x");
         assert_eq!(press(&mut p, "\n"), [Outcome::Stay]);
         assert_eq!(
             p.edit.as_ref().unwrap().1.as_deref(),
             Some("0% to 100%"),
-            "\"0\x08\" is refused"
+            "\"0x\" is refused"
         );
 
         let mut p = Panel::new(fixture("rounded"), vec![], vec![]);

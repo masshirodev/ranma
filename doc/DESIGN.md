@@ -1689,10 +1689,56 @@ Moving a workspace starts on the first session that is not the current one.
 screens and the settings panel alike. A page is the rows the list showed
 last, less one, so the row you were on stays in view, as `less` does. Home
 and End go to the first and last item rather than along the query: the query
-line has no cursor to move (typing appends, Backspace takes the last
-character), so they had nothing to do there. On a plugin screen the four are
+line had no cursor to move then (typing appended, Backspace took the last
+character), so they had nothing to do there. They stayed the list's when the
+query got a caret (below). On a plugin screen the four are
 ranma's, like `↑↓`, and a plugin binding one is an error; none could fire
 before, since screens did not name them.
+
+### Text fields have a caret (2026-12-08)
+
+Every line ranma takes typing into was append-only until card c487: the
+picker's query and prompts, a value typed in the settings panel, the settings
+and screen filters, a screen's `s:ask` line, copy mode's search. Fixing a
+typo in the middle of a URL meant deleting back to it. They now share one
+editor, `lineedit::LineEdit`, so a key means the same in all of them:
+
+- **readline's keys**, the ones a shell taught the fingers: `←→`, `home`
+  `end` and `ctrl+a` `ctrl+e`, words with `alt+b` `alt+f` (and `ctrl+←→`,
+  `alt+←→`, which terminals send for them), `backspace` `delete`, `ctrl+w`,
+  `alt+backspace`, `ctrl+u` `ctrl+k`. Two word rules, as readline has:
+  motion and `alt+backspace` stop at letters and digits (so `/` and `.` in a
+  URL are stops), `ctrl+w` goes back to whitespace (so a URL goes whole).
+  Nothing more (no kill ring, no `ctrl+y`, no `ctrl+t`): a field is a line,
+  not a shell.
+- **The caret is counted in characters and stops between graphemes**
+  (`unicode-segmentation`, already in the tree under ratatui), so a letter
+  with a combining accent or a ZWJ emoji is one step and one delete. It is
+  drawn in cells: a wide character takes two.
+- **A long line scrolls only as far as the caret needs**: the field keeps
+  where it was scrolled (a `Cell` beside the text, since drawing has `&self`)
+  and moves the view when the caret leaves it, rather than pinning the caret
+  to an edge. The picker's view is pure, so it gets the scroll in its `Spec`
+  and hands the new one back in `Placed`, and the renderer keeps it.
+- **A key the place already used keeps its meaning; the editor gets the
+  rest.** Each place decides its own keys first, then hands the key to
+  `lineedit::command`. So a list picker's `home` `end` stay the list's, and
+  `ctrl+k` stays up (beside `ctrl+p`); a prompt has no list, so there they
+  edit. The settings filter's `←→` still step the selected value and its
+  `home` `end` the list, leaving `ctrl+a` `ctrl+e` and `alt+b` `alt+f` to
+  move its caret; a screen filter's `home` `end` stay the list's. On an
+  `s:ask` line, a key the ask names answers it, before the line can take it
+  (an ask naming `ctrl+e` is the example the code always gave); typing,
+  `backspace` and `ctrl+u`, which the line had before, stay the line's
+  whatever the ask names, as they did. The palette's caret never goes left of
+  its `:` or `?`, but `backspace` right after the prefix still deletes it,
+  since that is how the mode was always changed.
+- **A paste goes in at the caret, first line only**, everywhere there is a
+  line: the settings filter, a screen's filter and ask line and copy mode's
+  search dropped pastes before. Control characters are never inserted.
+- The settings panel's grid holds one character per cell, so a combining
+  mark is not drawn there (the picker's canvas drops them too); the caret
+  still steps over it.
 
 ### The picker, redrawn (2026-10-12)
 
@@ -1863,8 +1909,8 @@ defaults in `assets/init.lua`. Decided with it:
   emacs-style set, say).
 - **One key each**: no folders, no `global`, no `group`. Copy mode is a
   short-lived mode of motions; a folder in it would be a mode inside a mode.
-- **The search prompt stays fixed**: typing, Backspace, Ctrl+u, Enter and
-  Esc edit a line, which is not a set of commands.
+- **The search prompt stays fixed**: Enter, Esc and the line editor's keys
+  ("Text fields have a caret") edit a line, which is not a set of commands.
 - **Outside copy mode, a copy action enters it first**, so `copy_search
   backward` bound in WM mode is a reverse search from where you are.
 - `mode = "copy"` is the only mode a bind names: a mode of your own takes

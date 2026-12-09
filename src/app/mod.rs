@@ -2442,7 +2442,7 @@ impl App {
                     MouseEventKind::Down(_) => self.exit_copy_mode(),
                     _ => return,
                 },
-                Event::Paste(_) => return,
+                Event::Paste(text) => return self.copy_paste(&text),
                 _ => {}
             }
         }
@@ -3363,7 +3363,7 @@ impl App {
                 .collect();
             self.open_palette(crate::picker::PaletteMode::Help);
             if let Some(p) = self.picker.as_mut() {
-                p.query = format!("?{} ", prefix.join(" "));
+                p.query.set(format!("?{} ", prefix.join(" ")));
             }
             self.set_mode(Mode::Normal);
         } else {

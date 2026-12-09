@@ -588,7 +588,7 @@ fn ask(
     Some(Ask {
         blocks,
         keys: keys.iter().map(|(k, l, r)| (s(k), s(l), *r)).collect(),
-        input: input.map(|(p, t)| (s(p), s(t))),
+        input: input.map(|(p, t)| (s(p), t.into())),
     })
 }
 

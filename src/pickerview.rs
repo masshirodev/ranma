@@ -303,6 +303,11 @@ pub struct Spec {
     pub title: Vec<(String, TitleRole)>,
     pub prompt: String,
     pub query: String,
+    /// The caret in `query`, a byte offset; `None` is after it.
+    pub caret: Option<usize>,
+    /// Where the query was last scrolled to (a byte offset), so a long one
+    /// scrolls only as far as the caret needs.
+    pub scroll: usize,
     pub placeholder: String,
     pub count: String,
     /// The rows from the first shown.
@@ -337,6 +342,8 @@ impl Default for Spec {
             title: Vec::new(),
             prompt: "›".into(),
             query: String::new(),
+            caret: None,
+            scroll: 0,
             placeholder: String::new(),
             count: String::new(),
             rows: Vec::new(),
@@ -388,8 +395,10 @@ pub struct Placed {
     pub list_x: i32,
     pub list_w: i32,
     pub rows: i32,
-    /// Where the terminal's cursor goes: the end of the query.
+    /// Where the terminal's cursor goes: the query's caret.
     pub cursor: Option<(i32, i32)>,
+    /// Where the query's view was scrolled to, for the next frame.
+    pub scroll: usize,
 }
 
 fn width(s: &str) -> i32 {
@@ -524,6 +533,7 @@ pub fn place(spec: &Spec, w: u16, avail: u16) -> Placed {
         list_w: bw - 2,
         rows: rows.max(0),
         cursor: None,
+        scroll: 0,
     }
 }
 
@@ -549,7 +559,9 @@ pub fn draw_at(c: &mut Canvas, spec: &Spec, g: &Glyphs, mut p: Placed) -> Placed
     }
     let (ix, iw) = (x + 1, w - 2);
     debug_assert_eq!(p.list_y, y + 3);
-    p.cursor = Some(query_row(c, ix, iw, y + 1, spec));
+    let (cursor, scroll) = query_row(c, ix, iw, y + 1, spec);
+    p.cursor = Some(cursor);
+    p.scroll = scroll;
     if spec.shape == Shape::Prompt {
         return p;
     }
@@ -781,8 +793,9 @@ fn frame(c: &mut Canvas, p: &Placed, spec: &Spec, g: &Glyphs) {
 }
 
 /// The prompt glyph, the query, a placeholder when empty, and the count:
-/// returns where the cursor goes.
-fn query_row(c: &mut Canvas, ix: i32, iw: i32, y: i32, spec: &Spec) -> (i32, i32) {
+/// returns where the cursor goes, and where a long query was scrolled to
+/// keep the caret in the box.
+fn query_row(c: &mut Canvas, ix: i32, iw: i32, y: i32, spec: &Spec) -> ((i32, i32), usize) {
     c.put(ix + 1, y, &spec.prompt, Fg::Accent, Attr::Bold);
     let qx = ix + 3;
     let mut count = spec.count.as_str();
@@ -796,7 +809,10 @@ fn query_row(c: &mut Canvas, ix: i32, iw: i32, y: i32, spec: &Spec) -> (i32, i32
         count = "";
         croom = 0;
     }
-    let cx = c.put(qx, y, &spec.query, Fg::Text, Attr::Query);
+    let caret = spec.caret.unwrap_or(spec.query.len()).min(spec.query.len());
+    let room = (iw - 3 - 1 - croom).max(1) as usize;
+    let view = crate::lineedit::fit(&spec.query, caret, spec.scroll, room);
+    let cx = c.put(qx, y, &view.text(), Fg::Text, Attr::Query);
     if spec.query.is_empty() && !spec.placeholder.is_empty() {
         let ph = end_cut(&spec.placeholder, iw - 3 - 1 - croom - 1);
         c.put(cx + 1, y, &ph, Fg::Dim, Attr::Plain);
@@ -804,7 +820,7 @@ fn query_row(c: &mut Canvas, ix: i32, iw: i32, y: i32, spec: &Spec) -> (i32, i32
     if !count.is_empty() {
         c.put(ix + iw - 1 - width(count), y, count, Fg::Dim, Attr::Plain);
     }
-    (cx, y)
+    ((qx + view.caret_col as i32, y), view.scroll)
 }
 
 #[cfg(test)]

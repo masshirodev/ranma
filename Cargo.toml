@@ -29,6 +29,7 @@ serde_json = "1"
 signal-hook = "0.3"
 thiserror = "2"
 toml = "1"
+unicode-segmentation = "1"
 unicode-width = "0.2"
 full_moon = { version = "3.1.0", features = ["lua54"] }
 toml_edit = "0.25.21"

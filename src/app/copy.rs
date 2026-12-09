@@ -18,6 +18,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::{App, Mode};
 use crate::layout::PaneId;
+use crate::lineedit::{Edit, LineEdit};
 use crate::linesearch::{self, Pattern};
 use crate::pane::Proxy;
 
@@ -32,7 +33,8 @@ pub struct CopyState {
 }
 
 pub struct Search {
-    pub query: String,
+    /// What is typed after `/` or `?`, with its caret.
+    pub query: LineEdit,
     regex: Option<Pattern>,
     /// The prompt is open and keys edit the query.
     pub editing: bool,
@@ -77,7 +79,7 @@ impl App {
         }
         if let (Some(backward), Some(c)) = (search, self.copy.as_mut()) {
             c.search = Some(Search {
-                query: String::new(),
+                query: LineEdit::new(),
                 regex: None,
                 editing: true,
                 backward,
@@ -165,14 +167,31 @@ impl App {
                 }
                 return;
             }
-            KeyCode::Backspace => {
-                s.query.pop();
-            }
-            KeyCode::Char('u') if ctrl => s.query.clear(),
-            KeyCode::Char(ch) if !ctrl => s.query.push(ch),
-            _ => return,
+            _ => match s.query.key(key) {
+                // Only a changed query searches again: moving the caret
+                // leaves the match where it is.
+                Some(Edit::Changed) => {}
+                _ => return,
+            },
         }
         self.search_from_origin(id);
+    }
+
+    /// A paste while the search prompt is open: its first line goes in at
+    /// the caret. Outside the prompt copy mode takes no text.
+    pub(super) fn copy_paste(&mut self, text: &str) {
+        let Some(c) = self.copy.as_mut() else {
+            return;
+        };
+        let id = c.pane;
+        let Some(s) = c.search.as_mut().filter(|s| s.editing) else {
+            return;
+        };
+        if s.query.insert_str(text.lines().next().unwrap_or("")) == Edit::Changed {
+            self.dirty = true;
+            self.search_from_origin(id);
+            self.refresh_hits();
+        }
     }
 
     /// Re-run the search from where it started: typing narrows the match in place
@@ -663,6 +682,52 @@ mod tests {
         typed(&mut a, "/");
         press(&mut a, KeyCode::Char('c'), KeyModifiers::CONTROL);
         assert!(a.copy_state().is_none());
+    }
+
+    #[test]
+    fn the_search_query_has_a_caret_and_takes_a_paste_there() {
+        let (mut a, _id, _events) = three_lines();
+        a.enter_copy_mode(None);
+        typed(&mut a, "?alpa");
+        assert!(a.copy_state().unwrap().search.as_ref().unwrap().failed);
+        // Back one, the missing letter in the middle: the search runs again.
+        press(&mut a, KeyCode::Left, KeyModifiers::NONE);
+        typed(&mut a, "h");
+        let c = a.copy_state().unwrap();
+        let s = c.search.as_ref().unwrap();
+        assert_eq!((s.query.as_str(), s.query.caret()), ("alpha", 4));
+        assert!(!s.failed);
+        assert_eq!(c.current.as_ref().map(at), Some((1, 6)));
+        // Moving the caret alone does not search again.
+        press(&mut a, KeyCode::Char('a'), KeyModifiers::CONTROL);
+        assert_eq!(
+            a.copy_state()
+                .unwrap()
+                .search
+                .as_ref()
+                .unwrap()
+                .query
+                .caret(),
+            0
+        );
+        assert_eq!(
+            a.copy_state().unwrap().current.as_ref().map(at),
+            Some((1, 6))
+        );
+        // ctrl+k takes it all from the start; a paste goes in at the caret,
+        // its first line only.
+        press(&mut a, KeyCode::Char('k'), KeyModifiers::CONTROL);
+        a.copy_paste("gamma\nnot this");
+        let c = a.copy_state().unwrap();
+        assert_eq!(c.search.as_ref().unwrap().query, "gamma");
+        assert_eq!(c.current.as_ref().map(at), Some((1, 0)));
+        // Once the prompt is closed, a paste is not text for anything.
+        press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+        a.copy_paste("delta");
+        assert_eq!(
+            a.copy_state().unwrap().search.as_ref().unwrap().query,
+            "gamma"
+        );
     }
 
     #[test]

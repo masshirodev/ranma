@@ -879,8 +879,11 @@ binds of their own, \fBranma.bind(key, action, { mode = "copy" })\fR to the
 \fBcopy_*\fR actions (see Actions\fR), so any of them can be rebound,
 freed with \fBranma.unbind(key, { mode = "copy" })\fR, or all dropped with
 \fBranma.unbind_all({ mode = "copy" })\fR to start from nothing; a key bound to
-nothing does nothing there. The search prompt's own editing (typing,
-Backspace, Ctrl+u, Enter, Esc) stays fixed. The defaults:
+nothing does nothing there. The search prompt's own editing stays fixed:
+\fBEnter\fR, \fBEsc\fR, and the keys of a line with a caret\fR (\fB←→\fR,
+\fBctrl+a\fR \fBctrl+e\fR, \fBctrl+w\fR, \fBctrl+u\fR, a paste at the caret). Moving the caret
+does not search again; changing the query does, from where the search
+started. The defaults:
 .TP
 \fBh j k l\fR, arrows
 move
@@ -2696,7 +2699,7 @@ A page (the rows on screen, less one), and the first and last option.
 Change the value: the next choice, on/off, a step of a number, the theme's next colour.
 .TP
 \fBenter\fR
-Type a value (a number, a colour, text), or flip a choice. \fBenter\fR applies it, \fBesc\fR cancels, \fBctrl+u\fR clears.
+Type a value (a number, a colour, text), or flip a choice. \fBenter\fR applies it, \fBesc\fR cancels; the value is a line with a caret\fR (\fB←→\fR, \fBhome\fR \fBend\fR, \fBctrl+u\fR, a paste).
 .TP
 \fBr\fR
 Back to the default.
@@ -2705,7 +2708,7 @@ Back to the default.
 Undo the unsaved edit.
 .TP
 \fB/\fR
-Filter by name; \fBenter\fR keeps the filter and goes back to the list, \fBesc\fR clears it.
+Filter by name; \fBenter\fR keeps the filter and goes back to the list, \fBesc\fR clears it. \fBctrl+a\fR \fBctrl+e\fR and \fBalt+b\fR \fBalt+f\fR move its caret, since \fB←→\fR and \fBhome\fR \fBend\fR keep their meanings.
 .TP
 \fBspace\fR
 Peek: the panel folds to one row at the bottom, the workspace full width; \fB←→\fR still steps.
@@ -2831,6 +2834,60 @@ missing. Usually that is the \fBrequire\fR line: add it, then export again. When
 everything matches, it asks whether to take the exported settings out of
 \fBsettings.toml\fR. With \fBy\fR, settings for a plugin that did not load stay there,
 and the file is removed when nothing else is left in it.
+.SH "TYPING A LINE"
+.PP
+Every line you type into in ranma (a picker's query, a prompt such as
+\fBranma.input\fR or a rename, a value in the settings panel, the settings and
+screen filters, a screen's \fBs:ask\fR line, copy mode's search) is the same
+editor, with a caret you can move:
+.TP
+\fB←\fR \fB→\fR
+A character back, forward.
+.TP
+\fBalt+b\fR \fBalt+f\fR, \fBctrl+←\fR \fBctrl+→\fR (or \fBalt+←\fR \fBalt+→\fR)
+A word back, forward. A word is letters and digits, so \fB/\fR \fB.\fR \fB:\fR stop it.
+.TP
+\fBhome\fR \fBend\fR, \fBctrl+a\fR \fBctrl+e\fR
+The start, the end.
+.TP
+\fBbackspace\fR \fBdelete\fR
+The character before, under the caret.
+.TP
+\fBctrl+w\fR
+Back to the space before, as a shell's \fBctrl+w\fR: a URL goes whole.
+.TP
+\fBalt+backspace\fR \fBctrl+backspace\fR
+Back to the start of the word.
+.TP
+\fBctrl+u\fR \fBctrl+k\fR
+Everything before, after the caret.
+.TP
+paste
+Its first line, in at the caret.
+.PP
+A character is what you see: an accented letter written with a combining mark,
+or an emoji of several joined, is one step and one delete. A wide character
+takes two cells. A line longer than its field scrolls sideways to keep the
+caret in view, and only as far as it must.
+.PP
+Where a key already meant something in a place, it still does, and the line
+does without it there:
+.IP \(bu 2
+\fBA picker with a list\fR: \fBhome\fR \fBend\fR go to the first and last item and
+\fBctrl+k\fR moves up, as before; \fBctrl+a\fR \fBctrl+e\fR reach the line's ends.
+A prompt has no list, so all of them edit it. In the palette the caret
+stays after the \fB:\fR or \fB?\fR, and \fBbackspace\fR right after it still takes it
+(that changes the mode).
+.IP \(bu 2
+\fBThe settings filter\fR (\fB/\fR): \fB←→\fR change the value and \fBhome\fR \fBend\fR go to
+the first and last option; \fBalt+b\fR \fBalt+f\fR and \fBctrl+a\fR \fBctrl+e\fR move the
+caret. A value being typed (\fBenter\fR on one) has every key.
+.IP \(bu 2
+\fBA screen's filter\fR: \fBhome\fR \fBend\fR stay the list's.
+.IP \(bu 2
+\fBA screen's \fBs:ask\fB line\fR: a key the ask names (\fBctrl+e\fR, say) answers it
+rather than editing, so a plugin's keys keep working; typing, \fBbackspace\fR
+and \fBctrl+u\fR are the line's whatever the ask names.
 .SH "PICKERS AND PROMPTS"
 .PP
 .RS 4
@@ -2858,8 +2915,10 @@ along: \fBon_select\fR gets the item itself. Up to 10 000 items.
 .PP
 Keys in every picker: \fB↑↓\fR (or \fBctrl+p\fR \fBctrl+n\fR, \fBctrl+k\fR \fBctrl+j\fR) move,
 \fBpageup\fR \fBpagedown\fR move a page (the rows shown, less one), \fBhome\fR \fBend\fR go
-to the first and last item, \fBenter\fR picks, \fBesc\fR cancels, \fBctrl+u\fR clears
-what was typed. Both open when
+to the first and last item, \fBenter\fR picks, \fBesc\fR cancels. The query is
+a line with a caret\fR: \fB←→\fR move along it, \fBctrl+a\fR \fBctrl+e\fR
+reach its ends, \fBctrl+u\fR takes what is before the caret. In a prompt, which
+has no list, \fBhome\fR \fBend\fR and \fBctrl+k\fR edit the line too. Both open when
 your function returns and call back once something is chosen, inside the same
 budget as a bind. A callback may open the next picker. Only from a bind, hook,
 module or timer.
@@ -2986,7 +3045,9 @@ Nothing marks what changed: say it with roles, and with the status.
 A screen may open already answering a query (\fBquery = "panic"\fR, with
 \fBfilter = "plugin"\fR): the pattern a prompt asked for, which \fB/\fR then edits.
 .PP
-\fBThe filter line.\fR \fBctrl+u\fR clears what is typed. A filter the user typed
+\fBThe filter line.\fR It is a line with a caret\fR: \fB←→\fR
+move along it, \fBctrl+a\fR \fBctrl+e\fR reach its ends (\fBhome\fR \fBend\fR are the
+list's), \fBctrl+u\fR takes what is before the caret, and a paste goes in. A filter the user typed
 and kept with \fBenter\fR is cleared by the first \fBesc\fR, and the second closes the
 screen; the bottom edge says \fBesc clear\fR meanwhile. A query the screen opened
 with, or one \fBs:set\fR gave it, is the plugin's: \fBesc\fR closes over it.
@@ -3101,9 +3162,11 @@ does not mark rows or change the status: put a mark such as \fBdeletes\fR on wha
 would go, and a status such as \fBclean?\fR, yourself.
 .PP
 \fBinput = { prefix = "+", text = "" }\fR makes the first row a line being typed,
-in the filter's place: letters go into it, \fBbackspace\fR and \fBctrl+u\fR edit it,
-and \fBenter\fR (an answer to name in \fBkeys\fR) calls its function with the text as
-the second argument.
+in the filter's place, a line with a caret\fR: letters,
+\fBbackspace\fR and \fBctrl+u\fR always edit it, a paste goes in at the caret, and
+the other editing keys (\fB←→\fR, \fBctrl+a\fR, \fBctrl+e\fR, ...) edit it unless the ask
+names them in \fBkeys\fR, where they answer instead. \fBenter\fR (an answer to name
+in \fBkeys\fR) calls its function with the text as the second argument.
 .PP
 \fBOne step back: \fBs:push { ... }\fB and \fBs:pop()\fB.\fR A view over the list (a log,
 one item's commits) with its own \fBbody\fR, \fBsubtitle\fR, \fBcount\fR, \fBstatus\fR, \fBkeys\fR,

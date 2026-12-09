@@ -557,3 +557,47 @@ fn the_themes_bounds_size_the_box() {
     let p = with(20, natural - 7, 5);
     assert_eq!((p.w, p.rows), (natural - 7, 5));
 }
+
+/// The cursor sits at the query's caret, and a query longer than the box
+/// scrolls to keep it in: the view is handed back for the next frame.
+#[test]
+fn the_cursor_is_at_the_caret_and_a_long_query_scrolls() {
+    let prompt = |query: &str, caret: Option<usize>, scroll: usize| Spec {
+        shape: Shape::Prompt,
+        title: title("api"),
+        query: s(query),
+        caret,
+        scroll,
+        footer: footer(&[("↵", ""), ("esc", "")]),
+        ..Spec::default()
+    };
+    let g = Glyphs::of(BorderStyle::Rounded, None);
+    let draw_one = |spec: &Spec| {
+        let mut c = Canvas::new(80, 24);
+        let p = draw(&mut c, spec, &g, 24);
+        let (_, y) = p.cursor.unwrap();
+        let row = c.text(0, 80, y as u16);
+        (c, p, row)
+    };
+    // Mid-text: the cursor is on the letter after the caret.
+    let (c, p, _) = draw_one(&prompt("main", Some(2), 0));
+    let (x, y) = p.cursor.unwrap();
+    assert_eq!(c.get(x as u16, y as u16).map(|c| c.ch), Some('i'));
+    // A query wider than the box: its end shows, with the caret after it,
+    // inside the border.
+    let long: String = (0..12).map(|i| format!("segment{i}/")).collect();
+    let (_, p, row) = draw_one(&prompt(&long, None, 0));
+    assert!(
+        row.contains("segment11/") && !row.contains("segment0/"),
+        "{row}"
+    );
+    let (x, _) = p.cursor.unwrap();
+    assert!(x < p.x + p.w - 1, "the cursor stays in the box");
+    assert!(p.scroll > 0);
+    // At the start, from that scroll: back to the start.
+    let (c, p2, row) = draw_one(&prompt(&long, Some(0), p.scroll));
+    assert!(row.contains("segment0/"), "{row}");
+    assert_eq!(p2.scroll, 0);
+    let (x, y) = p2.cursor.unwrap();
+    assert_eq!(c.get(x as u16, y as u16).map(|c| c.ch), Some('s'));
+}

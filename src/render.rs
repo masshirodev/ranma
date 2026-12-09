@@ -608,15 +608,21 @@ fn draw_pane(
         } else {
             inner.y + inner.h - 1
         };
+        // The query scrolls in what the row has left after the `/` and the
+        // verdict, to keep the caret in view.
+        let verdict = if s.failed && !s.query.is_empty() {
+            "   (no match)"
+        } else {
+            ""
+        };
+        let room = (inner.w as usize)
+            .saturating_sub(1 + verdict.width())
+            .max(1);
+        let view = s.query.view(room);
         let prompt = format!(
-            "{}{}{}",
+            "{}{}{verdict}",
             if s.backward { "?" } else { "/" },
-            s.query,
-            if s.failed && !s.query.is_empty() {
-                "   (no match)"
-            } else {
-                ""
-            }
+            view.text(),
         );
         let style = Style::default()
             .fg(color(colors.mode_fg))
@@ -631,7 +637,7 @@ fn draw_pane(
             style,
         );
         buf.set_stringn(inner.x, y, &prompt, inner.w as usize, style);
-        let cx = inner.x + (1 + s.query.width() as u16).min(inner.w.saturating_sub(1));
+        let cx = inner.x + (1 + view.caret_col as u16).min(inner.w.saturating_sub(1));
         let at = Position::new(cx, y);
         f.set_cursor_position(at);
         return Some((
@@ -2381,7 +2387,7 @@ fn draw_sheet(f: &mut Frame, app: &App, p: &Picker, l: &crate::app::SheetLayout)
     }
 }
 
-fn draw_picker(f: &mut Frame, app: &App, _p: &Picker) {
+fn draw_picker(f: &mut Frame, app: &App, p: &Picker) {
     use crate::pickerview::{Attr, Canvas, Fg, Glyphs, Ground};
     let Some((spec, placed)) = app.picker_placed() else {
         return;
@@ -2396,6 +2402,9 @@ fn draw_picker(f: &mut Frame, app: &App, _p: &Picker) {
         &Glyphs::of(theme.border.overlay(), theme.border.six_chars()),
         placed,
     );
+    // The next frame scrolls a long query from where this one left it.
+    p.query
+        .remember_scroll(drawn.scroll + p.query_shift(&spec.query));
     let cursor_bg = picker_cursor_bg(c, &app.host_colors);
     let attrs = |a: Attr| match a {
         Attr::Plain => Modifier::empty(),

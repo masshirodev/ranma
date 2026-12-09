@@ -8,6 +8,7 @@
 //! changed by typing it: `?` lists the binds (help), `:` or `>` lists every
 //! action and runs a typed one. No prefix is help.
 
+use crate::lineedit::{self, Cmd, Edit, LineEdit};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::keys::Chord;
@@ -135,7 +136,8 @@ pub struct Picker {
     /// Shown in place of the query line when there is nothing to type (a
     /// yes/no question).
     pub message: Option<String>,
-    pub query: String,
+    /// What is typed, with its caret (`lineedit`).
+    pub query: LineEdit,
     items: Vec<Item>,
     /// Index into `visible()`, not into `items`.
     pub selected: usize,
@@ -159,7 +161,7 @@ impl Picker {
             kind,
             title: title.into(),
             message: None,
-            query: String::new(),
+            query: LineEdit::new(),
             items,
             selected: 0,
             touched: false,
@@ -171,7 +173,7 @@ impl Picker {
 
     pub fn prompt(kind: Kind, title: impl Into<String>, initial: &str) -> Picker {
         let mut p = Picker::new(kind, title, Vec::new());
-        p.query = initial.to_string();
+        p.query.set(initial);
         p
     }
 
@@ -185,10 +187,10 @@ impl Picker {
     /// The palette, opened in a mode: its prefix is already typed.
     pub fn palette(items: Vec<Item>, mode: PaletteMode) -> Picker {
         let mut p = Picker::new(Kind::Palette, "", items);
-        p.query = match mode {
-            PaletteMode::Help => "?".into(),
-            PaletteMode::Command => ":".into(),
-        };
+        p.query.set(match mode {
+            PaletteMode::Help => "?",
+            PaletteMode::Command => ":",
+        });
         p
     }
 
@@ -382,21 +384,43 @@ impl Picker {
     /// Put an action's name in the query, ready for its argument.
     fn complete(&mut self, name: &str) {
         let prefix = self.query.chars().next().filter(|c| matches!(c, ':' | '>'));
-        self.query = format!("{}{name} ", prefix.unwrap_or(':'));
+        self.query.set(format!("{}{name} ", prefix.unwrap_or(':')));
         self.selected = 0;
     }
 
-    /// What Ctrl+U leaves: the palette keeps its mode.
-    fn cleared(&self) -> String {
+    /// How many bytes of the query come before what the box shows of it
+    /// (`shown`): the palette's mode prefix, else none.
+    pub fn query_shift(&self, shown: &str) -> usize {
+        if self.query.ends_with(shown) {
+            self.query.len() - shown.len()
+        } else {
+            0
+        }
+    }
+
+    /// Where editing stops on the left: after the palette's mode prefix, so
+    /// Home, ctrl+u and the word keys keep the mode. Backspace right after it
+    /// still takes it, which is how the mode is changed.
+    fn floor(&self) -> usize {
         match self.palette_mode() {
-            Some(_) => self
-                .query
-                .chars()
-                .next()
-                .filter(|c| matches!(c, ':' | '>' | '?'))
-                .map(String::from)
-                .unwrap_or_default(),
-            None => String::new(),
+            Some(_) if self.query.starts_with([':', '>', '?']) => 1,
+            _ => 0,
+        }
+    }
+
+    /// A key for the query line, after the picker's own keys had their turn.
+    fn edit(&mut self, key: &KeyEvent) {
+        let Some(cmd) = lineedit::command(key) else {
+            return;
+        };
+        let floor = self.floor();
+        let edit = if cmd == Cmd::Backspace && self.query.caret() == floor {
+            self.query.apply(cmd, 0)
+        } else {
+            self.query.apply(cmd, floor)
+        };
+        if edit == Edit::Changed {
+            self.selected = 0;
         }
     }
 
@@ -484,7 +508,10 @@ impl Picker {
                 }
             }
             KeyCode::Up => self.selected = self.selected.saturating_sub(1),
-            KeyCode::Char('p' | 'k') if ctrl => self.selected = self.selected.saturating_sub(1),
+            KeyCode::Char('p') if ctrl => self.selected = self.selected.saturating_sub(1),
+            KeyCode::Char('k') if ctrl && !self.is_prompt() => {
+                self.selected = self.selected.saturating_sub(1)
+            }
             KeyCode::Down | KeyCode::Tab => {
                 self.selected = (self.selected + 1).min(n.saturating_sub(1))
             }
@@ -496,22 +523,12 @@ impl Picker {
             KeyCode::PageDown => {
                 self.selected = (self.selected + self.step()).min(n.saturating_sub(1))
             }
-            // The query has no cursor to move, so Home and End are the list's.
-            KeyCode::Home => self.selected = 0,
-            KeyCode::End => self.selected = n.saturating_sub(1),
-            KeyCode::Backspace => {
-                self.query.pop();
-                self.selected = 0;
-            }
-            KeyCode::Char('u') if ctrl => {
-                self.query = self.cleared();
-                self.selected = 0;
-            }
-            KeyCode::Char(c) if !ctrl => {
-                self.query.push(c);
-                self.selected = 0;
-            }
-            _ => {}
+            // A list's Home and End, and ctrl+k (up), are the list's, as
+            // before the query had a caret; a prompt has no list, so there
+            // they edit the line (DESIGN.md, "Text fields have a caret").
+            KeyCode::Home if !self.is_prompt() => self.selected = 0,
+            KeyCode::End if !self.is_prompt() => self.selected = n.saturating_sub(1),
+            _ => self.edit(key),
         }
         Outcome::Open
     }
@@ -524,7 +541,7 @@ impl Picker {
     }
 
     pub fn paste(&mut self, text: &str) {
-        self.query.push_str(text.lines().next().unwrap_or(""));
+        self.query.insert_str(text.lines().next().unwrap_or(""));
         self.selected = 0;
     }
 }
@@ -782,6 +799,93 @@ mod tests {
         typed(&mut p, "det");
         p.key(&KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
         assert_eq!(p.query, ">");
+    }
+
+    fn with(p: &mut Picker, code: KeyCode, m: KeyModifiers) -> Outcome {
+        p.key(&KeyEvent::new(code, m))
+    }
+
+    #[test]
+    fn a_prompt_edits_at_its_caret_with_home_and_end_too() {
+        let mut p = Picker::prompt(Kind::LuaInput, "API", "https://kumiko.ink/hours");
+        for _ in 0..5 {
+            key(&mut p, KeyCode::Left);
+        }
+        typed(&mut p, "api/");
+        assert_eq!(p.query, "https://kumiko.ink/api/hours");
+        // No list in a prompt: Home and End are the line's ends, ctrl+k
+        // takes the rest of it.
+        key(&mut p, KeyCode::Home);
+        assert_eq!(p.query.caret(), 0);
+        key(&mut p, KeyCode::Delete);
+        key(&mut p, KeyCode::End);
+        assert_eq!(p.query.caret(), 27);
+        with(&mut p, KeyCode::Char('b'), KeyModifiers::ALT);
+        with(&mut p, KeyCode::Char('k'), KeyModifiers::CONTROL);
+        assert_eq!(p.query, "ttps://kumiko.ink/api/");
+        with(&mut p, KeyCode::Char('w'), KeyModifiers::CONTROL);
+        assert_eq!(p.query, "");
+        // A paste goes in at the caret, its first line only.
+        p.query.set("ab");
+        key(&mut p, KeyCode::Left);
+        p.paste("XY\nZ");
+        assert_eq!(p.query, "aXYb");
+        assert_eq!(key(&mut p, KeyCode::Enter), Outcome::Submit("aXYb".into()));
+    }
+
+    #[test]
+    fn a_list_keeps_its_keys_and_the_query_gets_the_rest() {
+        let mut p = Picker::new(Kind::Sessions, "s", items(&["one", "two", "three"]));
+        // Home, End and ctrl+k still move the list.
+        key(&mut p, KeyCode::End);
+        assert_eq!(p.selected, 2);
+        with(&mut p, KeyCode::Char('k'), KeyModifiers::CONTROL);
+        assert_eq!(p.selected, 1);
+        key(&mut p, KeyCode::Home);
+        assert_eq!(p.selected, 0);
+        // ←→ and ctrl+a/e move the caret; a change selects the best again,
+        // a move does not.
+        typed(&mut p, "tre");
+        key(&mut p, KeyCode::Left);
+        key(&mut p, KeyCode::Left);
+        typed(&mut p, "h");
+        assert_eq!((p.query.as_str(), p.query.caret()), ("thre", 2));
+        key(&mut p, KeyCode::Backspace);
+        assert_eq!((p.query.as_str(), p.query.caret()), ("tre", 1));
+        typed(&mut p, "h");
+        key(&mut p, KeyCode::Down);
+        assert_eq!(p.selected, 1, "three, and a new session named thre");
+        with(&mut p, KeyCode::Char('e'), KeyModifiers::CONTROL);
+        assert_eq!((p.query.caret(), p.selected), (4, 1));
+        with(&mut p, KeyCode::Char('u'), KeyModifiers::CONTROL);
+        assert_eq!((p.query.as_str(), p.selected), ("", 0));
+    }
+
+    #[test]
+    fn the_palette_caret_stays_after_its_prefix() {
+        let mut p = palette(PaletteMode::Command);
+        typed(&mut p, "detach now");
+        with(&mut p, KeyCode::Char('a'), KeyModifiers::CONTROL);
+        assert_eq!(p.query.caret(), 1, "after the `:`, not before it");
+        key(&mut p, KeyCode::Left);
+        assert_eq!(p.query.caret(), 1);
+        typed(&mut p, "x");
+        assert_eq!(p.query, ":xdetach now");
+        // Word back and ctrl+u stop at the prefix.
+        with(&mut p, KeyCode::Char('e'), KeyModifiers::CONTROL);
+        with(&mut p, KeyCode::Char('w'), KeyModifiers::CONTROL);
+        with(&mut p, KeyCode::Char('w'), KeyModifiers::CONTROL);
+        assert_eq!(p.query, ":");
+        typed(&mut p, "ab");
+        key(&mut p, KeyCode::Left);
+        with(&mut p, KeyCode::Char('u'), KeyModifiers::CONTROL);
+        assert_eq!((p.query.as_str(), p.query.caret()), (":b", 1));
+        // Backspace right after it still takes it: that changes the mode.
+        key(&mut p, KeyCode::Backspace);
+        assert_eq!(p.palette_mode(), Some((PaletteMode::Help, "b")));
+        assert_eq!(p.query_shift("b"), 0);
+        p.query.set("?x");
+        assert_eq!(p.query_shift("x"), 1);
     }
 
     #[test]

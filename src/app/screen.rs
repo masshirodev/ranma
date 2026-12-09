@@ -337,7 +337,7 @@ impl App {
             let (hook, q) = {
                 let ps = self.plugin_screen.as_mut().expect("checked");
                 ps.query_due = None;
-                (ps.hooks.on_query.clone(), ps.screen.query.clone())
+                (ps.hooks.on_query.clone(), ps.screen.query.to_string())
             };
             self.call_hook(&hook, q);
         }
@@ -371,7 +371,16 @@ impl App {
                 self.screen_outcome(outcome);
                 true
             }
-            Event::Key(_) | Event::Paste(_) => true,
+            Event::Paste(text) => {
+                let Some(ps) = self.plugin_screen.as_mut() else {
+                    return false;
+                };
+                let outcome = ps.screen.paste(text);
+                self.dirty = true;
+                self.screen_outcome(outcome);
+                true
+            }
+            Event::Key(_) => true,
             Event::Mouse(m) => self.screen_mouse(*m),
             _ => false,
         }

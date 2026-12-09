@@ -10,6 +10,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::lineedit::{Edit, LineEdit};
 use crate::settings::{Grid, Lines, Paint, St, bst_bg, len, panel_width, st, trunc};
 use crate::theme::{BorderStyle, Color};
 
@@ -776,7 +777,7 @@ pub struct Ask {
     /// The answers: key, label, and the role the key is drawn in.
     pub keys: Vec<(String, String, Role)>,
     /// A line being typed, in the filter's place: its prefix and its text.
-    pub input: Option<(String, String)>,
+    pub input: Option<(String, LineEdit)>,
 }
 
 /// What `s:push` covered: the view `esc` goes back to.
@@ -786,7 +787,7 @@ pub struct Back {
     pub subtitle: Option<String>,
     pub count: Option<String>,
     pub filter: Filter,
-    pub query: String,
+    pub query: LineEdit,
     pub keys: Vec<(String, String)>,
     pub alts: Vec<(String, String)>,
     pub card: Vec<(String, String, Option<String>)>,
@@ -820,7 +821,7 @@ pub struct Screen {
 
     /// The selected row, by id.
     pub sel: Option<String>,
-    pub query: String,
+    pub query: LineEdit,
     /// The query is one the user typed (not one the plugin opened the
     /// screen with or set): `esc` clears it before it closes the screen.
     pub typed: bool,
@@ -1121,11 +1122,6 @@ impl Screen {
         }
         if self.filtering {
             match k.code {
-                KeyCode::Char('u') if k.modifiers.contains(KeyModifiers::CONTROL) => {
-                    self.query.clear();
-                    self.typed = false;
-                    return self.query_changed();
-                }
                 KeyCode::Esc => {
                     self.filtering = false;
                     self.query.clear();
@@ -1137,19 +1133,16 @@ impl Screen {
                 KeyCode::Down => self.move_sel(true),
                 KeyCode::PageUp => self.move_by(-(self.page() as isize)),
                 KeyCode::PageDown => self.move_by(self.page() as isize),
+                // Home and End stay the list's, as they were before the
+                // filter had a caret: ctrl+a and ctrl+e reach its ends.
                 KeyCode::Home => self.move_by(isize::MIN),
                 KeyCode::End => self.move_by(isize::MAX),
-                KeyCode::Backspace => {
-                    self.query.pop();
-                    self.typed = !self.query.is_empty();
-                    return self.query_changed();
+                _ => {
+                    if self.query.key(k) == Some(Edit::Changed) {
+                        self.typed = !self.query.is_empty();
+                        return self.query_changed();
+                    }
                 }
-                KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => {
-                    self.query.push(c);
-                    self.typed = true;
-                    return self.query_changed();
-                }
-                _ => {}
             }
             return Outcome::Stay;
         }
@@ -1236,23 +1229,37 @@ impl Screen {
         let ask = self.ask.as_mut().expect("checked");
         if let Some((_, text)) = ask.input.as_mut() {
             let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+            let alt = k.modifiers.contains(KeyModifiers::ALT);
+            let mods = ctrl || alt || k.modifiers.contains(KeyModifiers::SHIFT);
             match k.code {
-                KeyCode::Char('u') if ctrl => text.clear(),
-                KeyCode::Char(c) if !ctrl => text.push(c),
-                KeyCode::Backspace => {
-                    text.pop();
-                }
                 KeyCode::Enter | KeyCode::Esc => {
                     let ask = self.ask.take().expect("checked");
-                    let text = ask.input.map(|(_, t)| t);
+                    let text = ask.input.map(|(_, t)| t.into_string());
                     return Outcome::Ask(name.to_string(), text, row);
                 }
+                // What the line took before it had a caret stays the
+                // line's: typing, Backspace and ctrl+u.
+                KeyCode::Char(_) if !ctrl && !alt => {
+                    text.key(k);
+                }
+                KeyCode::Backspace if !mods => {
+                    text.key(k);
+                }
+                KeyCode::Char('u') if ctrl => {
+                    text.key(k);
+                }
+                // Another key the ask names (ctrl+e, say) answers it, before
+                // the line could take it: a plugin's keys keep working.
+                _ if ask.keys.iter().any(|(key, _, _)| key == name) => {
+                    let ask = self.ask.take().expect("checked");
+                    return Outcome::Ask(
+                        name.to_string(),
+                        ask.input.map(|(_, t)| t.into_string()),
+                        row,
+                    );
+                }
                 _ => {
-                    // Another key the ask names (ctrl+e, say) answers it.
-                    if ask.keys.iter().any(|(key, _, _)| key == name) {
-                        let ask = self.ask.take().expect("checked");
-                        return Outcome::Ask(name.to_string(), ask.input.map(|(_, t)| t), row);
-                    }
+                    text.key(k);
                 }
             }
             return Outcome::Stay;
@@ -1260,6 +1267,23 @@ impl Screen {
         if name == "esc" || ask.keys.iter().any(|(key, _, _)| key == name) {
             self.ask = None;
             return Outcome::Ask(name.to_string(), None, row);
+        }
+        Outcome::Stay
+    }
+
+    /// A paste: its first line goes in at the caret of an ask's line, else
+    /// of the filter while it is being typed; anywhere else it is dropped.
+    pub fn paste(&mut self, text: &str) -> Outcome {
+        let line = text.lines().next().unwrap_or("");
+        if let Some(ask) = self.ask.as_mut() {
+            if let Some((_, t)) = ask.input.as_mut() {
+                t.insert_str(line);
+            }
+            return Outcome::Stay;
+        }
+        if self.filtering && !self.adopting && self.query.insert_str(line) == Edit::Changed {
+            self.typed = true;
+            return self.query_changed();
         }
         Outcome::Stay
     }
@@ -1315,7 +1339,7 @@ impl Screen {
 
     fn query_changed(&mut self) -> Outcome {
         match self.filter {
-            Filter::Plugin => Outcome::Query(self.query.clone()),
+            Filter::Plugin => Outcome::Query(self.query.to_string()),
             _ => {
                 if let Some(r) = self.selected() {
                     self.sel = Some(r.id.clone());
@@ -1517,18 +1541,31 @@ impl Screen {
 
         // The first row: the filter, or the plugin's subtitle; its count.
         let count = self.count.clone().unwrap_or_default();
+        let caret = St::default().bg("toast_fg");
         if let Some((prefix, text)) = self.ask.as_ref().and_then(|a| a.input.as_ref()) {
-            // An ask's line, in the filter's place.
-            let mut qx = s.put(x0, q_y, prefix, st("bar_accent").bold());
-            qx = s.put(qx + 1, q_y, text, st("toast_fg").bold());
-            s.set(qx, q_y, ' ', St::default().bg("toast_fg"));
+            // An ask's line, in the filter's place, scrolled in its width
+            // to keep the caret in view.
+            let qx = s.put(x0, q_y, prefix, st("bar_accent").bold());
+            let room = (x0 + cw - qx - 1).max(1) as usize;
+            s.put_view(
+                qx + 1,
+                q_y,
+                &text.view(room),
+                st("toast_fg").bold(),
+                Some(caret),
+            );
         } else if self.filter != Filter::Off {
             if !self.query.is_empty() {
-                let mut qx = s.put(x0, q_y, "/", st("bar_accent").bold());
-                qx = s.put(qx + 1, q_y, &self.query, st("toast_fg").bold());
-                if self.filtering {
-                    s.set(qx, q_y, ' ', St::default().bg("toast_fg"));
-                }
+                let qx = s.put(x0, q_y, "/", st("bar_accent").bold());
+                let gap = if count.is_empty() { 0 } else { len(&count) + 1 };
+                let room = (x0 + cw - qx - 1 - gap).max(1) as usize;
+                s.put_view(
+                    qx + 1,
+                    q_y,
+                    &self.query.view(room),
+                    st("toast_fg").bold(),
+                    self.filtering.then_some(caret),
+                );
             } else {
                 let qx = s.put(x0, q_y, "/", st("bar_dim").bold());
                 if self.filtering {
@@ -2585,7 +2622,7 @@ mod tests {
             title: s("history"),
             chip: s("HIST"),
             filter: Filter::Plugin,
-            query: s("panic"),
+            query: s("panic").into(),
             count: Some(s("5 matches")),
             detail: 6,
             sel: Some(s("m1")),
@@ -3673,7 +3710,7 @@ mod tests {
 
         let mut filtered = hako(Vec::new());
         filtered.count = Some(s("2 of 34"));
-        filtered.query = s("updates");
+        filtered.query = s("updates").into();
         filtered.typed = true;
         let want = hako_mock("6a · A filter by state: /updates · 60 cells");
         let g = draw(&filtered);
@@ -3728,7 +3765,7 @@ mod tests {
                 .contains(&(s("enter"), s("open")))
         );
         // A filter opens every fold, and clearing it folds them again.
-        scr.query = s("ranma");
+        scr.query = s("ranma").into();
         assert_eq!(ids(&scr).len(), 5);
         assert!(!scr.is_folded("g:a"));
         scr.query.clear();
@@ -3775,6 +3812,106 @@ mod tests {
         head(t, None)
     }
 
+    fn chord(scr: &mut Screen, code: KeyCode, m: KeyModifiers) -> Outcome {
+        scr.key(&KeyEvent::new(code, m))
+    }
+
+    /// The character under the caret as drawn at 80×24, and its row.
+    fn drawn_caret(scr: &Screen) -> Option<(String, char)> {
+        let g = scr.draw(
+            80,
+            24,
+            Some(23),
+            &Lines::of(BorderStyle::Rounded, None),
+            BorderStyle::Rounded,
+        );
+        (0..24).find_map(|y| {
+            (0..80).find_map(|x| {
+                let c = g.get(x, y)?;
+                (c.bg == Paint::Role("toast_fg")).then(|| (g.text(0, 80, y), c.ch))
+            })
+        })
+    }
+
+    #[test]
+    fn an_asks_line_has_a_caret_and_the_asks_own_keys_win() {
+        let line = |keys: &[&str]| Ask {
+            blocks: Vec::new(),
+            keys: keys
+                .iter()
+                .map(|k| (s(k), s("do it"), Role::Normal))
+                .collect(),
+            input: Some((s("+"), "ownr/repo".into())),
+        };
+        let mut scr = hako(vec![plugin("a.ranma", "", Role::Normal)]);
+        scr.ask = Some(line(&["ctrl+e"]));
+        chord(&mut scr, KeyCode::Char('a'), KeyModifiers::CONTROL);
+        chord(&mut scr, KeyCode::Char('f'), KeyModifiers::ALT);
+        chord(&mut scr, KeyCode::Left, KeyModifiers::NONE);
+        press(&mut scr, "e");
+        let text = |scr: &Screen| scr.ask.as_ref().unwrap().input.clone().unwrap().1;
+        assert_eq!((text(&scr).as_str(), text(&scr).caret()), ("owner/repo", 4));
+        let (row, under) = drawn_caret(&scr).unwrap();
+        assert_eq!(under, 'r', "the caret is on the letter after it");
+        assert!(row.contains("+ owner/repo"), "{row}");
+        // A paste goes in at the caret.
+        scr.paste("\u{2010}x\nnot this");
+        assert_eq!(text(&scr), "owne\u{2010}xr/repo");
+        // ctrl+e is the ask's here: it answers, with the line.
+        match chord(&mut scr, KeyCode::Char('e'), KeyModifiers::CONTROL) {
+            Outcome::Ask(k, t, _) => {
+                assert_eq!(
+                    (k.as_str(), t.as_deref()),
+                    ("ctrl+e", Some("owne\u{2010}xr/repo"))
+                )
+            }
+            o => panic!("{o:?}"),
+        }
+        // Without it, ctrl+e is the end of the line, and ctrl+w a word back.
+        scr.ask = Some(line(&["y"]));
+        chord(&mut scr, KeyCode::Home, KeyModifiers::NONE);
+        chord(&mut scr, KeyCode::Char('e'), KeyModifiers::CONTROL);
+        assert_eq!(text(&scr).caret(), 9);
+        chord(&mut scr, KeyCode::Delete, KeyModifiers::NONE);
+        chord(&mut scr, KeyCode::Char('w'), KeyModifiers::CONTROL);
+        assert_eq!(text(&scr), "");
+        assert!(scr.ask.is_some(), "editing keys do not answer");
+    }
+
+    #[test]
+    fn the_filter_has_a_caret_and_home_end_stay_the_lists() {
+        let mut scr = hako(vec![
+            plugin("alpha.ranma", "", Role::Normal),
+            plugin("beta.ranma", "", Role::Normal),
+        ]);
+        press(&mut scr, "/");
+        press(&mut scr, "a");
+        press(&mut scr, "p");
+        press(&mut scr, "left");
+        press(&mut scr, "l");
+        assert_eq!((scr.query.as_str(), scr.query.caret()), ("alp", 2));
+        let (_, under) = drawn_caret(&scr).unwrap();
+        assert_eq!(under, 'p');
+        // Home is still the list's.
+        press(&mut scr, "home");
+        assert_eq!(scr.query.caret(), 2);
+        chord(&mut scr, KeyCode::Char('e'), KeyModifiers::CONTROL);
+        // The plugin answers this filter: a paste asks it again.
+        assert_eq!(scr.paste("ha"), Outcome::Query(s("alpha")));
+        assert_eq!(scr.query, "alpha");
+        assert!(scr.typed);
+        // Moving the caret is not a change of the filter.
+        let before = scr.query.clone();
+        press(&mut scr, "left");
+        assert_eq!(scr.query.as_str(), before.as_str());
+        chord(&mut scr, KeyCode::Char('u'), KeyModifiers::CONTROL);
+        assert_eq!(scr.query, "a");
+        // Not filtering, a paste is not text for anything.
+        press(&mut scr, "enter");
+        assert_eq!(scr.paste("zz"), Outcome::Stay);
+        assert_eq!(scr.query, "a");
+    }
+
     #[test]
     fn esc_clears_a_typed_filter_then_closes_and_ctrl_u_clears_the_line() {
         let mut scr = hako(vec![plugin("a.ranma", "", Role::Normal)]);
@@ -3795,7 +3932,7 @@ mod tests {
         );
         assert_eq!(press(&mut scr, "esc"), Outcome::Close, "the second closes");
         let mut preset = hako(vec![plugin("a.ranma", "", Role::Normal)]);
-        preset.query = s("panic");
+        preset.query = s("panic").into();
         assert_eq!(
             press(&mut preset, "esc"),
             Outcome::Close,
@@ -3813,7 +3950,7 @@ mod tests {
             plugin("b.ranma", "↑ 2", Role::Accent),
         ]);
         old.sel = Some(s("b.ranma"));
-        old.query = s("ranma");
+        old.query = s("ranma").into();
         old.typed = true;
         old.folds.insert(s("g:a"), true);
         old.adopting = true;

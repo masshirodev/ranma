@@ -41,6 +41,22 @@ commit log has the detail.
 ### Fixed
 
 - `ranma --dump-types` declared a bar side as names only, so an editor flagged every group (`{ "cpu", "mem", style = "sys" }`, "Cannot assign `table` to `string`") and `center_min`. Groups, with their `style` and `priority`, and `center_min` are declared now.
+- Text fields have a caret (card c487). A picker's query, prompts
+  (`ranma.input`, renames), values typed in the settings panel, the settings
+  and screen filters, a screen's `s:ask` line and copy mode's search were
+  append-only: typing added at the end and Backspace took the last
+  character, so a typo mid-URL meant retyping the rest. They now share one
+  line editor: `←→`, `home` `end` and `ctrl+a` `ctrl+e`, words with
+  `alt+b` `alt+f` or `ctrl+←→`, `backspace` and `delete` at the caret,
+  `ctrl+w`, `alt+backspace`, `ctrl+u` (to the start) and `ctrl+k` (to the
+  end), and a paste in at the caret. Wide characters take two cells, an
+  accented letter or a joined emoji is one step, and a line longer than its
+  field scrolls to keep the caret in view. Keys that already meant
+  something keep it: a list picker's `home` `end` and `ctrl+k`, the
+  settings filter's `←→` and `home` `end`, a screen filter's `home` `end`,
+  and any key an `s:ask` names. A paste now reaches the settings filter, a
+  screen's filter and `s:ask` line, and copy mode's search, which dropped
+  it. See doc/CONFIG.md, "Typing a line".
 - `label = "number"` on the workspaces module no longer empties
   `{program}`, `{icon}` and `{cwd}` in `border.title_format` (and the
   `[tabs]` formats and the `icon` piece). ranma stopped reading what runs in

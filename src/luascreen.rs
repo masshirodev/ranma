@@ -160,7 +160,7 @@ impl Update {
             s.title = t;
         }
         if let Some(q) = self.query {
-            s.query = q;
+            s.query = q.into();
             s.typed = false;
         }
         if let Some(v) = self.status {
@@ -403,7 +403,7 @@ fn read_ask(lua: &Lua, t: &Table, hooks: &mut Hooks, who: &str) -> mlua::Result<
             Some((
                 i.get::<Option<String>>("prefix")?
                     .unwrap_or_else(|| ">".into()),
-                i.get::<Option<String>>("text")?.unwrap_or_default(),
+                i.get::<Option<String>>("text")?.unwrap_or_default().into(),
             ))
         }
     };
@@ -870,7 +870,7 @@ fn read_spec(lua: &Lua, t: &Table) -> mlua::Result<(Screen, Hooks)> {
         empty: t.get("empty")?,
         // A screen may open already answering a query (the pattern a
         // prompt asked for); `/` then edits it.
-        query: t.get::<Option<String>>("query")?.unwrap_or_default(),
+        query: t.get::<Option<String>>("query")?.unwrap_or_default().into(),
         ..Screen::default()
     };
     Ok((screen, hooks))
