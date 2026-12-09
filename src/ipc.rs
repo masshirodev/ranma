@@ -1133,7 +1133,8 @@ mod tests {
         // can be copied into a process another test forks in that moment
         // (a pane's shell), which holds it open until it execs, so a connect
         // reaches it and the file reads as a live ranma. macOS forks slowly
-        // enough to lose that race (card c513).
+        // enough to lose that race (card c513), and so did Linux under
+        // `cargo llvm-cov`'s load (card c500, same line, same message).
         drop(std::os::unix::net::UnixDatagram::bind(&path).unwrap());
         assert!(path.exists());
         let (tx3, rx3) = std::sync::mpsc::channel();
