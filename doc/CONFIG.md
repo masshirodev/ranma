@@ -2366,7 +2366,10 @@ with a tick on its border in the anchor's column. `anchor` is `{ pane, line,
 col, span }`, numbered as [pane handles](#pane-handles) number lines (`pane`
 defaults to the focused one, `span` to 1). `content` is a `title`, up to three
 `lines` (text, or segments `{ text, role, strong = }`), and `keys`, drawn as
-the footer draws keys. It goes on any key (which still does what it does), when
+the footer draws keys. A tooltip is at most 52 cells wide (48 of text); a
+longer line wraps at spaces, and a word longer than that (an address) is
+broken across rows, so pass the whole text rather than cutting it to a width.
+A tooltip too tall for the room on either side of its anchor ends in `…`. It goes on any key (which still does what it does), when
 the pointer leaves the span, or when the pane scrolls. `ranma.tooltip(nil)`
 takes it down. One at a time; a tooltip takes no keys, so hovering over a
 shell never swallows one. Only from a bind, hook, module or timer.

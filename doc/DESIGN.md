@@ -1146,6 +1146,26 @@ Where it departs from the handoff:
   (columns are cells, Lua strings are bytes), and the invalid UTF-8 failed
   the hook on its way back into Rust.
 
+**Tooltips wrap inside 52 cells** (2026-12-08, card c484). The handoff caps
+a tooltip at 52 cells, border and padding included, because it is "a small box
+anchored to one cell": it sits over the very text it explains, and a wider one
+would hide more of the pane than the thing it describes. It said nothing of a
+line longer than that, and the port cut it, so linkhover's addresses lost
+their ends. Now a longer line wraps inside the cap rather than widening the
+box (`TOOLTIP_MAX_W`, `screen::wrap_tip`): at spaces, which are dropped; a
+word longer than a row (an address) starts a row of its own and is broken at
+each row's end, as a toast breaks one; columns are counted in cells, so a
+wide character takes two and is never split. Wrapping keeps the cap of three
+lines a plugin may pass (keys included): that limits what a plugin says, the
+rows it wraps into are ranma's business, so every plugin is spared knowing
+the width. A taller tooltip still goes below the anchor when it fits, else
+above; when it fits on neither side it takes the roomier one (below on a tie)
+and its last row ends in `…`, so it never covers the bar or the anchor's
+row. With no room for even one row it is not drawn.
+The cost: cutting a link in the middle (`trunc_mid`, the handoff's
+`https://github.com/mas…doc/CONFIG.md#plugins`) stays a plugin's choice, and
+a plugin that wants the whole address now gets it at the price of rows.
+
 Not done yet: the handoff's rule that the nested-ranma label gives way to
 badges when both share the title's edge (bar on top, title on top). Each still
 lays itself out on its own there. The two only meet in that configuration.

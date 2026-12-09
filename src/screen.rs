@@ -2079,10 +2079,116 @@ pub fn title_run(
 /// A tooltip's line: segments of text, each in a role (strong or not).
 pub type TipLine = Vec<(String, Role, bool)>;
 
+/// A tooltip is at most this many cells wide, border and padding included
+/// (the handoff's "small box anchored to one cell", PLUGIN_PANEL.md,
+/// "Tooltips"): a longer line wraps inside it rather than widening it over
+/// the pane it describes (DESIGN.md, "Tooltips wrap inside 52 cells").
+pub const TOOLTIP_MAX_W: i32 = 52;
+
+/// The cells a character takes on the screen: two for a wide one, none for a
+/// control or combining one (the grid has no cell to put those in).
+fn cells(c: char) -> i32 {
+    unicode_width::UnicodeWidthChar::width(c).unwrap_or(0) as i32
+}
+
+/// The cells a tooltip line takes.
+fn tip_width(l: &TipLine) -> i32 {
+    l.iter().flat_map(|(t, _, _)| t.chars()).map(cells).sum()
+}
+
+/// A tooltip line wrapped to `w` cells. It breaks at spaces, and the spaces
+/// it breaks at are dropped; a word longer than a row starts a row of its own
+/// and is broken where each row ends (as a toast breaks one); a wide
+/// character counts two cells and is never split. Each piece keeps its role.
+pub(crate) fn wrap_tip(line: &TipLine, w: i32) -> Vec<TipLine> {
+    type C = (char, Role, bool, i32);
+    let w = w.max(1);
+    let all: Vec<C> = line
+        .iter()
+        .flat_map(|(t, r, s)| t.chars().map(move |c| (c, *r, *s, cells(c))))
+        .collect();
+    let width = |r: &[C]| r.iter().map(|c| c.3).sum::<i32>();
+    let mut rows: Vec<Vec<C>> = vec![Vec::new()];
+    let mut i = 0;
+    while i < all.len() {
+        let space = all[i].0 == ' ';
+        let mut j = i;
+        while j < all.len() && (all[j].0 == ' ') == space {
+            j += 1;
+        }
+        let run = &all[i..j];
+        i = j;
+        let wrapped = rows.len() > 1;
+        let row = rows.last_mut().expect("one row at least");
+        let room = w - width(row);
+        if space {
+            if row.is_empty() && wrapped {
+                // A row the wrap started does not begin with the spaces it broke at.
+            } else if width(run) <= room {
+                row.extend_from_slice(run);
+            } else {
+                rows.push(Vec::new());
+            }
+            continue;
+        }
+        if width(run) <= room {
+            row.extend_from_slice(run);
+            continue;
+        }
+        if width(run) <= w {
+            rows.push(run.to_vec());
+            continue;
+        }
+        if !row.iter().all(|c| c.0 == ' ') {
+            rows.push(Vec::new());
+        }
+        for &c in run {
+            let row = rows.last_mut().expect("one row at least");
+            if !row.is_empty() && width(row) + c.3 > w {
+                rows.push(Vec::new());
+            }
+            rows.last_mut().expect("one row at least").push(c);
+        }
+    }
+    rows.into_iter()
+        .map(|mut r| {
+            while r.last().is_some_and(|c| c.0 == ' ') {
+                r.pop();
+            }
+            let mut out: TipLine = Vec::new();
+            for (c, role, strong, _) in r {
+                match out.last_mut() {
+                    Some((t, lr, ls)) if *lr == role && *ls == strong => t.push(c),
+                    _ => out.push((c.to_string(), role, strong)),
+                }
+            }
+            out
+        })
+        .collect()
+}
+
+/// A row that was cut short ends in `…`, inside `w` cells.
+fn ellipsize(row: &mut TipLine, w: i32) {
+    while tip_width(row) + 1 > w {
+        let Some((t, _, _)) = row.last_mut() else {
+            break;
+        };
+        t.pop();
+        if t.is_empty() {
+            row.pop();
+        }
+    }
+    let role = row.last().map_or(Role::Normal, |(_, r, _)| *r);
+    row.push(("…".to_string(), role, false));
+}
+
 /// A tooltip anchored at (`ax`, `ay`), inside `area` (x, y, w, h): below the
 /// anchor when it fits, else above, never over the anchor's row; its left edge
 /// 3 cells before the anchor, pushed left at the right edge; a tick on the
-/// near border in the anchor's column. Returns where it went.
+/// near border in the anchor's column. Lines longer than the tooltip's
+/// widest ([`TOOLTIP_MAX_W`]) wrap. When it fits on neither side, it takes
+/// the roomier one and its last row ends in `…`; with no room for one row it
+/// is not drawn (width and height 0). Returns where it went.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_tooltip(
     s: &mut Grid,
@@ -2100,17 +2206,27 @@ pub fn draw_tooltip(
         lines.push(vec![(t.to_string(), Role::Normal, true)]);
     }
     lines.extend(body.iter().cloned());
-    let max_w = 52.min(aw);
-    let inner = (max_w - 4).min(
-        lines
-            .iter()
-            .map(|l| l.iter().map(|(t, _, _)| len(t)).sum::<i32>())
-            .max()
-            .unwrap_or(0),
-    );
+    let max_w = TOOLTIP_MAX_W.min(aw);
+    let inner = (max_w - 4)
+        .min(lines.iter().map(tip_width).max().unwrap_or(0))
+        .max(1);
+    let mut rows: Vec<TipLine> = lines.iter().flat_map(|l| wrap_tip(l, inner)).collect();
     let w = inner + 4;
-    let h = lines.len() as i32 + 2;
-    let below = ay + 1 + h <= ayy + ah;
+    let want = rows.len() as i32 + 2;
+    let room_below = ayy + ah - (ay + 1);
+    let room_above = ay - ayy;
+    let below = want <= room_below || (want > room_above && room_below >= room_above);
+    let room = if below { room_below } else { room_above };
+    if room < 3 {
+        return (ax, ay, 0, 0);
+    }
+    if want > room {
+        rows.truncate((room - 2) as usize);
+        if let Some(last) = rows.last_mut() {
+            ellipsize(last, inner);
+        }
+    }
+    let h = rows.len() as i32 + 2;
     let ty = if below { ay + 1 } else { ay - h };
     let mut tx = ax - 3;
     if tx + w > axx + aw {
@@ -2131,14 +2247,29 @@ pub fn draw_tooltip(
             bst,
         );
     }
-    for (i, l) in lines.iter().enumerate() {
-        let old = s.clip;
-        s.clip = Some((tx + 2, ty + 1 + i as i32, inner, 1));
+    for (i, l) in rows.iter().enumerate() {
+        let y = ty + 1 + i as i32;
+        let end = tx + 2 + inner;
         let mut cx = tx + 2;
-        for (t, role, strong) in l {
-            cx = s.put(cx, ty + 1 + i as i32, t, role_st(*role, false, *strong));
+        'row: for (t, role, strong) in l {
+            let st = role_st(*role, false, *strong);
+            for c in t.chars() {
+                let n = cells(c);
+                if n == 0 {
+                    continue;
+                }
+                if cx + n > end {
+                    break 'row;
+                }
+                s.set(cx, y, c, st);
+                // The cell a wide character spills into stays blank, so the
+                // terminal draws the character across both.
+                for k in 1..n {
+                    s.set(cx + k, y, ' ', st);
+                }
+                cx += n;
+            }
         }
-        s.clip = old;
     }
     (tx, ty, w, h)
 }
@@ -2932,6 +3063,177 @@ mod tests {
             (tx + w) as u16,
             ty as u16..(ty + h) as u16,
             "edge tooltip",
+        );
+    }
+
+    fn plain(rows: &[TipLine]) -> Vec<String> {
+        rows.iter()
+            .map(|r| r.iter().map(|(t, _, _)| t.as_str()).collect())
+            .collect()
+    }
+
+    fn one(t: &str) -> TipLine {
+        vec![(t.to_string(), Role::Normal, false)]
+    }
+
+    #[test]
+    fn a_tooltip_line_wraps_at_spaces_and_breaks_a_word_too_long_for_a_row() {
+        assert_eq!(
+            plain(&wrap_tip(&one("the quick brown fox jumps"), 10)),
+            ["the quick", "brown fox", "jumps"],
+            "broken at spaces, which are dropped"
+        );
+        assert_eq!(
+            plain(&wrap_tip(&one("see https://example.com/abcdef"), 10)),
+            ["see", "https://ex", "ample.com/", "abcdef"],
+            "a word longer than a row starts its own and is broken at each row's end"
+        );
+        assert_eq!(
+            plain(&wrap_tip(&one("ab  cd"), 10)),
+            ["ab  cd"],
+            "spaces inside a row that fits are kept (a key line's gaps)"
+        );
+        assert_eq!(
+            plain(&wrap_tip(&one(""), 10)),
+            [""],
+            "an empty line stays a row"
+        );
+        assert_eq!(
+            plain(&wrap_tip(&one("日本語のテキスト"), 5)),
+            ["日本", "語の", "テキ", "スト"],
+            "a wide character counts two cells and is never split"
+        );
+        assert_eq!(
+            plain(&wrap_tip(&one("日"), 1)),
+            ["日"],
+            "a character wider than the row still goes somewhere"
+        );
+        let line = vec![
+            ("opens in ".to_string(), Role::Dim, false),
+            ("1 nvim".to_string(), Role::Accent, true),
+            (" at line 88".to_string(), Role::Dim, false),
+        ];
+        assert_eq!(
+            wrap_tip(&line, 12),
+            vec![
+                vec![
+                    ("opens in ".to_string(), Role::Dim, false),
+                    ("1".to_string(), Role::Accent, true),
+                ],
+                vec![
+                    ("nvim".to_string(), Role::Accent, true),
+                    (" at line".to_string(), Role::Dim, false),
+                ],
+                vec![("88".to_string(), Role::Dim, false)],
+            ],
+            "each piece keeps its role across the break"
+        );
+    }
+
+    #[test]
+    fn a_long_line_wraps_inside_the_tooltip_instead_of_being_cut() {
+        let b = Lines::of(BorderStyle::Rounded, None);
+        let url =
+            "https://example.com/a/very/long/path/that/goes/on/and/on/past/the/tooltips/edge?q=1";
+        let mut g = Grid::new(120, 30);
+        let (tx, ty, w, h) = draw_tooltip(
+            &mut g,
+            10,
+            5,
+            Some("example.com"),
+            &[one(url)],
+            (0, 0, 120, 30),
+            &b,
+            BorderStyle::Rounded,
+        );
+        assert_eq!(w, TOOLTIP_MAX_W, "still at most 52 cells wide");
+        assert_eq!(
+            h,
+            1 + 2 + 2,
+            "the title, the address in two rows, the border"
+        );
+        let inner = (tx + 2) as u16..(tx + w - 2) as u16;
+        let shown: String = (ty + 2..ty + h - 1)
+            .map(|y| g.text(inner.start, inner.end, y as u16))
+            .collect::<String>()
+            .replace(' ', "");
+        assert_eq!(shown, url, "every cell of the address is drawn");
+    }
+
+    #[test]
+    fn a_wrapped_tooltip_near_the_bottom_goes_above_and_one_too_tall_is_cut() {
+        let b = Lines::of(BorderStyle::Rounded, None);
+        let words = "word ".repeat(60);
+        // Seven rows of nine words (44 cells) and the border: 9 rows. Below row 20 of 24
+        // there are 3, above it 20.
+        let mut g = Grid::new(80, 24);
+        let (_, ty, _, h) = draw_tooltip(
+            &mut g,
+            10,
+            20,
+            None,
+            &[one(&words)],
+            (0, 0, 80, 24),
+            &b,
+            BorderStyle::Rounded,
+        );
+        assert_eq!((ty, h), (11, 9), "above, the whole of it");
+
+        // A screen of 9 rows, anchor on row 4: 4 above, 4 below. Neither
+        // holds 9, so it goes below (the roomier, ties below) and its last
+        // row ends in `…`.
+        let mut g = Grid::new(80, 9);
+        let (tx, ty, w, h) = draw_tooltip(
+            &mut g,
+            10,
+            4,
+            None,
+            &[one(&words)],
+            (0, 0, 80, 9),
+            &b,
+            BorderStyle::Rounded,
+        );
+        assert_eq!((ty, h), (5, 4), "inside the area, never past its bottom");
+        let last = g.text((tx + 2) as u16, (tx + w - 2) as u16, (ty + 2) as u16);
+        assert!(last.trim_end().ends_with('…'), "cut rows say so: {last:?}");
+
+        let mut g = Grid::new(80, 3);
+        assert_eq!(
+            draw_tooltip(
+                &mut g,
+                10,
+                1,
+                None,
+                &[one("x")],
+                (0, 0, 80, 3),
+                &b,
+                BorderStyle::Rounded
+            ),
+            (10, 1, 0, 0),
+            "no room for one row on either side: not drawn"
+        );
+        assert!((0..3).all(|y| g.text(0, 80, y).trim().is_empty()));
+    }
+
+    #[test]
+    fn a_tooltip_counts_wide_characters_as_two_cells() {
+        let b = Lines::of(BorderStyle::Rounded, None);
+        let mut g = Grid::new(80, 24);
+        let (tx, ty, w, _) = draw_tooltip(
+            &mut g,
+            10,
+            5,
+            None,
+            &[one("日本語 ok")],
+            (0, 0, 80, 24),
+            &b,
+            BorderStyle::Rounded,
+        );
+        assert_eq!(w, 9 + 4, "nine cells of text, not six characters");
+        assert_eq!(
+            g.text((tx + 2) as u16, (tx + w - 2) as u16, (ty + 1) as u16),
+            "日 本 語  ok",
+            "each wide character leaves its second cell blank for the terminal"
         );
     }
 

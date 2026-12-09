@@ -40,6 +40,13 @@ commit log has the detail.
   `[tabs]` formats and the `icon` piece). ranma stopped reading what runs in
   each pane when workspaces did not need it, though the border did: a
   `" {index}:{program}[ {cwd} {title} ]"` title read `1:`.
+- A tooltip line longer than the tooltip (48 cells inside) wraps instead
+  of being cut, so `ranma.tooltip` shows a long address whole. It breaks at
+  spaces, breaks a word longer than a row where the row ends, and counts a
+  wide character as two cells (one was drawn in a single cell before, and
+  hid the character after it). The width cap stays. A tooltip too tall for
+  either side of its anchor takes the roomier side and ends its last row in
+  `…`.
 
 ## [0.6.0] - 2026-12-08
 
