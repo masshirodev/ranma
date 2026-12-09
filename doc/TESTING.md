@@ -246,7 +246,10 @@ yours), all removed when it ends. It checks what unit tests cannot see:
 - the layout follows a host resize
 - closing the last shell exits ranma with status 0
 
-- a second terminal gets server 2 while server 1 is shown; `leader d` detaches
+- a second terminal gets server 2 while server 1 is shown, and since the inner
+  ranma above was a server 2 that quit with a pane open, this fresh one offers
+  its snapshot back and `esc` declines it (the question takes every key while
+  it is open: the first key typed into it is its answer); `leader d` detaches
   it, `ranma` reattaches with its screen intact, it survives its terminal being
   killed, and `ranma kill 2` ends it
 - two terminals `ranma attach 2`: both show the screen, typing in either
@@ -271,7 +274,12 @@ and private `XDG_RUNTIME_DIR`/`XDG_CACHE_HOME`, so its servers can never meet
 yours; it kills any it leaves on exit. Its panes start in `/`, not in the
 checkout: their titles name their directory, and from a checkout as deep as
 `~/projects/worktrees/<name>` the badge step had no room left on the border.
-About 15 seconds. Run it when a change touches `app`, `pane`, `render` or `input`.
+Minutes, not seconds: its steps wait for each frame rather than sleep a fixed
+time (cards c454, c478), so a busy box makes it slower instead of failing it.
+On 2026-12-08 it took 211 s with the workstation's load average near 30 on
+12 threads; the "about 15 seconds" this said before the waits is no longer
+true, and an idle box has not been timed since. Run it when a change touches
+`app`, `pane`, `render` or `input`.
 
 ### Waiting, not sleeping
 
@@ -366,7 +374,7 @@ limits (32 KB a file for Codex, 150 KB in total for Claude Code). It lives in th
 dotfiles, so a machine without them skips the step rather than failing it.
 
 The split is by cost: fmt and clippy are seconds on a warm `target/`, the
-tests under coverage about a minute and the smoke about fifteen seconds, and
+tests under coverage about a minute and the smoke a few minutes on a busy box, and
 pushes are rarer than commits. The smoke runs on every
 push rather than only for changes to `app`, `pane`, `render` or `input`, because
 a hook cannot tell which a change touches. On a machine where CPU is scarce,

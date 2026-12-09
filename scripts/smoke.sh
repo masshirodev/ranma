@@ -712,10 +712,19 @@ dtitle() { T display -p -t d '#{pane_title}'; }
 poll 40 shows dtitle "^⧉ ranma@$HOST" ||
   fail "the title of an SSH client does not name the host ($(dtitle)); its terminal: $(dscreen | grep -v '^$' | tail -5)"
 poll 40 shows dscreen -E '[$#] *│$' || fail "server 2's shell showed no prompt ($(dscreen | head -3))"
+# This server 2 is not the first: the inner ranma above was server 2 too, in
+# the same state directory, and quit with its panes open, so this fresh one
+# offers its snapshot back. The question takes every key while it is open,
+# and the first key typed here used to answer it "not now", which read as a
+# lost key (`cho daemon-marker`, card c489). The prompt behind it shows all
+# the while, so the prompt is no sign that keys reach the shell.
+poll 40 shows dscreen 'bring back the last session?' ||
+  fail "a fresh server 2 did not offer the last server 2's snapshot ($(dscreen | head -8))"
+T send-keys -t d Escape
+poll 20 hides dscreen 'bring back the last session?' || fail "esc did not decline the restore offer"
 T send-keys -t d 'echo daemon-marker' Enter
-# The marker as typed, not only as printed: here the first key typed into
-# server 2 is lost (`cho daemon-marker`), which is not understood yet.
-poll 20 shows dscreen 'daemon-marker' || fail "typing did not reach server 2 ($(dscreen | head -3))"
+# The marker as printed, on a line of its own: the typed line holds it too.
+poll 20 shows dscreen -E '│daemon-marker *│' || fail "typing did not reach server 2 ($(dscreen | head -3))"
 T send-keys -t d C-b d
 poll 20 shows dscreen '\[ranma 2: detached\]' || fail "leader d did not detach server 2 ($(dscreen | tail -3))"
 T send-keys -t d "clear; $ENV $BIN" Enter
