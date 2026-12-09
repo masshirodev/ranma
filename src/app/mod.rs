@@ -605,6 +605,9 @@ pub struct App {
     /// ends at a shutdown: the snapshot keeps what it had until someone
     /// types again (see `snapshots`).
     snapshot_held: bool,
+    /// The quit under way was asked for (`quit`, `quit now`, `ranma kill`),
+    /// not a signal or a shutdown: its snapshot is not offered back.
+    quit_forgets: bool,
     /// Panes a restore answering the offer may start again in a place of
     /// the snapshot's: a fresh server's own idle shells (see `snapshots`).
     restore_into: Vec<PaneId>,
@@ -719,6 +722,7 @@ impl App {
             restore_offer: None,
             last_typed: None,
             snapshot_held: false,
+            quit_forgets: false,
             restore_into: Vec::new(),
             selection_pane: None,
             slot_sel: None,
@@ -905,11 +909,19 @@ impl App {
             self.toasts.dismiss(id);
         }
         if let Some(w) = self.config.role_warning() {
-            crate::journal::warn(&w);
-            self.role_toast = self.toasts.push(
+            // What to do goes with what is wrong: a role is a table in the
+            // theme, which the warning alone never said.
+            let fix = self.config.role_fix(self.config_dir.as_deref());
+            match &fix {
+                Some(f) => crate::journal::warn(format!("{w}. Fix: {f}")),
+                None => crate::journal::warn(&w),
+            }
+            self.role_toast = self.toasts.push_rich(
                 w,
+                None,
+                fix,
                 crate::toast::Level::Normal,
-                Duration::from_secs(15),
+                Duration::from_secs(20),
                 Instant::now(),
             );
             self.dirty = true;
@@ -3785,7 +3797,7 @@ impl App {
             }
             Action::PasteImage => self.paste_image(),
             Action::ReloadConfig => self.reload_config(),
-            Action::Quit { now: true } => self.quit = true,
+            Action::Quit { now: true } => self.quit_on_purpose(),
             Action::Quit { now: false } => self.confirm_quit(),
             Action::PaneSwitcher => self.open_pane_switcher(),
             Action::Logs => self.open_logs(),
@@ -8011,7 +8023,10 @@ mod tests {
                 .map(|(t, _, _)| t.text.clone())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(said(&a), ["theme plain has no `where`: a drawn as normal"]);
+        assert_eq!(
+            said(&a),
+            ["theme plain has no `[roles.where]`: a drawn as normal"]
+        );
         a.render_state_modules();
         let pieces = a.bar_pieces(40);
         let p = pieces.iter().find(|(_, p)| p.text == "A").unwrap();
@@ -8104,7 +8119,7 @@ mod tests {
         ] {
             let cfg = crate::config::load_from(Some(&dir), None, Some(src)).unwrap();
             let w = cfg.role_warning().unwrap();
-            assert!(w.contains("has no `nope`"), "{w}");
+            assert!(w.contains("has no `[roles.nope]`"), "{w}");
             assert!(w.ends_with(&format!("{who} drawn as normal")), "{w}");
         }
         let _ = std::fs::remove_dir_all(&dir);

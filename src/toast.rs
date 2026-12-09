@@ -65,8 +65,9 @@ pub struct Line {
     pub part: Part,
 }
 
-/// The most rows a detail takes: it says where, not what.
-const DETAIL_LINES: usize = 2;
+/// The most rows a detail takes: where something happened, or what to do
+/// about it (a missing theme role's fix, with an example, takes four).
+const DETAIL_LINES: usize = 4;
 
 #[derive(Debug, Default)]
 pub struct Toasts {
@@ -276,7 +277,32 @@ impl Toasts {
         let mut y = if down { top } else { bottom };
         let mut out = Vec::new();
         for t in self.list.iter().rev() {
-            let lines = toast_lines(t, inner_max.max(1));
+            let mut lines = toast_lines(t, inner_max.max(1));
+            // Short of room, the detail gives up its rows before the toast
+            // is left out: what happened matters more than where or how to
+            // fix it, and a four-row detail must not hide a toast on a short
+            // screen that showed it when details took two.
+            let room = if down {
+                bottom.saturating_sub(y)
+            } else {
+                y.saturating_sub(top)
+            } as usize;
+            let text_rows = lines.iter().filter(|l| l.part == Part::Text).count();
+            if lines.len() + 2 > room && text_rows + 2 <= room {
+                let cut = lines.len() > room - 2;
+                lines.truncate(room - 2);
+                if cut && let Some(last) = lines.last_mut().filter(|l| l.part == Part::Detail) {
+                    let keep = inner_max.max(1).saturating_sub(1);
+                    let mut s: String = String::new();
+                    for c in last.text.chars() {
+                        if width(&format!("{s}{c}")) > keep {
+                            break;
+                        }
+                        s.push(c);
+                    }
+                    last.text = format!("{}…", s.trim_end());
+                }
+            }
             let text_w = lines.iter().map(|l| width(&l.text)).max().unwrap_or(0) as u16;
             let w = (text_w + 4).max(20).min(max_w);
             let h = lines.len() as u16 + 2;
@@ -643,7 +669,30 @@ mod tests {
     }
 
     #[test]
-    fn a_long_detail_takes_two_rows_at_most() {
+    fn a_short_screen_cuts_the_detail_before_it_drops_the_toast() {
+        let now = Instant::now();
+        let mut t = Toasts::default();
+        t.push_rich(
+            "done",
+            None,
+            Some("one two three four five six seven eight nine ten ".repeat(4)),
+            Level::Normal,
+            DEFAULT_TIMEOUT,
+            now,
+        );
+        // Five rows: two for the border, one for the text, two of detail.
+        let l = t.layout(Rect::new(0, 0, 40, 5), 0);
+        assert_eq!(l.len(), 1, "shown, not left out");
+        let lines = &l[0].2;
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0].text, "done");
+        assert!(lines[2].text.ends_with('…'), "{:?}", lines[2]);
+        // No room for the text itself: left out, as before.
+        assert!(t.layout(Rect::new(0, 0, 40, 2), 0).is_empty());
+    }
+
+    #[test]
+    fn a_long_detail_takes_four_rows_at_most() {
         let now = Instant::now();
         let mut t = Toasts::default();
         t.push_rich(
@@ -657,7 +706,7 @@ mod tests {
         let lines = &t.layout(Rect::new(0, 0, 40, 10), 0)[0].2;
         let detail: Vec<&Line> = lines.iter().filter(|l| l.part == Part::Detail).collect();
         assert_eq!(detail.len(), DETAIL_LINES);
-        assert!(detail[1].text.ends_with('…'));
+        assert!(detail[DETAIL_LINES - 1].text.ends_with('…'));
         assert_eq!(lines[0].text, "done", "no icon, no indent");
     }
 

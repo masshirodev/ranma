@@ -772,7 +772,7 @@ The servers \fBranma ls\fR lists, opened on this one (\fBleader S\fR). \fBEnter\
 Move this terminal to that server, as picking it in \fBserver_switcher\fR does: \fBranma action "attach 2"\fR. The terminal's ranma must be this build (an older one is told to detach and \fBranma attach\fR instead).
 .TP
 \fBquit\fR / \fBquit now\fR
-Quit ranma, closing every pane in every session (\fBleader Delete\fR). \fBquit\fR asks first (\fBy\fR or \fBEnter\fR quits, any other key cancels); \fBquit now\fR does not, for scripts: \fBranma action "quit now"\fR.
+Quit ranma, closing every pane in every session (\fBleader Delete\fR). \fBquit\fR asks first (\fBy\fR or \fBEnter\fR quits, any other key cancels); \fBquit now\fR does not, for scripts: \fBranma action "quit now"\fR. A server quit this way, or by \fBranma kill\fR, is not offered back by the next one of its name; the \fBrestore\fR action there brings it back.
 .PP
 Workspaces exist while they have panes or are shown; an empty workspace you leave
 is gone. Enter (or the keypad's Enter) on an empty workspace opens a
@@ -1772,15 +1772,30 @@ and in the log, naming the theme, the roles and who uses them:
 .PP
 .RS 4
 .nf
-theme sumi has no `time`, `where`: clock, session, title drawn as normal
+theme sumi has no `[roles.time]`, `[roles.where]`: clock, session, title drawn as normal
 .fi
 .RE
+.PP
+Each is named as the table the theme would need, and the toast says under it
+what to do: which file takes the tables, what one holds, and an example.
+.PP
+.RS 4
+.nf
+add them to ~/.config/ranma/themes/sumi.toml, each with any of fg (text colour), bg (ground), styles (bold, italic, underline...). Example: [roles.time] fg = "#7aa2f7" styles = ["bold"]
+.fi
+.RE
+.PP
+Every key of a role is optional: \fBfg\fR alone colours the text, \fBbg\fR gives it a
+ground of its own, and \fBleft\fR and \fBright\fR add caps (see Themes\fR).
+For the built\-in \fBdefault\fR, which has no file, the fix is a theme of your own
+with \fBinherits = "default"\fR and the roles in it. \fBranma \-\-check\-config\fR
+prints the same, as a \fBfix:\fR line under the warning, and so does the log.
 .PP
 It is checked against the theme in force once the load is done, a
 profile's setup included, so a \fBranma.module\fR written before the setup's
 \fBranma.set { theme = ... }\fR is checked against that theme. Only what the bar
 and title row in use show is named. \fBchoose_theme\fR says it on a theme's row
-(\fBno `time`, `where`: drawn as normal\fR). A \fB{ text, style }\fR a \fBrender\fR
+(\fBno `[roles.time]`, `[roles.where]`: drawn as normal\fR). A \fB{ text, style }\fR a \fBrender\fR
 returns, and a toast's \fBicon_style\fR, fall back the same way, said in the log
 once per name until the next load. This is the one lenient exception to strict
 parsing: an unknown option, a wrong type or a malformed value is still an

@@ -835,6 +835,9 @@ fn main() -> ExitCode {
         }
         if let Some(w) = cfg.role_warning() {
             eprintln!("warning: {w}");
+            if let Some(fix) = cfg.role_fix(dir.as_deref()) {
+                eprintln!("  fix: {fix}");
+            }
         }
         println!("ok");
         return ExitCode::SUCCESS;

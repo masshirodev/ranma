@@ -161,7 +161,10 @@ fn missing_detail(missing: &[(String, Vec<String>)]) -> String {
     if missing.is_empty() {
         return String::new();
     }
-    let roles: Vec<String> = missing.iter().map(|(r, _)| format!("`{r}`")).collect();
+    let roles: Vec<String> = missing
+        .iter()
+        .map(|(r, _)| format!("`[roles.{r}]`"))
+        .collect();
     format!("no {}: drawn as normal", roles.join(", "))
 }
 
@@ -399,7 +402,7 @@ mod tests {
         ];
         assert_eq!(
             missing_detail(&missing),
-            "no `time`, `where`: drawn as normal"
+            "no `[roles.time]`, `[roles.where]`: drawn as normal"
         );
     }
 }

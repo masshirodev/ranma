@@ -123,7 +123,7 @@ impl Style {
             let first = MISSING_SAID.with(|said| said.borrow_mut().insert(s.to_string()));
             if first {
                 crate::journal::warn(format!(
-                    "{who}: style `{s}` is no role of the theme in use; drawn as normal"
+                    "{who}: style `{s}` is no role of the theme in use (it has no `[roles.{s}]`); drawn as normal"
                 ));
             }
             Style::Normal

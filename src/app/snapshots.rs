@@ -148,6 +148,31 @@ impl App {
         }
     }
 
+    /// A quit someone asked for: `quit` answered `y`, `quit now`, and
+    /// `ranma kill`, which sends `quit now`. Unlike a signal or a shutdown,
+    /// what it ends is meant to end (card c517).
+    pub(super) fn quit_on_purpose(&mut self) {
+        self.quit = true;
+        self.quit_forgets = true;
+    }
+
+    /// The last write done, a quit asked for moves the snapshot to
+    /// `NAME.last.toml`: the next fresh server finds nothing to offer, and
+    /// the `restore` action there still brings it back, which is what a
+    /// quit by mistake needs.
+    pub fn forget_snapshot_if_asked(&mut self) {
+        if !self.quit_forgets {
+            return;
+        }
+        if let Some(s) = &mut self.snapshots {
+            let from = restore::current(&s.dir, &s.name);
+            if from.exists() {
+                let _ = std::fs::rename(&from, restore::last(&s.dir, &s.name));
+            }
+            s.last_text = None;
+        }
+    }
+
     /// SIGTERM, SIGHUP or SIGINT to the server: quit, which writes the
     /// snapshot, instead of dying with up to `SNAPSHOT_AFTER` of it unwritten.
     pub(super) fn terminate(&mut self, sig: i32) {
@@ -499,6 +524,52 @@ mod tests {
         a.workspaces.get_mut(&1).unwrap().tree = Default::default();
         a.write_snapshot();
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_quit_asked_for_is_not_offered_back_but_restore_still_finds_it() {
+        let (mut a, dir) = app("forget");
+        with_pane_in(&mut a, 1, 1);
+        a.start_snapshots_in(dir.clone(), "1", true);
+        a.run_action(crate::action::Action::Quit { now: true });
+        assert!(a.quit);
+        a.write_snapshot();
+        a.forget_snapshot_if_asked();
+        assert!(!restore::current(&dir, "1").exists());
+        assert!(restore::last(&dir, "1").exists());
+        let (mut b, _) = app("forget-b");
+        b.start_snapshots_in(dir.clone(), "1", true);
+        assert!(b.picker.is_none(), "a quit asked for is not offered back");
+        b.restore_last(false);
+        assert_eq!(
+            b.status.as_deref(),
+            Some("restored 1 pane: Enter runs what is on each prompt")
+        );
+
+        // A signal is not asked for: the next server offers it.
+        let (mut c, dir) = app("signal");
+        with_pane_in(&mut c, 1, 1);
+        c.start_snapshots_in(dir.clone(), "1", true);
+        c.terminate(15);
+        c.write_snapshot();
+        c.forget_snapshot_if_asked();
+        assert!(restore::current(&dir, "1").exists());
+        let (mut d, _) = app("signal-b");
+        d.start_snapshots_in(dir, "1", true);
+        assert!(
+            d.picker.is_some(),
+            "a server ended by a signal is offered back"
+        );
+    }
+
+    #[test]
+    fn answering_quit_yes_forgets_too() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let (mut a, _) = app("forget-yes");
+        with_pane_in(&mut a, 1, 1);
+        a.run_action(crate::action::Action::Quit { now: false });
+        a.picker_key(&KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+        assert!(a.quit && a.quit_forgets);
     }
 
     #[test]

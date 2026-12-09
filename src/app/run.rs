@@ -884,6 +884,7 @@ fn event_loop(
     // after `close_all`, every pane in it had lost its directory and its
     // command, and a quit server came back as bare shells in home.
     app.write_snapshot();
+    app.forget_snapshot_if_asked();
     close_all(app);
     Ok(())
 }

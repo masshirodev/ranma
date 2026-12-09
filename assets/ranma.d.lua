@@ -191,11 +191,18 @@ function ranma.unbind_all(opts) end
 ---@param fn fun(ev: table)
 function ranma.on(event, fn) end
 
+---A table inside a bar side: its modules as one pill, on the ground of the
+---role `style` names, with the theme's bar.group_separator between them.
+---@class ranma.BarGroup: { [integer]: string }
+---@field style? string The role the pill stands on.
+---@field priority? integer 0-100: on a bar too narrow for everything, the lowest group goes first, whole.
+
 ---@class ranma.Bar
----@field left? string[] Module names.
----@field center? string[]
----@field right? string[]
+---@field left? (string|ranma.BarGroup)[] Module names, "separator" for a rule between two shown modules, and groups: a table of names is one pill.
+---@field center? (string|ranma.BarGroup)[]
+---@field right? (string|ranma.BarGroup)[]
 ---@field size? "normal"|"large"
+---@field center_min? integer Cells held for the centre before the sides share the rest.
 
 ---Lay the bar out: the sides it names change.
 ---@param bar ranma.Bar

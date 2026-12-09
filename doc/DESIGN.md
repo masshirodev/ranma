@@ -659,7 +659,20 @@ a paste or a click was closed by its user and shrinks the snapshot; one
 that ends with nobody typing holds the snapshot as it was until someone
 types again. The cost is that a program ending on its own while you are
 away, followed by the server ending empty, is offered back once; the
-alternative was a shutdown losing everything every time. It holds every session (name, accent, current workspace), every
+alternative was a shutdown losing everything every time.
+
+**A quit you asked for is not offered back** (2026-12-09, card c517, the
+owner's call). Writing before the panes close was meant for a shutdown or a
+signal, but it also kept a server quit with `leader Delete` then `y`, and
+the next fresh server of that name asked to bring back what you had just
+chosen to end. Now `quit` answered yes, `quit now` and `ranma kill` (which
+sends `quit now`) write the snapshot as before and then move it to
+`NAME.last.toml`, so no question comes, and the `restore` action of the
+next server still brings it back: a quit by mistake costs one action, not
+the layout. A signal, a shutdown or the terminal closing is not a quit
+anyone asked for, and is offered back as before. The other choices were
+keeping the offer (Esc each time you meant it) and a second choice on the
+quit question (one more thing to read on every quit). It holds every session (name, accent, current workspace), every
 workspace (name, the saved-layout tree, the focused pane, its floats as
 fractions of the area, so they come back proportionate at any size) and the
 scratchpad's floats.

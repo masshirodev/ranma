@@ -33,8 +33,14 @@ commit log has the detail.
   at load that lists the ones declared. `rules`, `ranma.rule`'s badges, is
   always declared.
 
+### Changed
+
+- A server you quit on purpose (`leader Delete` then `y`, `quit now`, `ranma kill NAME`) is no longer offered back by the next server of its name. Its snapshot is set aside as `NAME.last.toml`, so the `restore` action there still brings it back after a quit by mistake. A shutdown, a signal or a closed terminal still keeps it and offers it as before. (c517)
+- The warning about a role the theme lacks names the table to add, `` `[roles.lit]` ``, instead of `` `lit` ``, which read as a key missing from the theme's root. Under it, the toast now says what to do: the theme file to add it to, what a role holds (`fg`, `bg`, `styles`) and an example; the built-in theme, which has no file, gets a theme of your own that inherits it. `--check-config` and the log say the same. A toast's detail takes up to four rows instead of two, and on a screen too short for all of it the detail is cut to the room left (ending in `…`) rather than the whole toast being left out.
+
 ### Fixed
 
+- `ranma --dump-types` declared a bar side as names only, so an editor flagged every group (`{ "cpu", "mem", style = "sys" }`, "Cannot assign `table` to `string`") and `center_min`. Groups, with their `style` and `priority`, and `center_min` are declared now.
 - `label = "number"` on the workspaces module no longer empties
   `{program}`, `{icon}` and `{cwd}` in `border.title_format` (and the
   `[tabs]` formats and the `icon` piece). ranma stopped reading what runs in

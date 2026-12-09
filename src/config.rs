@@ -2180,7 +2180,12 @@ impl Config {
         if missing.is_empty() {
             return None;
         }
-        let roles: Vec<String> = missing.iter().map(|(r, _)| format!("`{r}`")).collect();
+        // Named as the table to add, `[roles.lit]`: a bare `lit` read as a
+        // key the theme's root lacks.
+        let roles: Vec<String> = missing
+            .iter()
+            .map(|(r, _)| format!("`[roles.{r}]`"))
+            .collect();
         let mut who: Vec<&str> = Vec::new();
         for w in missing.iter().flat_map(|(_, w)| w) {
             if !who.contains(&w.as_str()) {
@@ -2192,6 +2197,44 @@ impl Config {
             self.theme.name,
             roles.join(", "),
             who.join(", ")
+        ))
+    }
+
+    /// What to do about [`Config::role_warning`]: which file takes the
+    /// tables, what goes in one, and an example. The warning alone named a
+    /// role and left a user to find out a role is a table, and what a table
+    /// holds. `config_dir` is where the theme files are, for the path.
+    pub fn role_fix(&self, config_dir: Option<&Path>) -> Option<String> {
+        let missing = self.missing_roles();
+        let first = &missing.first()?.0;
+        let tables: Vec<String> = missing
+            .iter()
+            .map(|(r, _)| format!("[roles.{r}]"))
+            .collect();
+        let (them, each) = if tables.len() == 1 {
+            ("it", "")
+        } else {
+            ("them", "each ")
+        };
+        let name = &self.theme.name;
+        let file = |n: &str| {
+            let path = config_dir.map_or_else(
+                || PathBuf::from("themes").join(format!("{n}.toml")),
+                |d| d.join("themes").join(format!("{n}.toml")),
+            );
+            crate::layouts::tilde(&path, dirs::home_dir().as_deref())
+        };
+        let place = if name == theme::DEFAULT_THEME_NAME {
+            format!(
+                "{name} is built in: make {} with inherits = \"{name}\" and add {them} there",
+                file("mine")
+            )
+        } else {
+            format!("add {them} to {}", file(name))
+        };
+        Some(format!(
+            "{place}, {each}with any of fg (text colour), bg (ground), styles (bold, italic, underline...). Example: {} fg = \"#7aa2f7\" styles = [\"bold\"]",
+            format_args!("[roles.{first}]")
         ))
     }
 
@@ -6254,7 +6297,7 @@ mod tests {
                 ),
             ],
         );
-        let cfg = load_dir(Some(&dir), None).unwrap();
+        let mut cfg = load_dir(Some(&dir), None).unwrap();
         assert_eq!(cfg.theme.name, "plain", "the switch went through");
         let missing = cfg.missing_roles();
         let roles: Vec<&str> = missing.iter().map(|(r, _)| r.as_str()).collect();
@@ -6265,13 +6308,27 @@ mod tests {
         );
         assert_eq!(
             cfg.role_warning().unwrap(),
-            "theme plain has no `time`, `where`, `lit`, `sys`: clock, session, title, piece dir, workspaces (hover), group cpu… drawn as normal"
+            "theme plain has no `[roles.time]`, `[roles.where]`, `[roles.lit]`, `[roles.sys]`: clock, session, title, piece dir, workspaces (hover), group cpu… drawn as normal"
         );
+        // With what to do: the file, what a role holds, an example.
+        let fix = cfg.role_fix(Some(Path::new("/c"))).unwrap();
+        assert_eq!(
+            fix,
+            "add them to /c/themes/plain.toml, each with any of fg (text colour), bg (ground), styles (bold, italic, underline...). Example: [roles.time] fg = \"#7aa2f7\" styles = [\"bold\"]"
+        );
+        let plain = std::mem::replace(&mut cfg.theme.name, theme::DEFAULT_THEME_NAME.into());
+        assert!(
+            cfg.role_fix(Some(Path::new("/c")))
+                .unwrap()
+                .starts_with("default is built in: make /c/themes/mine.toml with inherits = \"default\" and add them there"),
+        );
+        cfg.theme.name = plain;
         // The profile's setup sets a theme with them: the check is against
         // that one, though every ranma.module ran before it.
         let rich = load_dir_as(Some(&dir), None, Some("rich")).unwrap();
         assert_eq!(rich.theme.name, "rich");
         assert_eq!(rich.role_warning(), None);
+        assert_eq!(rich.role_fix(None), None);
         // Asked of another theme, as choose_theme's rows ask.
         assert!(cfg.missing_roles_in(&rich.theme).is_empty());
         // Strictness stays for everything else: an unknown option is still

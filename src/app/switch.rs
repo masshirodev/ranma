@@ -706,7 +706,7 @@ impl App {
                     Some(Kind::RenamePane(id)) => self.rename_pane(id, &text),
                     Some(Kind::SaveLayout) => self.save_layout(&text),
                     Some(Kind::ConfirmRestore) => self.accept_restore(text != "wait"),
-                    Some(Kind::ConfirmQuit) => self.quit = true,
+                    Some(Kind::ConfirmQuit) => self.quit_on_purpose(),
                     Some(Kind::ConfirmUpdate) => self.run_action(crate::action::Action::Update),
                     Some(Kind::ExportHow) => self.export_plan(if text == "merge" {
                         crate::export::Mode::Merge

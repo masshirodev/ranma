@@ -408,7 +408,7 @@ sent them, which it is not asked to.
 | `detach` | Leave this terminal; the server and everything in it keep running (`leader d`). |
 | `server_switcher` | The servers `ranma ls` lists, opened on this one (`leader S`). `Enter` moves this terminal to the selected server, taking it from a terminal that shows it; the one you leave keeps running, detached. `Ctrl+X` kills the selected server after asking (`y` or `Enter` kills); this one is ended with `quit` instead. A server the terminal itself runs inside (ranma in ranma) cannot be picked. |
 | `attach <server>` | Move this terminal to that server, as picking it in `server_switcher` does: `ranma action "attach 2"`. The terminal's ranma must be this build (an older one is told to detach and `ranma attach` instead). |
-| `quit` / `quit now` | Quit ranma, closing every pane in every session (`leader Delete`). `quit` asks first (`y` or `Enter` quits, any other key cancels); `quit now` does not, for scripts: `ranma action "quit now"`. |
+| `quit` / `quit now` | Quit ranma, closing every pane in every session (`leader Delete`). `quit` asks first (`y` or `Enter` quits, any other key cancels); `quit now` does not, for scripts: `ranma action "quit now"`. A server quit this way, or by `ranma kill`, is not offered back by the next one of its name; the `restore` action there brings it back. |
 
 Workspaces exist while they have panes or are shown; an empty workspace you leave
 is gone. Enter (or the keypad's Enter) on an empty workspace opens a
@@ -1243,14 +1243,27 @@ goes through. Each load, and each profile switch, says it once, as a toast
 and in the log, naming the theme, the roles and who uses them:
 
 ```
-theme sumi has no `time`, `where`: clock, session, title drawn as normal
+theme sumi has no `[roles.time]`, `[roles.where]`: clock, session, title drawn as normal
 ```
+
+Each is named as the table the theme would need, and the toast says under it
+what to do: which file takes the tables, what one holds, and an example.
+
+```
+add them to ~/.config/ranma/themes/sumi.toml, each with any of fg (text colour), bg (ground), styles (bold, italic, underline...). Example: [roles.time] fg = "#7aa2f7" styles = ["bold"]
+```
+
+Every key of a role is optional: `fg` alone colours the text, `bg` gives it a
+ground of its own, and `left` and `right` add caps (see [Themes](#themes)).
+For the built-in `default`, which has no file, the fix is a theme of your own
+with `inherits = "default"` and the roles in it. `ranma --check-config`
+prints the same, as a `fix:` line under the warning, and so does the log.
 
 It is checked against the theme in force once the load is done, a
 profile's setup included, so a `ranma.module` written before the setup's
 `ranma.set { theme = ... }` is checked against that theme. Only what the bar
 and title row in use show is named. `choose_theme` says it on a theme's row
-(``no `time`, `where`: drawn as normal``). A `{ text, style }` a `render`
+(``no `[roles.time]`, `[roles.where]`: drawn as normal``). A `{ text, style }` a `render`
 returns, and a toast's `icon_style`, fall back the same way, said in the log
 once per name until the next load. This is the one lenient exception to strict
 parsing: an unknown option, a wrong type or a malformed value is still an
