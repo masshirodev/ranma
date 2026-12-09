@@ -13,7 +13,14 @@ BIN="$PWD/target/release/ranma"
 SOCK="ranma-smoke-$$"
 T() { tmux -L "$SOCK" "$@"; }
 screen() { T capture-pane -p -t s; }
-fail() { echo "FAIL: $*"; echo "--- screen:"; screen; T kill-server 2>/dev/null; exit 1; }
+# The journal's tail too: whether a reload a step waited on ran, and when,
+# is there and not on the screen (a reload's "config reloaded" reads the same
+# whichever reload put it up).
+fail() {
+  echo "FAIL: $*"; echo "--- screen:"; screen
+  [ -n "${STATE:-}" ] && [ -f "$STATE/ranma/ranma.log" ] && { echo "--- journal:"; tail -n 20 "$STATE/ranma/ranma.log"; }
+  T kill-server 2>/dev/null; exit 1
+}
 wait_for() { # pattern, tries
   for _ in $(seq 1 "${2:-40}"); do screen | grep -q -- "$1" && return 0; sleep 0.25; done
   return 1
@@ -363,12 +370,15 @@ title_format = " #{index}[ {program}] "
 indicator = "arrows"
 TOML
 echo 'ranma.set { theme = "smoke" }' > "$CFG/init.lua"
-wait_for '^+-' 8 || fail "the theme's ascii border was not drawn"
+# A reload waits out a debounce and loads Lua: on a box busy with other
+# suites that took over the 2 seconds these steps first allowed, so they get
+# the default like the rest (failed once on a push, 2026-12-09).
+wait_for '^+-' || fail "the theme's ascii border was not drawn"
 T send-keys -t s 'true' Enter
 wait_for '#1 bash +' 8 || fail "the border title did not follow its format and position"
 wait_for '▶' 2 || fail "no arrows on the focused pane"
 rm "$CFG/init.lua"
-wait_for '╭' 8 || fail "the default border did not come back"
+wait_for '╭' || fail "the default border did not come back"
 
 # Idle: zero CPU over five seconds.
 PID=$(server_pid)
