@@ -2822,7 +2822,6 @@ pub const CAPABILITIES: &[&str] = &[
     "action.unname_workspace",
     "badge_owner",
     "border.gradient",
-    "module.fields",
     "download_here",
     "hint_pattern",
     "hold_reload",
@@ -2835,6 +2834,7 @@ pub const CAPABILITIES: &[&str] = &[
     "hook.workspace_rename",
     "mode.cursor",
     "mode.pass",
+    "module.fields",
     "module.nested",
     "mouse",
     "open",
@@ -2860,6 +2860,7 @@ pub const CAPABILITIES: &[&str] = &[
     "toast.detail",
     "toast.icon",
     "toast.on_click",
+    "tooltip.wrap",
 ];
 
 /// The file and line of the Lua calling `ranma.profile`: a chunk loaded

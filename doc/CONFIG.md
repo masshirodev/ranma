@@ -2921,7 +2921,6 @@ the spelling against this table:
 | `action.keyboard` | the `keyboard` action, which opens a phone's keyboard |
 | `action.toolbar_target` | the `toolbar_target` action, and toolbar buttons that follow the focus into a ranma inside |
 | `action.unname_workspace` | the `unname_workspace` action |
-| `module.fields` | `fields` in `ranma.module`, and setting a module's `format` from another `ranma.module` call |
 | `badge_owner` | `ranma.badge_owner`, and `badge:<owner>` pieces in `ranma.titlebar` |
 | `border.gradient` | `colors.border_*_gradient` and `border.gradient_angle` |
 | `download_here` | `ranma.download_here`, which downloads a file of this machine into the Downloads folder of the machine at the keyboard |
@@ -2935,6 +2934,7 @@ the spelling against this table:
 | `hook.workspace_rename` | the `workspace_rename` event |
 | `mode.cursor` | `ranma.mode`'s `cursor` |
 | `mode.pass` | `ranma.mode`'s `pass`, and copy mode leaving a user mode it was entered from (and `mode_change` saying `copy`) |
+| `module.fields` | `fields` in `ranma.module`, and setting a module's `format` from another `ranma.module` call |
 | `module.nested` | `ranma.module`'s `nested` option (`follow`, `own`, `hide`) |
 | `mouse` | `ranma.mouse` binds |
 | `open` | `ranma.open`, and floats that open without resizing the tiles |
@@ -2961,6 +2961,7 @@ the spelling against this table:
 | `toast.detail` | `ranma.toast`'s `detail` |
 | `toast.icon` | `ranma.toast`'s `icon` and `icon_style` |
 | `toast.on_click` | `ranma.toast`'s `on_click` |
+| `tooltip.wrap` | a tooltip wraps a line too long for its 52 cells (at spaces, a long word across rows) instead of cutting it |
 
 ## Themes
 

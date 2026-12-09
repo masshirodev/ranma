@@ -3775,9 +3775,6 @@ the \fBtoolbar_target\fR action, and toolbar buttons that follow the focus into 
 \fBaction.unname_workspace\fR
 the \fBunname_workspace\fR action
 .TP
-\fBmodule.fields\fR
-\fBfields\fR in \fBranma.module\fR, and setting a module's \fBformat\fR from another \fBranma.module\fR call
-.TP
 \fBbadge_owner\fR
 \fBranma.badge_owner\fR, and \fBbadge:<owner>\fR pieces in \fBranma.titlebar\fR
 .TP
@@ -3816,6 +3813,9 @@ the \fBworkspace_rename\fR event
 .TP
 \fBmode.pass\fR
 \fBranma.mode\fR's \fBpass\fR, and copy mode leaving a user mode it was entered from (and \fBmode_change\fR saying \fBcopy\fR)
+.TP
+\fBmodule.fields\fR
+\fBfields\fR in \fBranma.module\fR, and setting a module's \fBformat\fR from another \fBranma.module\fR call
 .TP
 \fBmodule.nested\fR
 \fBranma.module\fR's \fBnested\fR option (\fBfollow\fR, \fBown\fR, \fBhide\fR)
@@ -3894,6 +3894,9 @@ a pane handle's \fBindex\fR, \fBzoomed\fR, \fBsynced\fR and \fBurgent\fR
 .TP
 \fBtoast.on_click\fR
 \fBranma.toast\fR's \fBon_click\fR
+.TP
+\fBtooltip.wrap\fR
+a tooltip wraps a line too long for its 52 cells (at spaces, a long word across rows) instead of cutting it
 .SH "THEMES"
 .PP
 A theme is \fB~/.config/ranma/themes/<name>.toml\fR, selected with

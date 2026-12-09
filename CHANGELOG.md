@@ -46,7 +46,8 @@ commit log has the detail.
   wide character as two cells (one was drawn in a single cell before, and
   hid the character after it). The width cap stays. A tooltip too tall for
   either side of its anchor takes the roomier side and ends its last row in
-  `…`.
+  `…` A plugin that wrapped its lines itself can ask
+  `ranma.has("tooltip.wrap")` and pass them whole.
 
 ## [0.6.0] - 2026-12-08
 
