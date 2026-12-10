@@ -13,6 +13,10 @@ commit log has the detail.
 
 ## [Unreleased]
 
+### Fixed
+
+- When ranma cannot watch the config directory (inotify out of instances on a busy machine, say), the log says so, naming the directory and the reason, instead of the server running on without ever reloading an edit. The reload action still works. And when the kernel drops file events under load, ranma reloads rather than missing the edit. (c520)
+
 ## [0.7.0] - 2026-12-09
 
 ### Added

@@ -6467,27 +6467,35 @@ pub(super) fn watch_config(
 ) -> Option<notify::RecommendedWatcher> {
     use notify::{RecursiveMode, Watcher};
     let dir = config::config_dir().filter(|d| d.is_dir())?;
-    let mut w = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
-        if let Ok(ev) = ev
-            && !ev.kind.is_access()
-            && ev.paths.iter().any(|p| {
-                matches!(
-                    p.extension().and_then(|e| e.to_str()),
-                    Some("lua") | Some("toml")
-                )
-                // A plugin directory linked in or taken out: no file of it
-                // changed, but what loads did.
-                || matches!(
-                    p.file_name().and_then(|n| n.to_str()),
-                    Some("plugin" | "lua" | "pack")
-                )
-            })
-        {
-            let _ = tx.send(AppEvent::ConfigChanged);
+    let mut w = match notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
+        match ev {
+            Ok(ev) if config_event_matters(&ev) => {
+                let _ = tx.send(AppEvent::ConfigChanged);
+            }
+            Ok(_) => {}
+            // The kernel's queue overflowing comes as a rescan event (above);
+            // anything else is worth a line, since a reload may be missed.
+            Err(e) => crate::journal::warn(format!("config watch: {e}")),
         }
-    })
-    .ok()?;
-    w.watch(&dir, RecursiveMode::Recursive).ok()?;
+    }) {
+        Ok(w) => w,
+        // Without a word this was a server that silently never reloaded
+        // (inotify out of instances on a busy box, card c520).
+        Err(e) => {
+            crate::journal::warn(format!(
+                "config watch: cannot watch {}: {e}; edits reload only with the reload action",
+                dir.display()
+            ));
+            return None;
+        }
+    };
+    if let Err(e) = w.watch(&dir, RecursiveMode::Recursive) {
+        crate::journal::warn(format!(
+            "config watch: cannot watch {}: {e}; edits reload only with the reload action",
+            dir.display()
+        ));
+        return None;
+    }
     for (entry, mode) in config_link_targets(&dir) {
         // Best effort: a dangling link simply is not watched.
         let _ = w.watch(&entry, mode);
@@ -6497,6 +6505,26 @@ pub(super) fn watch_config(
         let _ = w.watch(p, RecursiveMode::Recursive);
     }
     Some(w)
+}
+
+/// Whether a file event in the config can change what loads: a `.lua` or
+/// `.toml`, a plugin directory linked in or taken out (no file of it changed,
+/// but what loads did), or the kernel saying it dropped events, after which
+/// anything may have changed.
+fn config_event_matters(ev: &notify::Event) -> bool {
+    if ev.need_rescan() {
+        return true;
+    }
+    !ev.kind.is_access()
+        && ev.paths.iter().any(|p| {
+            matches!(
+                p.extension().and_then(|e| e.to_str()),
+                Some("lua") | Some("toml")
+            ) || matches!(
+                p.file_name().and_then(|n| n.to_str()),
+                Some("plugin" | "lua" | "pack")
+            )
+        })
 }
 
 /// Directories behind symlinks in the config dir that need their own watch:
@@ -10299,6 +10327,28 @@ mod tests {
 
     /// Reloads a file change sets off wait while a plugin holds them and
     /// come as one at the release; one asked for goes at once.
+    #[test]
+    fn config_events_that_reload_and_a_dropped_queue_does_too() {
+        use notify::event::{AccessKind, CreateKind, Event, EventKind, Flag, ModifyKind};
+        let ev = |kind, path: &str| Event::new(kind).add_path(path.into());
+        let changed = EventKind::Modify(ModifyKind::Any);
+        assert!(config_event_matters(&ev(changed, "/c/init.lua")));
+        assert!(config_event_matters(&ev(changed, "/c/themes/sumi.toml")));
+        // A plugin directory linked in: the directory itself, no file of it.
+        assert!(config_event_matters(&ev(
+            EventKind::Create(CreateKind::Any),
+            "/c/plugin"
+        )));
+        assert!(!config_event_matters(&ev(changed, "/c/notes.txt")));
+        assert!(!config_event_matters(&ev(
+            EventKind::Access(AccessKind::Any),
+            "/c/init.lua"
+        )));
+        // The kernel dropped events: anything may have changed, so reload.
+        let overflow = Event::new(EventKind::Other).set_flag(Flag::Rescan);
+        assert!(config_event_matters(&overflow));
+    }
+
     #[test]
     fn held_reloads_wait_for_the_release_and_come_as_one() {
         let loads = std::rc::Rc::new(std::cell::Cell::new(0));
