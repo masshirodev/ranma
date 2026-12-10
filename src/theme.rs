@@ -1082,9 +1082,10 @@ pub struct Theme {
     /// glyph, for `{icon}` and the `icon` title piece (card c438).
     #[serde(default)]
     pub icons: std::collections::BTreeMap<String, String>,
-    /// `background.art`, read and parsed as the theme loads.
+    /// `[background]`'s art, read and parsed as the theme loads; which one a
+    /// workspace shows is `Theme::art_for`.
     #[serde(skip)]
-    pub art: Option<std::sync::Arc<crate::art::Art>>,
+    pub arts: Arts,
     /// The merged theme's `[bar]` and `[roles]` as tables, what an inner
     /// ranma sends of its look (card c464): read back by the outer's own
     /// parser with `Theme::bar_look`.
@@ -1538,11 +1539,108 @@ impl Palette {
 #[serde(deny_unknown_fields)]
 pub struct Background {
     /// A name (`~/.config/ranma/backgrounds/<name>.txt`, else a built-in) or
-    /// a path. Unset: no background.
+    /// a path, or a list of them, which `pick` chooses from. Unset: no
+    /// background.
     #[serde(default)]
-    pub art: Option<String>,
+    pub art: Option<ArtList>,
+    /// How a list is shared out among the workspaces.
+    #[serde(default)]
+    pub pick: BackgroundPick,
+    /// Art of a workspace's own, by its number (`"3" = "cat"`), over the
+    /// list; `"none"` leaves it bare.
+    #[serde(default)]
+    pub workspaces: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub align: BackgroundAlign,
+}
+
+/// `background.art`: one name, or several.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum ArtList {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl ArtList {
+    pub fn names(&self) -> &[String] {
+        match self {
+            ArtList::One(n) => std::slice::from_ref(n),
+            ArtList::Many(v) => v,
+        }
+    }
+}
+
+/// `background.pick`: which of several arts a workspace shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackgroundPick {
+    /// Workspace 1 the first, 2 the second, wrapping round.
+    #[default]
+    Workspace,
+    /// One drawn at random, the same on every workspace.
+    Random,
+    /// The list shuffled, then dealt out as `workspace` deals it: each
+    /// workspace its own, none repeated until the list runs out.
+    RandomEach,
+}
+
+/// `[background]` loaded: the list's art in order, and the workspaces' own
+/// (`None` is a workspace set to `"none"`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Arts {
+    pub list: Vec<std::sync::Arc<crate::art::Art>>,
+    pub workspaces: std::collections::BTreeMap<u8, Option<std::sync::Arc<crate::art::Art>>>,
+    pub pick: BackgroundPick,
+}
+
+impl Arts {
+    /// Whether any workspace can show art.
+    pub fn any(&self) -> bool {
+        !self.list.is_empty() || self.workspaces.values().any(Option::is_some)
+    }
+
+    /// The art workspace `n` shows. `seed` is what the random picks draw
+    /// from: the same seed gives the same art, so a background changes only
+    /// when the seed does (`background_shuffle`), never under a redraw or a
+    /// reload.
+    pub fn for_workspace(&self, n: u8, seed: u64) -> Option<&std::sync::Arc<crate::art::Art>> {
+        if let Some(own) = self.workspaces.get(&n) {
+            return own.as_ref();
+        }
+        let len = self.list.len();
+        if len == 0 {
+            return None;
+        }
+        let slot = usize::from(n.max(1) - 1) % len;
+        let i = match self.pick {
+            BackgroundPick::Workspace => slot,
+            BackgroundPick::Random => (splitmix(seed) % len as u64) as usize,
+            BackgroundPick::RandomEach => shuffled(len, seed)[slot],
+        };
+        self.list.get(i)
+    }
+}
+
+/// SplitMix64's step: enough to turn a seed into well-spread numbers, and
+/// no dependency for it.
+fn splitmix(x: u64) -> u64 {
+    let mut z = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// `0..len` in an order `seed` decides (Fisher-Yates).
+fn shuffled(len: usize, seed: u64) -> Vec<usize> {
+    let mut v: Vec<usize> = (0..len).collect();
+    let mut state = seed;
+    for i in (1..len).rev() {
+        state = splitmix(state);
+        let j = (state % (i as u64 + 1)) as usize;
+        v.swap(i, j);
+    }
+    v
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -1852,16 +1950,54 @@ pub fn load_over_unset(
         .iter()
         .filter_map(|d| d.parent().map(|p| p.join("backgrounds")))
         .collect();
-    if let Some(name) = &theme.background.art {
-        let art = crate::art::Art::load(name, &art_dirs).with_context(|| what.clone())?;
-        theme.art = Some(std::sync::Arc::new(art));
-    }
+    theme.arts = load_arts(&theme.background, &art_dirs).with_context(|| what.clone())?;
     if let Some(name) = &theme.splash.art {
         let art = crate::art::Art::load(name, &art_dirs)
             .with_context(|| format!("{what}: splash.art"))?;
         theme.splash_art = Some(std::sync::Arc::new(art));
     }
     Ok((theme, resolved))
+}
+
+/// `[background]`'s art, each file read once however many places name it.
+fn load_arts(bg: &Background, dirs: &[PathBuf]) -> Result<Arts> {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    let mut seen: HashMap<String, Arc<crate::art::Art>> = HashMap::new();
+    let mut load = |name: &str| -> Result<Arc<crate::art::Art>> {
+        if let Some(a) = seen.get(name) {
+            return Ok(a.clone());
+        }
+        let a = Arc::new(crate::art::Art::load(name, dirs)?);
+        seen.insert(name.to_string(), a.clone());
+        Ok(a)
+    };
+    let names = bg.art.as_ref().map(ArtList::names).unwrap_or_default();
+    if bg.art.is_some() && names.is_empty() {
+        bail!("background.art is an empty list: leave it unset for no background");
+    }
+    let list = names.iter().map(|n| load(n)).collect::<Result<Vec<_>>>()?;
+    let mut workspaces = std::collections::BTreeMap::new();
+    for (key, name) in &bg.workspaces {
+        let n = key
+            .parse::<u8>()
+            .ok()
+            .filter(|n| (1..=99).contains(n))
+            .ok_or_else(|| {
+                anyhow::anyhow!("background.workspaces: `{key}` is not a workspace (1-99)")
+            })?;
+        let art = if name == "none" {
+            None
+        } else {
+            Some(load(name).with_context(|| format!("background.workspaces.{key}"))?)
+        };
+        workspaces.insert(n, art);
+    }
+    Ok(Arts {
+        list,
+        workspaces,
+        pick: bg.pick,
+    })
 }
 
 /// A colour that names another colour role (`title_bg_active = "active_bg"`)
@@ -2211,6 +2347,91 @@ fn check(t: &Theme) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Several backgrounds (card c523): a list dealt out by workspace, drawn
+    /// at random for all or for each, and a workspace's own over the list.
+    #[test]
+    fn several_backgrounds_are_dealt_out_by_pick() {
+        let dir = tmp_dir("several-backgrounds");
+        let art = |n: &str| crate::art::Art::load(n, &[]).unwrap();
+        let (dots, grid, waves) = (art("dots"), art("grid"), art("waves"));
+        let write = |body: &str| {
+            std::fs::write(dir.join("t.toml"), body).unwrap();
+            load("t", std::slice::from_ref(&dir)).map(|t| t.arts)
+        };
+        let shown = |a: &Arts, n: u8, seed: u64| a.for_workspace(n, seed).map(|a| (**a).clone());
+
+        // One name is the one art everywhere, as before.
+        let a = write("[background]\nart = \"dots\"\n").unwrap();
+        assert!(a.any());
+        assert_eq!(shown(&a, 7, 0), Some(dots.clone()));
+
+        // A list, by workspace: 1 the first, wrapping round.
+        let a = write("[background]\nart = [\"dots\", \"grid\", \"waves\"]\n").unwrap();
+        assert_eq!(a.pick, BackgroundPick::Workspace);
+        assert_eq!(shown(&a, 1, 9), Some(dots.clone()));
+        assert_eq!(shown(&a, 2, 9), Some(grid.clone()));
+        assert_eq!(shown(&a, 3, 9), Some(waves.clone()));
+        assert_eq!(shown(&a, 4, 9), Some(dots.clone()));
+
+        // Random: one for every workspace, the same for the same seed, and
+        // some seed picks each.
+        let a = write("[background]\nart = [\"dots\", \"grid\", \"waves\"]\npick = \"random\"\n")
+            .unwrap();
+        for seed in 0..20 {
+            let first = shown(&a, 1, seed);
+            assert!((2..=9).all(|n| shown(&a, n, seed) == first));
+        }
+        let picked: HashSet<_> = (0..64)
+            .map(|seed| format!("{:?}", shown(&a, 1, seed)))
+            .collect();
+        assert_eq!(picked.len(), 3, "every art comes up");
+
+        // Random each: the first three workspaces never repeat one.
+        let a =
+            write("[background]\nart = [\"dots\", \"grid\", \"waves\"]\npick = \"random_each\"\n")
+                .unwrap();
+        let mut orders = HashSet::new();
+        for seed in 0..64 {
+            let dealt: Vec<_> = (1..=3)
+                .map(|n| format!("{:?}", shown(&a, n, seed)))
+                .collect();
+            assert_eq!(dealt.iter().collect::<HashSet<_>>().len(), 3, "{dealt:?}");
+            assert_eq!(shown(&a, 4, seed), shown(&a, 1, seed), "wraps");
+            orders.insert(dealt);
+        }
+        assert!(orders.len() > 1, "the seed changes the order");
+
+        // A workspace's own wins, and "none" leaves it bare; without a list
+        // the others have none.
+        let a = write(
+            "[background]\nart = \"dots\"\n[background.workspaces]\n2 = \"grid\"\n3 = \"none\"\n",
+        )
+        .unwrap();
+        assert_eq!(shown(&a, 1, 0), Some(dots.clone()));
+        assert_eq!(shown(&a, 2, 0), Some(grid.clone()));
+        assert_eq!(shown(&a, 3, 0), None);
+        let a = write("[background.workspaces]\n5 = \"waves\"\n").unwrap();
+        assert!(a.any());
+        assert_eq!(shown(&a, 5, 0), Some(waves));
+        assert_eq!(shown(&a, 1, 0), None);
+        let a = write("[background.workspaces]\n5 = \"none\"\n").unwrap();
+        assert!(!a.any());
+
+        // Refused, naming what is wrong.
+        let err = |body: &str| format!("{:#}", write(body).unwrap_err());
+        assert!(err("[background]\nart = []\n").contains("empty list"));
+        assert!(err("[background.workspaces]\n0 = \"dots\"\n").contains("`0` is not a workspace"));
+        assert!(err("[background.workspaces]\nx = \"dots\"\n").contains("`x` is not a workspace"));
+        let e = err("[background.workspaces]\n4 = \"nope\"\n");
+        assert!(
+            e.contains("background.workspaces.4") && e.contains("`nope`"),
+            "{e}"
+        );
+        assert!(err("[background]\nart = [\"dots\", \"nope\"]\n").contains("`nope`"));
+        assert!(err("[background]\npick = \"sometimes\"\n").contains("sometimes"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     fn tmp_dir(tag: &str) -> PathBuf {
         crate::scratch::dir(&format!("theme-{tag}"))

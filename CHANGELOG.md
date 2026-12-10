@@ -13,6 +13,10 @@ commit log has the detail.
 
 ## [Unreleased]
 
+### Added
+
+- Several backgrounds. The theme's `background.art` takes a list (`art = ["cat", "dots", "waves"]`), and `background.pick` says which workspace shows which: `workspace` (the default) deals them out by number, `random` shows one drawn at random everywhere, `random_each` gives each workspace its own random one. `[background.workspaces]` sets a workspace's own (`3 = "cat"`, or `"none"` for no background there). The draw is made at start and kept across reloads; the new `background_shuffle` action draws again, and `ranma.every(30 * 60 * 1000, function() ranma.action("background_shuffle") end)` (every half hour) rotates them. (c523)
+
 ### Fixed
 
 - When ranma cannot watch the config directory (inotify out of instances on a busy machine, say), the log says so, naming the directory and the reason, instead of the server running on without ever reloading an edit. The reload action still works. And when the kernel drops file events under load, ranma reloads rather than missing the edit. (c520)

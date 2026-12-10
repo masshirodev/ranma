@@ -138,7 +138,8 @@ pub fn draw(f: &mut Frame, app: &App) -> Option<CursorState> {
     let mut overlay_cleared = false;
 
     // Under everything: the background, then the splash; panes cover both.
-    if let Some(art) = &app.config.theme.art {
+    let background = app.background();
+    if let Some(art) = background {
         draw_background(f, app, app.desk_area(), art);
     }
     if let Some((area, keys)) = app.splash() {
@@ -162,7 +163,7 @@ pub fn draw(f: &mut Frame, app: &App) -> Option<CursorState> {
                 }
                 _ => f.render_widget(Clear, rrect(view.outer)),
             }
-        } else if app.config.theme.art.is_some() {
+        } else if background.is_some() {
             // Panes write every cell but patch its attributes: a bold or
             // reversed cell of art under one would leak into the program's.
             f.render_widget(Clear, rrect(view.outer));
@@ -385,14 +386,14 @@ fn draw_splash(f: &mut Frame, app: &App, area: Rect, keys: &[(String, &str)]) {
     // The theme's art in the logo's place, the keys under it, when both fit;
     // otherwise the logo's own fallbacks (the name, then nothing).
     if let Some(art) = app.config.theme.splash_art.as_deref()
-        && app.config.theme.art.is_none()
+        && app.background().is_none()
         && draw_splash_art(f, app, area, art, keys)
     {
         return;
     }
     // Over a background the art is the picture: the keys alone, at the
     // bottom, where they cover the least of it.
-    let under_art = app.config.theme.art.is_some();
+    let under_art = app.background().is_some();
     let lines = if under_art {
         let t = splash::tips(keys);
         let fits = t.iter().map(splash::line_width).max().unwrap_or(0) <= area.w as usize

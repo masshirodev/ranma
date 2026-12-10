@@ -287,6 +287,10 @@ pub struct App {
     current: u8,
     sessions: Vec<Session>,
     active_session: usize,
+    /// What the theme's random background picks draw from: drawn once at
+    /// start and again by `background_shuffle`, kept across reloads, so a
+    /// settings edit does not change the picture.
+    pub(crate) background_seed: u64,
     scratch: Workspace,
     scratch_shown: bool,
     pub mode: Mode,
@@ -613,6 +617,17 @@ pub struct App {
     restore_into: Vec<PaneId>,
 }
 
+/// A seed nobody can guess twice in a row: std's per-process hash keys,
+/// with the clock mixed in.
+fn fresh_seed() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    if let Ok(d) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        h.write_u128(d.as_nanos());
+    }
+    h.finish()
+}
+
 impl App {
     pub fn new(config: Config, tx: Sender<AppEvent>, cols: u16, rows: u16) -> App {
         let mut workspaces = BTreeMap::new();
@@ -674,6 +689,7 @@ impl App {
             module_generation: 0,
             reload_at: None,
             reload_holds: Default::default(),
+            background_seed: fresh_seed(),
             reload_waiting: false,
             #[cfg(test)]
             reload_with: None,
@@ -1008,6 +1024,16 @@ impl App {
 
     pub fn current_workspace(&self) -> u8 {
         self.current
+    }
+
+    /// The background art the shown workspace has, if any
+    /// (`[background]`, `Arts::for_workspace`).
+    pub fn background(&self) -> Option<&crate::art::Art> {
+        self.config
+            .theme
+            .arts
+            .for_workspace(self.current, self.background_seed)
+            .map(|a| &**a)
     }
 
     pub fn scratch_state(&self) -> (bool, bool) {
@@ -3797,6 +3823,10 @@ impl App {
             }
             Action::PasteImage => self.paste_image(),
             Action::ReloadConfig => self.reload_config(),
+            Action::BackgroundShuffle => {
+                self.background_seed = fresh_seed();
+                self.dirty = true;
+            }
             Action::Quit { now: true } => self.quit_on_purpose(),
             Action::Quit { now: false } => self.confirm_quit(),
             Action::PaneSwitcher => self.open_pane_switcher(),
@@ -11567,6 +11597,52 @@ mod tests {
         };
         assert!(format!("{e:#}").contains("background `nope`"), "{e:#}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Each workspace its own background (card c523), and
+    /// `background_shuffle` drawing the random ones again.
+    #[test]
+    fn each_workspace_shows_its_own_background_and_shuffle_draws_again() {
+        let mut a = themed(
+            "backgrounds",
+            r#"
+            [background]
+            art = ["dots", "grid"]
+            align = "tile"
+            [background.workspaces]
+            3 = "none"
+            "#,
+            "",
+        );
+        a.screen = Rect::new(0, 0, 40, 10);
+        assert!(screen(&a)[0].starts_with("·   ·"), "{:#?}", screen(&a));
+        a.run_action("workspace 2".parse().unwrap());
+        assert!(screen(&a)[0].starts_with("┼───┼"), "{:#?}", screen(&a));
+        a.run_action("workspace 3".parse().unwrap());
+        let rows = screen(&a);
+        assert!(
+            rows.iter().all(|r| !r.contains('·') && !r.contains('┼')),
+            "bare, so the logo is back: {rows:#?}"
+        );
+
+        // Random: the seed decides, and the shuffle draws a new one.
+        let mut a = themed(
+            "backgrounds-random",
+            "[background]\nart = [\"dots\", \"grid\"]\npick = \"random\"\n",
+            "",
+        );
+        let first = a.background().cloned();
+        assert!(first.is_some());
+        let seed = a.background_seed;
+        a.run_action("background_shuffle".parse().unwrap());
+        assert_ne!(a.background_seed, seed);
+        assert!(a.dirty);
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..32 {
+            a.run_action(Action::BackgroundShuffle);
+            seen.insert(format!("{:?}", a.background()));
+        }
+        assert_eq!(seen.len(), 2, "both come up");
     }
 
     #[test]

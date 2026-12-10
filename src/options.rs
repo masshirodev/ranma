@@ -681,9 +681,17 @@ pub fn builtin() -> Vec<Opt> {
                 "Background",
                 Kind::Text,
                 Theme,
-                "Text art behind the panes: a name in ~/.config/ranma/backgrounds (<name>.txt), a built-in (dots, grid, waves), or a path. Unset: none.",
+                "Text art behind the panes: a name in ~/.config/ranma/backgrounds (<name>.txt), a built-in (dots, grid, waves), or a path. A list of several is set in the theme file. Unset: none.",
             )
         },
+        opt(
+            "background.pick",
+            "looks",
+            "Background pick",
+            choices(&["workspace", "random", "random_each"]),
+            Theme,
+            "With several backgrounds: workspace deals them out by number, random shows one on every workspace, random_each gives each workspace its own. background_shuffle draws again.",
+        ),
         opt(
             "background.align",
             "looks",

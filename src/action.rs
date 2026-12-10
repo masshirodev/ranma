@@ -284,6 +284,8 @@ pub enum Action {
     /// "Pasting files").
     PasteImage,
     ReloadConfig,
+    /// Draw the theme's random background picks again.
+    BackgroundShuffle,
     /// Quit ranma, closing every pane. Asks first unless `now` (`quit now`).
     Quit {
         now: bool,
@@ -553,6 +555,7 @@ pub const CATALOGUE: &[(&str, &str)] = &[
     ("toolbar_target", "[follow|here|toggle]"),
     ("paste_image", ""),
     ("reload_config", ""),
+    ("background_shuffle", ""),
     ("update", ""),
     ("detach", ""),
     ("server_switcher", ""),
@@ -1261,6 +1264,7 @@ impl FromStr for Action {
             },
             "paste_image" => no_arg(Action::PasteImage),
             "reload_config" => no_arg(Action::ReloadConfig),
+            "background_shuffle" => no_arg(Action::BackgroundShuffle),
             "quit" => match rest {
                 None => Ok(Action::Quit { now: false }),
                 Some("now") => Ok(Action::Quit { now: true }),
@@ -1484,6 +1488,7 @@ impl fmt::Display for Action {
             Action::ToolbarTarget(Some(true)) => f.write_str("toolbar_target here"),
             Action::PasteImage => f.write_str("paste_image"),
             Action::ReloadConfig => f.write_str("reload_config"),
+            Action::BackgroundShuffle => f.write_str("background_shuffle"),
             Action::Quit { now: false } => f.write_str("quit"),
             Action::Quit { now: true } => f.write_str("quit now"),
         }

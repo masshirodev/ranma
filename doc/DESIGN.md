@@ -2082,6 +2082,21 @@ then among three small built-in patterns; a theme naming art that is not
 there is refused at load, as an unknown key is. The cost is the art's
 cells copied on frames that are drawn anyway; idle stays at zero.
 
+**Several backgrounds are dealt out, not rotated by the core** (card c523).
+`background.art` takes a list, and `pick` says how it is shared: by
+workspace number (the default, so the same workspace always has the same
+picture), one drawn at random for all, or the list shuffled and dealt so
+each workspace has its own. `[background.workspaces]` names a workspace's
+own over the list. The random draws come from one seed, made at start and
+again by `background_shuffle`, and kept across reloads: a theme reload
+comes from every settings edit and every matugen render, and the picture
+changing under each of those would be noise, not variety. There is no
+`rotate` interval in the theme: a timer is what `ranma.every` already is,
+and one line of `init.lua` running the action is a rotation, with whatever
+condition the user wants around it. Every art named is read once at load,
+however many workspaces show it, so a typo in the list is refused at load as
+a single name is, and switching workspaces reads nothing.
+
 ### A click with a modifier is a plugin's (2026-10-09)
 
 The `click` hook hears presses with Ctrl or Alt in a pane's text, and while

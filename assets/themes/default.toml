@@ -253,9 +253,20 @@ scrollbar = "scrolled"
 # waves); a path works too. Plain text or coloured with escapes, as chafa,
 # jp2a --colors or lolcat -f write it. Unset: none.
 # art = "dots"
+# Several, one per workspace: which goes where is `pick`.
+# art = ["dots", "grid", "waves"]
+# workspace: 1 the first, 2 the second, wrapping round. random: one drawn for
+# every workspace. random_each: the list shuffled, each workspace its own.
+# Drawn at start; the background_shuffle action draws again.
+pick = "workspace"
 # center | top | bottom | left | right | top_left | top_right | bottom_left |
 # bottom_right, or tile: repeated across the whole area.
 align = "center"
+
+# [background.workspaces]
+# A workspace's own art by number, over the list; "none" for no background.
+# 3 = "cat"
+# 9 = "none"
 
 [roles]
 # Styles of the theme's own, for your bar modules: a Lua module returning
