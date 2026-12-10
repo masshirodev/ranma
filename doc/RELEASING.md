@@ -93,6 +93,12 @@ from source and updates as before (`doc/CONFIG.md`, "Updating").
 4. Approve the staged npm versions ("The other channels", npm).
 5. Nothing for the AUR: `ranma-bin` is its maintainer's to bump, and
    `ranma-git` follows `main` by itself ("The AUR packages").
+6. Ask the owner to test what shipped, once it is installed on the
+   workstation: an ask in Kumiko's Agent module, "Ranma: test what shipped
+   in X.Y.Z", with one item per user-visible change saying where to go and
+   what to see. Tsundoku, Kata and Kumiko do the same after theirs. The
+   Release (Ranma) runbook has the details, ending in that step; follow a
+   run of it rather than this list.
 
 To try everything without releasing, run the workflow by hand
 (`gh workflow run release.yml`): it builds and install-tests every package as
