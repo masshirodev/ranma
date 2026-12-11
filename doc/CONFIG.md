@@ -1411,9 +1411,22 @@ The same trip, for a file to keep rather than look at: a log, an archive,
 a build. **`ranma.download_here(path)`** fetches the file the way
 `open_here` does (through the ranmas around this one, over each pane's own
 `ssh`), and the ranma at the keyboard copies it into its Downloads folder
-(`XDG_DOWNLOAD_DIR`, else `~/Downloads`) and opens that folder with
-`xdg-open` (`open` on macOS). A toast says where it landed. openpath offers
-it in its ctrl+right-click list as "download to this desktop".
+and opens that folder with `xdg-open` (`open` on macOS). A toast says where
+it landed. openpath offers it in its ctrl+right-click list as "download to
+this desktop".
+
+**Which folder.** On Linux (Termux too) it is the `XDG_DOWNLOAD_DIR` line of
+`$XDG_CONFIG_HOME/user-dirs.dirs` (`~/.config/user-dirs.dirs`, the file
+`xdg-user-dirs-update` writes), else `~/Downloads`; on macOS, `~/Downloads`.
+An environment variable named `XDG_DOWNLOAD_DIR` is not read: put the line in
+that file. The file is read at each download, so a change needs no restart.
+In Termux, `~/Downloads` is inside Termux's private home, where Android's
+Files app cannot see it; point it at the shared Download folder (after
+`termux-setup-storage`):
+
+```
+XDG_DOWNLOAD_DIR="$HOME/storage/downloads"
+```
 
 - **Any file.** Nothing runs it: only the folder is opened, so the
   picture-and-media rule of `open_here` does not apply. A folder is not a

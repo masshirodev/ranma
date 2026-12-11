@@ -1960,9 +1960,24 @@ The same trip, for a file to keep rather than look at: a log, an archive,
 a build. \fB\fBranma.download_here(path)\fB\fR fetches the file the way
 \fBopen_here\fR does (through the ranmas around this one, over each pane's own
 \fBssh\fR), and the ranma at the keyboard copies it into its Downloads folder
-(\fBXDG_DOWNLOAD_DIR\fR, else \fB~/Downloads\fR) and opens that folder with
-\fBxdg\-open\fR (\fBopen\fR on macOS). A toast says where it landed. openpath offers
-it in its ctrl+right\-click list as "download to this desktop".
+and opens that folder with \fBxdg\-open\fR (\fBopen\fR on macOS). A toast says where
+it landed. openpath offers it in its ctrl+right\-click list as "download to
+this desktop".
+.PP
+\fBWhich folder.\fR On Linux (Termux too) it is the \fBXDG_DOWNLOAD_DIR\fR line of
+\fB$XDG_CONFIG_HOME/user\-dirs.dirs\fR (\fB~/.config/user\-dirs.dirs\fR, the file
+\fBxdg\-user\-dirs\-update\fR writes), else \fB~/Downloads\fR; on macOS, \fB~/Downloads\fR.
+An environment variable named \fBXDG_DOWNLOAD_DIR\fR is not read: put the line in
+that file. The file is read at each download, so a change needs no restart.
+In Termux, \fB~/Downloads\fR is inside Termux's private home, where Android's
+Files app cannot see it; point it at the shared Download folder (after
+\fBtermux\-setup\-storage\fR):
+.PP
+.RS 4
+.nf
+XDG_DOWNLOAD_DIR="$HOME/storage/downloads"
+.fi
+.RE
 .IP \(bu 2
 \fBAny file.\fR Nothing runs it: only the folder is opened, so the
 picture\-and\-media rule of \fBopen_here\fR does not apply. A folder is not a

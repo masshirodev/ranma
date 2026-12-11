@@ -153,7 +153,9 @@ fn bring(job: &Job, downloads: Option<&Path>) -> Result<PathBuf, String> {
     Ok(here)
 }
 
-/// The desktop's Downloads folder (`XDG_DOWNLOAD_DIR`, else `~/Downloads`).
+/// The desktop's Downloads folder: `XDG_DOWNLOAD_DIR` from `user-dirs.dirs`
+/// (the `dirs` crate reads that file, never the environment variable of the
+/// same name), else `~/Downloads`.
 pub fn downloads_dir() -> PathBuf {
     dirs::download_dir()
         .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
