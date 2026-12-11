@@ -4109,9 +4109,23 @@ upload in flight: the original text is typed before the handover.
 The which-key hint lists `v paste image` under history. Its fixtures left it
 out until the defaults were redrawn on 2026-10-09; they include it now.
 
-**Not covered:** the phone. Termux reaches the VPS ranma directly, with no
-ranma on the clipboard's side to do the upload. That would need a Termux-side
-script, which is outside ranma.
+**The phone** (2026-12-11, c524). Termux has no clipboard of files, so the
+phone's ranma has no `paste_image` backend of its own; it has Android's file
+picker instead, through `termux-storage-get`. Decided: `paste.image_command`
+may answer with the protocol the macOS pasteboard script already speaks, a
+`files` line and then absolute paths, and the phone's config points it at a
+script around the picker (CONFIG.md, "Picking a file on Android"). Chosen over
+a built-in Android backend, which would put guesses about an Android API
+(when its copy is done, what to name a file it hands back without a name)
+inside ranma, and over an uploading `pane:paste` for plugins, which would
+give Lua the power to send local files to a far side and needs its own
+decision. The command gets its own 5 minutes (`PICK_TIMEOUT`), since a person
+browses in a picker, and the upload its usual 30 seconds after it; the
+platforms' own readers keep one 30 seconds for the whole paste. PNG starts
+with `\x89PNG`, so it cannot be taken for a `files` line, and a relative
+path is refused rather than read against ranma's directory. Before this
+(the bare phone, attached to the VPS with no ranma of its own) nothing could
+upload from the phone at all.
 
 ### A mobile view, from scriptable pieces
 
@@ -4523,8 +4537,9 @@ Rust, for predictable latency without a GC, and for the emulator:
   to the exit as on Linux.
   Everything else is already in Termux: `$TMPDIR` is short enough for a
   socket, `xdg-open` is `termux-open`, `setsid` is there, and the terminal
-  app takes OSC 52 for copies. `paste_image` has no backend, since Termux's
-  clipboard command reads text only.
+  app takes OSC 52 for copies. `paste_image` has no backend of its own, since
+  Termux's clipboard command reads text only; `paste.image_command` with a
+  script around Android's picker stands in (c524, "The phone" above).
 - Gaps are whole cells, never fractions (2026-10-08): a terminal cannot start a
   pane's grid part of a cell over, so `0.5` could only be rounded to something
   the file does not say. What a fraction was usually wanted for is a side on its

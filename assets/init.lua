@@ -194,9 +194,10 @@ ranma.set {
   -- path copied as text, a C:\ path under WSL) is copied to the far side
   -- first and the paths there typed instead, so the program across can open
   -- them. A chain of ranmas over ssh passes them along, each one uploading to
-  -- the next. image_command: what paste_image (leader v) reads an image off
-  -- the clipboard with, a shell command writing PNG to stdout, instead of
-  -- the platform's: powershell.exe under WSL, osascript on macOS, wl-paste
+  -- the next. image_command: what paste_image (leader v) reads the
+  -- clipboard with, a shell command writing PNG to stdout, or a "files"
+  -- line and then absolute paths (Android's picker, say), instead of the
+  -- platform's: powershell.exe under WSL, osascript on macOS, wl-paste
   -- on Wayland, xclip on X11, which read copied files first.
   -- Toasts (ranma notify, a bell elsewhere): where they stack, top_right,
   -- top_left, bottom_right, bottom_left, top or bottom, and the seconds one

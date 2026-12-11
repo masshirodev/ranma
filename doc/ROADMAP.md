@@ -196,6 +196,8 @@ DESIGN.md, "Pasting files into a pane that runs ssh".
 - [x] Any file, not only images: copied files read off the clipboard
   (`text/uri-list`, Windows' file drop list), several at once, a dragged
   file's path uploaded, names kept
+- [x] `paste.image_command` may name files (a `files` line, then paths) and
+  has its own 5 minutes: Android's file picker on the phone (c524)
 
 ## 10. Layouts and looks from tmux
 

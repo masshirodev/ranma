@@ -12,6 +12,10 @@ use std::time::{Duration, Instant};
 
 pub const MAX_BYTES: u64 = 50 * 1024 * 1024;
 pub const TIMEOUT: Duration = Duration::from_secs(30);
+/// How long `paste.image_command` may take. It may be a picker a person
+/// browses in (Android's, through `termux-storage-get`), so it gets its own
+/// time, and the upload its [`TIMEOUT`] after it.
+pub const PICK_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// A file a paste or the clipboard names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,8 +188,8 @@ pub enum Clipboard {
     Wayland,
     /// `xclip`.
     X11,
-    /// `paste.image_command`, through `sh -c`, writing PNG to stdout. Images
-    /// only.
+    /// `paste.image_command`, through `sh -c`: PNG on stdout, or a `files`
+    /// line and then absolute paths, one a line ([`shell_files`]).
     Shell(String),
 }
 
@@ -422,10 +426,18 @@ pub struct Job {
 
 /// What to type, or why there is nothing.
 pub fn work(job: &Job) -> Result<String, String> {
-    let deadline = Instant::now() + TIMEOUT;
-    let named = match &job.source {
-        Source::Clipboard(c) => from_clipboard(c, &job.cancel, deadline)?,
-        Source::Files(named) => named.clone(),
+    let (named, deadline) = match &job.source {
+        // A configured command may be a picker someone browses in: its own
+        // time, then the upload's whole TIMEOUT.
+        Source::Clipboard(c @ Clipboard::Shell(_)) => {
+            let named = from_clipboard(c, &job.cancel, Instant::now() + PICK_TIMEOUT)?;
+            (named, Instant::now() + TIMEOUT)
+        }
+        Source::Clipboard(c) => {
+            let deadline = Instant::now() + TIMEOUT;
+            (from_clipboard(c, &job.cancel, deadline)?, deadline)
+        }
+        Source::Files(named) => (named.clone(), Instant::now() + TIMEOUT),
     };
     let mut files = Vec::with_capacity(named.len());
     for n in named {
@@ -514,6 +526,33 @@ pub(crate) fn check_file(p: &Path) -> Result<(), String> {
         return Err(format!("{} is over {} MB", p.display(), MAX_BYTES >> 20));
     }
     Ok(())
+}
+
+/// The files `paste.image_command` named, when its output starts with a
+/// `files` line (the protocol the macOS pasteboard script uses): each line
+/// after it one absolute path. `None` for anything else, which is taken as
+/// PNG; PNG starts with `\x89PNG`, so the two cannot be confused. A relative
+/// path is refused rather than read against ranma's own directory, which is
+/// not the command's.
+pub fn shell_files(out: &[u8]) -> Option<Result<Vec<Named>, String>> {
+    let text = std::str::from_utf8(out).ok()?;
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    if lines.next() != Some("files") {
+        return None;
+    }
+    let mut named = Vec::new();
+    for l in lines {
+        if !l.starts_with('/') {
+            return Some(Err(format!(
+                "paste.image_command named `{l}`, not an absolute path"
+            )));
+        }
+        named.push(Named::Local(PathBuf::from(l)));
+    }
+    if named.is_empty() {
+        return Some(Err("paste.image_command named no files".into()));
+    }
+    Some(Ok(named))
 }
 
 /// What the clipboard holds: the files copied in a file manager when there
@@ -621,7 +660,22 @@ fn from_clipboard(
                 deadline,
             )?
         }
-        Clipboard::Shell(s) => run(Command::new("sh").arg("-c").arg(s), None, cancel, deadline)?,
+        Clipboard::Shell(s) => {
+            let out = match run_raw(Command::new("sh").arg("-c").arg(s), None, cancel, deadline) {
+                Ok(out) => out,
+                Err(Failed::TimedOut) => {
+                    return Err(format!(
+                        "paste.image_command took over {}s",
+                        PICK_TIMEOUT.as_secs()
+                    ));
+                }
+                Err(f) => return Err(f.message("paste.image_command")),
+            };
+            if let Some(files) = shell_files(&out) {
+                return files;
+            }
+            out
+        }
     };
     if bytes.is_empty() {
         return Err(NOTHING.into());
@@ -1042,6 +1096,52 @@ mod tests {
             "could not reach work: stdio forwarding failed; Connection closed by UNKNOWN port 65535"
         );
         assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_command_may_name_files_instead_of_an_image() {
+        assert_eq!(shell_files(b"\x89PNG\r\n"), None);
+        assert_eq!(shell_files(b""), None);
+        assert_eq!(shell_files(b"filesystem\n/a\n"), None);
+        assert_eq!(
+            shell_files(b"files\n/a/b.pdf\n\n/c d.jpg\n"),
+            Some(Ok(vec![
+                Named::Local("/a/b.pdf".into()),
+                Named::Local("/c d.jpg".into())
+            ]))
+        );
+        assert_eq!(
+            shell_files(b"files\nb.pdf\n"),
+            Some(Err(
+                "paste.image_command named `b.pdf`, not an absolute path".into()
+            ))
+        );
+        assert_eq!(
+            shell_files(b"files\n"),
+            Some(Err("paste.image_command named no files".into()))
+        );
+    }
+
+    /// `paste.image_command` naming a file: it is carried as a file, with its
+    /// own name, not saved as `clipboard.png`; a failing command says so.
+    #[test]
+    fn a_command_naming_a_file_types_its_path() {
+        let dir = std::env::temp_dir().join(format!("ranma-paste-shell-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pdf = dir.join("picked.pdf");
+        std::fs::write(&pdf, b"%PDF-1.7").unwrap();
+        let job = |cmd: String| Job {
+            source: Source::Clipboard(Clipboard::Shell(cmd)),
+            ssh: None,
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        let typed_path = work(&job(format!("printf 'files\\n%s\\n' '{}'", pdf.display()))).unwrap();
+        assert_eq!(typed_path, typed(&[pdf.display().to_string()]));
+        let err = work(&job("echo nope >&2; exit 1".into())).unwrap_err();
+        assert_eq!(err, "paste.image_command: nope");
+        let err = work(&job(format!("printf 'files\\n%s\\n' '{}'", dir.display()))).unwrap_err();
+        assert!(err.contains("is a folder"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

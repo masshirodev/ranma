@@ -202,7 +202,7 @@ Each call changes only the fields it names; call it as often as you like.
 | `toasts.timeout` | `5` | Seconds a toast stays (0.5-3600) unless it says how long (`ranma notify -t`, `ranma.toast`'s `timeout`). |
 | `toasts.pause_on_hover` | `true` | While the pointer is on a toast, no toast goes; moved off, each has the time it had left. Typing, or the window losing focus, lets the time run again too. Needs `mouse` on. |
 | `paste.upload` | `true` | A paste that is nothing but paths of files on this machine (a dragged file, say), into a pane running `ssh`, is uploaded and the far paths typed instead. See [Pasting files over ssh](#pasting-files-over-ssh). |
-| `paste.image_command` | unset | What `paste_image` reads an image off the clipboard with: a shell command writing PNG to stdout. It reads images only. Unset: `powershell.exe` under WSL, the pasteboard through `osascript` on macOS (nothing to install), `wl-paste` on Wayland, `xclip` on X11, which read copied files first. |
+| `paste.image_command` | unset | What `paste_image` reads off the clipboard with, a shell command: PNG on stdout, or a `files` line and then absolute paths, one a line, for files (a picker, say: see [Picking a file on Android](#picking-a-file-on-android)). It has 5 minutes, then the upload its 30 seconds. Unset: `powershell.exe` under WSL, the pasteboard through `osascript` on macOS (nothing to install), `wl-paste` on Wayland, `xclip` on X11, which read copied files first. |
 | `windows_clipboard` | `true` | Under WSL, every copy is also set on Windows' clipboard with `powershell.exe`, besides going to the terminal as OSC 52: ConPTY (between `wsl.exe` and the terminal) and a Windows clipboard another program holds open can each lose an OSC 52 copy. Not for a terminal attached over ssh, whose clipboard is on another machine. A write that fails says so in a toast. Does nothing outside WSL. |
 | `system_clipboard` | `true` | Outside WSL, with the terminal on this machine, every copy is also set on this machine's clipboard: `wl-copy` on Wayland, `xclip` (else `xsel`) on X11 under the server's `DISPLAY` (Xwayland too, when `wl-copy` is missing), `pbcopy` on macOS. Besides going to the terminal as OSC 52, which some terminals ignore without a word: GNOME Terminal, Ptyxis, Tilix, Terminator and the rest of the VTE family, an xterm without `allowWindowOps`. Not for a terminal attached over ssh, whose clipboard is on another machine. With none of the tools installed the terminal is the only way, and `ranma health` says so on its `copies` line. A write that fails says so in a toast, once until a copy works again (a server that outlived its desktop session fails every copy alike). |
 | `theme_colors` | `"own"` | `"outer"`: inside another ranma, draw with its `[colors]` rather than this theme's. `"inner"`: while the focused pane holds a ranma, draw with that one's. See [ranma inside ranma](#ranma-inside-ranma). |
@@ -1351,6 +1351,50 @@ later, then reported as `could not reach HOST:` with ssh's own reason. A file ov
 50 MB, or a folder, fails the paste before anything is sent. The same file
 always lands in the same place, so pasting it again replaces the copy instead
 of adding one. The 30 seconds are for the whole paste, all its files.
+
+### Picking a file on Android
+
+Termux has no clipboard of files, but it has Android's own file picker:
+`termux-storage-get OUT` (the `termux-api` package and the Termux:API app)
+opens it and copies the chosen file to `OUT`. With a script around it as
+`paste.image_command`, `paste_image` (`leader v`) on the phone opens the
+picker, and the file you pick is uploaded into the ssh pane like any other.
+Inside a ranma over ssh (the desk's, in a pane of the phone's), `leader v`
+there asks the phone's ranma, as it always does, so the picker opens on the
+phone either way.
+
+`termux-storage-get` returns before the copy is made, and it does not say the
+file's name, so the script waits for the file to stop growing and names it by
+its kind (`picked-20261211-104500.pdf`):
+
+```sh
+#!/data/data/com.termux/files/usr/bin/sh
+# ~/.local/bin/ranma-pick: Android's file picker for ranma's paste_image.
+set -eu
+dir="${TMPDIR:-/data/data/com.termux/files/usr/tmp}/ranma-pick-$(id -u)"
+mkdir -p "$dir" && chmod 700 "$dir"
+find "$dir" -type f -mtime +0 -delete
+out="$dir/.picking.$$"
+termux-storage-get "$out"
+while [ ! -e "$out" ]; do sleep 0.3; done
+size=-1
+while now=$(wc -c < "$out") && [ "$now" != "$size" ]; do size=$now; sleep 1; done
+name="picked-$(date +%Y%m%d-%H%M%S)"
+ext=$(file -b --extension "$out" | cut -d/ -f1)
+case "$ext" in "" | "???") ;; *) name="$name.$ext" ;; esac
+mv "$out" "$dir/$name"
+printf 'files\n%s\n' "$dir/$name"
+```
+
+```lua
+ranma.set { paste = { image_command = "~/.local/bin/ranma-pick" } }
+```
+
+(or `image_command = "/data/data/com.termux/files/home/.local/bin/ranma-pick"`
+under `[set.paste]` in `settings.toml`). Backing out of the picker leaves the
+script waiting, since Android does not tell it: press Esc in ranma to cancel,
+or it gives up after 5 minutes. A file still downloading from a cloud drive
+that stalls for over a second may be taken half-copied.
 
 **Reusing the pane's connection.** Each upload is a second ssh connection
 beside the pane's: another login, and another trip through any `ProxyJump`,
