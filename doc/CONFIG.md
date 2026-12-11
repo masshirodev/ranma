@@ -1365,7 +1365,9 @@ phone either way.
 
 `termux-storage-get` returns before the copy is made, and it does not say the
 file's name, so the script waits for the file to stop growing and names it by
-its kind (`picked-20261211-104500.pdf`):
+its kind (`picked-20261211-104500.pdf`): the extension `file` gives, else one
+from a short list of text-like types it has none for (an email is `.eml`, a
+plain text `.txt`), else none:
 
 ```sh
 #!/data/data/com.termux/files/usr/bin/sh
@@ -1381,7 +1383,14 @@ size=-1
 while now=$(wc -c < "$out") && [ "$now" != "$size" ]; do size=$now; sleep 1; done
 name="picked-$(date +%Y%m%d-%H%M%S)"
 ext=$(file -b --extension "$out" | cut -d/ -f1)
-case "$ext" in "" | "???") ;; *) name="$name.$ext" ;; esac
+# libmagic names no extension for text-like kinds; the usual ones by type.
+case "$ext" in "" | "???") case "$(file -b --mime-type "$out")" in
+  message/rfc822) ext=eml ;; text/plain) ext=txt ;; text/csv) ext=csv ;;
+  application/json) ext=json ;; text/html) ext=html ;; text/xml | application/xml) ext=xml ;;
+  text/x-shellscript) ext=sh ;; text/x-script.python | text/x-python) ext=py ;;
+  application/javascript | text/javascript) ext=js ;; *) ext= ;;
+esac ;; esac
+[ -n "$ext" ] && name="$name.$ext"
 mv "$out" "$dir/$name"
 printf 'files\n%s\n' "$dir/$name"
 ```
