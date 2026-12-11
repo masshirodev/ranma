@@ -30,6 +30,38 @@ use crate::pane::AppEvent;
 
 /// The commit this binary was built from (`-dirty` if the tree had changes).
 pub const BUILD_SHA: &str = env!("RANMA_GIT_SHA");
+
+/// A build as a person is told it: the version, `+N` when it is N commits
+/// past that release, and the short commit, as `0.7.0+5 (4e621ae)`. Without
+/// a version (a job started by an older build recorded none) it is the short
+/// commit alone; without a commit, the version alone.
+pub fn build_label(version: &str, since: Option<u32>, sha: &str) -> String {
+    let short = match sha.split_once('-') {
+        Some((hash, rest)) => format!("{}-{rest}", &hash[..hash.len().min(7)]),
+        None => sha[..sha.len().min(7)].to_string(),
+    };
+    if version.is_empty() {
+        return short;
+    }
+    let version = match since {
+        Some(n) if n > 0 => format!("{version}+{n}"),
+        _ => version.to_string(),
+    };
+    if short.is_empty() {
+        version
+    } else {
+        format!("{version} ({short})")
+    }
+}
+
+/// This binary's `build_label`.
+pub fn this_build() -> String {
+    build_label(
+        env!("CARGO_PKG_VERSION"),
+        env!("RANMA_COMMITS_SINCE").parse().ok(),
+        BUILD_SHA,
+    )
+}
 /// Who built this binary, when a package did: the release workflow, the AUR
 /// packages and the Nix flake set `RANMA_PACKAGED` at build time, and
 /// `build.rs` sets it for a crate built from crates.io. Such a binary is
@@ -366,10 +398,17 @@ impl JobFiles {
         self.dir.join("update.commit")
     }
 
-    /// The commit a finished update installed, short.
+    /// The build a finished update installed, as `build_label` names it. The
+    /// file holds the short commit, then the checkout's version and the
+    /// commits since its tag; a job started by an older build wrote only the
+    /// commit, and the server reading it may be the new one.
     pub fn installed(&self) -> Option<String> {
-        let c = std::fs::read_to_string(self.commit()).ok()?;
-        Some(c.trim().to_string()).filter(|c| !c.is_empty())
+        let text = std::fs::read_to_string(self.commit()).ok()?;
+        let mut lines = text.lines().map(str::trim);
+        let sha = lines.next().filter(|c| !c.is_empty())?;
+        let version = lines.next().unwrap_or("");
+        let since = lines.next().and_then(|n| n.parse().ok());
+        Some(build_label(version, since, sha))
     }
 
     /// The shell script the job runs: `install_command`'s steps, each saying
@@ -383,7 +422,9 @@ impl JobFiles {
             "echo clone > {phase}; {{ {clone}{{ [ -d {dir}/.git ] || {{ echo {dir}' is not a git checkout; move it aside.'; false; }}; }} \
              && cd {dir} && echo pull > {phase} && {pull} \
              && echo build > {phase} && ./install.sh; }}; s=$?; \
-             git -C {dir} rev-parse --short HEAD > {commit} 2>/dev/null; \
+             v=$(sed -n 's/^version *= *\"\\([^\"]*\\)\".*/\\1/p' {dir}/Cargo.toml 2>/dev/null | head -n 1); \
+             {{ git -C {dir} rev-parse --short HEAD; echo \"$v\"; \
+             [ -z \"$v\" ] || git -C {dir} rev-list --count \"v$v..HEAD\"; }} > {commit} 2>/dev/null; \
              echo $s > {status}.tmp && mv {status}.tmp {status}",
             clone = clone_step(source),
             pull = pull_step(source),
@@ -482,6 +523,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_build_is_named_by_its_version_then_a_short_commit() {
+        let sha = "2fa31e9d0c1b2a3f4e5d6c7b8a9f0e1d2c3b4a59";
+        assert_eq!(build_label("0.7.0", Some(0), sha), "0.7.0 (2fa31e9)");
+        assert_eq!(build_label("0.7.0", Some(5), sha), "0.7.0+5 (2fa31e9)");
+        assert_eq!(
+            build_label("0.7.0", None, &format!("{sha}-dirty")),
+            "0.7.0 (2fa31e9-dirty)",
+            "uncommitted changes stay said"
+        );
+        assert_eq!(
+            build_label("0.7.0", Some(2), ""),
+            "0.7.0+2",
+            "no git, no commit"
+        );
+        assert_eq!(
+            build_label("", Some(3), sha),
+            "2fa31e9",
+            "no version: the commit"
+        );
+        assert_eq!(build_label("", None, "4e621ae"), "4e621ae");
+        assert!(this_build().starts_with(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
     fn a_check_is_due_when_the_stamp_is_old_or_missing() {
         let dir = std::env::temp_dir().join(format!("ranma-due-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -550,8 +615,15 @@ mod tests {
             let f = up.join("install.sh");
             std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        run(&up, &["add", "install.sh"]);
+        std::fs::write(
+            up.join("Cargo.toml"),
+            "[package]\nname = \"x\"\nversion = \"0.1.0\"\n\n[dependencies]\nfoo = { version = \"9\" }\n",
+        )
+        .unwrap();
+        run(&up, &["add", "install.sh", "Cargo.toml"]);
         run(&up, &["commit", "-q", "-m", "one"]);
+        run(&up, &["tag", "v0.1.0"]);
+        run(&up, &["commit", "-q", "--allow-empty", "-m", "two"]);
         run(&root, &["clone", "-q", up.to_str().unwrap(), "checkout"]);
         let files = JobFiles {
             dir: root.join("cache"),
@@ -576,13 +648,16 @@ mod tests {
         );
         assert_eq!(wait(&files), 0);
         reap(pid);
-        let installed = files
-            .installed()
-            .expect("the installed commit is on record");
-        assert!(
-            head(&co).starts_with(&installed),
-            "{installed} is the checkout's HEAD"
+        let installed = files.installed().expect("the installed build is on record");
+        assert_eq!(
+            installed,
+            format!("0.1.0+1 ({})", &head(&co)[..7]),
+            "the checkout's version, one commit past its tag, and its HEAD"
         );
+        // A job an older build started wrote the commit alone, and the
+        // server reading it may be the new one.
+        std::fs::write(files.commit(), "4e621ae\n").unwrap();
+        assert_eq!(files.installed().as_deref(), Some("4e621ae"));
         let log = std::fs::read_to_string(files.log()).unwrap();
         assert!(log.contains("built"), "the output is in the log: {log:?}");
         files.clear();

@@ -79,8 +79,9 @@ git -C ~/.local/share/ranma/repo fetch && git -C ~/.local/share/ranma/repo reset
 `leader U` runs it out of sight: a toast shows a spinner, the step (pulling,
 building) and how long it has taken, and stays until it is done. Your server
 moves to the new build partway through and the toast carries on. It ends as
-`ranma updated to <commit>`, or, in red, `ranma update failed`; a click on the
-failed one opens the log (`~/.cache/ranma/update.log`, kept until the next
+`ranma updated to 0.7.0+5 (4e621ae)`: the version, `+5` when the build is that
+many commits past the release, and the commit. Or, in red, `ranma update
+failed`; a click on the failed one opens the log (`~/.cache/ranma/update.log`, kept until the next
 update) in a floating pane. Clicking the running toast away does not stop the
 update, and it comes back on the next spinner frame, since it is the only sign
 of the update. `ranma update` in a shell prints the same steps where you ran it.

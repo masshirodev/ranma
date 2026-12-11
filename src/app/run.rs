@@ -452,9 +452,14 @@ pub fn run_server_resume(
     if let Some(prev) = fallback {
         let _ = std::fs::remove_file(prev);
     }
-    crate::journal::info(format!("upgraded in place to {}", crate::update::BUILD_SHA));
+    // The journal keeps the whole commit; the toast, what a person reads.
+    crate::journal::info(format!(
+        "upgraded in place to {}, commit {}",
+        crate::update::this_build(),
+        crate::update::BUILD_SHA
+    ));
     app.toast(
-        format!("ranma upgraded to {}", crate::update::BUILD_SHA),
+        format!("ranma upgraded to {}", crate::update::this_build()),
         crate::toast::Level::Normal,
         None,
     );

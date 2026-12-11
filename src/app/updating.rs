@@ -143,7 +143,7 @@ impl App {
                 job.files.clear();
                 self.toasts.dismiss(job.toast);
                 if code == 0 {
-                    // The commit the job installed, not this binary's: a
+                    // The build the job installed, not this binary's: a
                     // standalone ranma is not exec'd, so it still runs the old.
                     let what = installed.map_or(String::new(), |c| format!(" to {c}"));
                     let text = if self.server_name.is_some() {

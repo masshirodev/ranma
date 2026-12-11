@@ -49,6 +49,22 @@ fn main() {
         }
     );
     println!("cargo:rustc-env=RANMA_GIT_SHA={sha}");
+    // How far past its release this build is, so a person is told `0.7.0+5`
+    // rather than a bare commit (update::this_build). Counted from the tag of
+    // the version in Cargo.toml; empty without git, or when that tag is not
+    // here (a shallow clone, a version bumped but not yet tagged): the
+    // version alone is then what is shown.
+    let since = from_git
+        .as_ref()
+        .and_then(|_| {
+            let tag = format!(
+                "v{}",
+                std::env::var("CARGO_PKG_VERSION").unwrap_or_default()
+            );
+            git(&["rev-list", "--count", &format!("{tag}..HEAD")])
+        })
+        .unwrap_or_default();
+    println!("cargo:rustc-env=RANMA_COMMITS_SINCE={since}");
     // What --version prints: the commit, and the package that built it, if one
     // did (src/update.rs, PACKAGED), so a bug report says where the binary came from.
     // A crate built by `cargo install ranma` is packaged too, by crates.io:
@@ -78,5 +94,8 @@ fn main() {
         println!("cargo:rerun-if-changed={dir}/HEAD");
         println!("cargo:rerun-if-changed={dir}/refs/heads");
         println!("cargo:rerun-if-changed={dir}/index");
+        // A new release tag changes the count since it.
+        println!("cargo:rerun-if-changed={dir}/refs/tags");
+        println!("cargo:rerun-if-changed={dir}/packed-refs");
     }
 }
