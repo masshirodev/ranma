@@ -267,6 +267,21 @@ Default: \fB400\fR
 .br
 Milliseconds a second press on the same cell has to be a double one (100\-2000): \fBdouble@\fR mouse binds, a double\-click's word and a triple\-click's line, and a double tap on a touch toolbar's latch.
 .TP
+\fBbar_open_delay\fR
+Default: \fB300\fR
+.br
+Milliseconds the pointer rests on a rail that opens before it does (0\-5000): every move starts the count again, and so does a key typed with the pointer there.
+.TP
+\fBbar_close_delay\fR
+Default: \fB400\fR
+.br
+Milliseconds after the pointer left the open bar that it closes (0\-5000). Esc or a press outside closes it at once.
+.TP
+\fBbar_tooltip_delay\fR
+Default: \fB150\fR
+.br
+Milliseconds the pointer rests on a rail's module before its tooltip (0\-5000).
+.TP
 \fBbuffers_kept\fR
 Default: \fB50\fR
 .br
@@ -708,6 +723,9 @@ Enter a mode declared with \fBranma.mode\fR: WM mode with its keys. See Modes\fR
 .TP
 \fBdisplay_panes\fR
 Number the panes on screen, large (tmux's \fBdisplay\-panes\fR): type a number to focus that pane. With ten or more, numbers have two digits (\fB01\fR). Any other key or a click puts them away without passing the key on; the bar shows \fBPANE\fR meanwhile (\fBleader i\fR).
+.TP
+\fBbar <open\e|close\e|toggle>\fR
+Open a rail (a bar on the left or right with \fBbar.side_form\fR \fB"rail"\fR or \fB"open"\fR) into the sidebar, over the panes, until the next key, which still does what it does. \fBshift+b\fR in WM mode; the key hint leaves it out.
 .TP
 \fBpipe_pane [off\e|command line]\fR
 Copy what the focused pane's program writes, as it wrote it (escape sequences and all), somewhere (tmux's \fBpipe\-pane\fR). Bare, it toggles a log at \fB~/.local/state/ranma/logs/pane<ID>\-<YYYYMMDD\-HHMMSS>.log\fR (UTC); with a command line, the output goes into that command's stdin (\fBpipe_pane cat >> ~/build.log\fR, \fBpipe_pane grep \-\-line\-buffered error > ~/errors\fR), run by \fBsh \-c\fR in the pane's directory; \fBoff\fR stops. The bar says where it goes. Output a sink cannot keep up with is dropped rather than slowing the pane. A respawned pane keeps piping; an upgrade stops it. Bare, it is \fBleader x l\fR.
@@ -1512,9 +1530,16 @@ to a normal one (see Toolbars\fR).
 .SS "A bar on the left or right"
 .PP
 With \fBbar.position = "left"\fR (or \fB"right"\fR) in the theme the bar is a column,
-\fBbar.sidebar_width\fR cells wide, and the panes are laid out beside it. Your
-\fBranma.bar\fR needs no change: \fBleft\fR is its top, \fBcenter\fR its middle, \fBright\fR
-its bottom.
+and the panes are laid out beside it. Your \fBranma.bar\fR needs no change: \fBleft\fR
+is its top, \fBcenter\fR its middle, \fBright\fR its bottom. \fBbar.side_form\fR says
+which column:
+.IP \(bu 2
+\fB"rail"\fR (the default): six cells of icons and short values.
+.IP \(bu 2
+\fB"sidebar"\fR: \fBbar.sidebar_width\fR cells, names and all.
+.IP \(bu 2
+\fB"open"\fR: a rail that opens into the sidebar while the pointer is on it.
+.SS "A sidebar"
 .PP
 .RS 4
 .nf
@@ -1550,12 +1575,63 @@ top to bottom.
 one line, modules are cut to share lines, those with a \fBpriority\fR go (lowest
 first), workspaces keep only their numbers, and the title goes.
 .IP \(bu 2
-\fBOn a small terminal\fR (fewer than \fBside_min_panes\fR columns left for the
-panes, or fewer than \fBside_min_rows\fR rows) the bar is a row at the bottom
-until there is room again: a phone always has that one.
+\fBOn a small terminal\fR a sidebar that would leave the panes fewer than
+\fBside_min_panes\fR columns is a rail that opens. A rail that would, or one with
+fewer than \fBside_min_rows\fR rows, is a row at the bottom until there is room
+again: a phone always has that one.
 .IP \(bu 2
 \fBsize = "large"\fR is a row's, and applies only there. A toolbar asked
 \fBbeside\fR the bar goes to the bottom, and monocle's strip keeps its own row.
+.SS "A rail"
+.PP
+.RS 4
+.nf
+ 1    ╭─ zsh ────     a workspace a row: mark, number, program's glyph
+ 2    │
+!3    │
+      │
+ net  │               a module: its head (an icon, else its name)
+↓1.2M │               over its value
+↑40K  │
+      │
+10:45 │
+Mo 14 ╰──────────
+.fi
+.RE
+.IP \(bu 2
+\fBA module's value\fR comes from its own text: its name is left out, two
+values take two rows, and a long one is shortened (\fB24.1G\fR, \fB24G\fR; \fB100%\fR,
+\fB100\fR; then \fB…\fR). A \fBfields\fR module shows a field a row. \fBrail_format\fR picks
+the rows, \fBrail = "value"\fR leaves the head out, \fB"icon"\fR the value, and
+\fB"hide"\fR all of it.
+.IP \(bu 2
+\fB\fBrail\fB as a function\fR lays the rows out itself. It gets the cells there
+are and the module's bar text, and returns up to five rows: text, or \fB{ text,
+style = "dim" }\fR. It runs when the module does, never while the bar is drawn.
+The default clocks have one (\fB10:45\fR over \fBMo 14\fR). A clock read downwards:
+.PP
+  \fBlua
+  ranma.module("datetime", {
+    rail = function() return (os.date("%H:%M"):gsub(".", "%0\en")) end,
+  })
+\fR
+.IP \(bu 2
+\fBThe title\fR is left out while the focused pane's border shows it.
+.IP \(bu 2
+\fBA tooltip\fR beside the rail has a module's text in full, what its \fBtooltip\fR
+adds, and its \fBclick_hint\fR; a workspace's has its name and programs. In a
+sidebar only what was cut has one.
+.IP \(bu 2
+\fBA message\fR is a mark in the middle (\fB!\fR for an error) with its text beside
+the rail. A press takes it down.
+.IP \(bu 2
+\fBA rail that opens\fR does so over the panes, which keep their size: no
+program is told anything. The \fBbar\fR action opens any rail, and is how to read
+one with \fBmouse = "off"\fR.
+.IP \(bu 2
+\fBAs rows run out\fR: the blank rows go, the date under the clock, second
+values, modules by \fBpriority\fR, then heads and values share a row, the session
+goes, and \fB⋯\fR (a press opens the bar) stands for the rest.
 .SS "Built\-in modules"
 .TP
 \fBmode\fR
@@ -1669,6 +1745,21 @@ Cells, or a share of the bar (\fB"30%"\fR), its text is padded to and cut to (wi
 .TP
 \fBon_click\fR
 A function a click on the module calls (a plugin's module opening its screen). A module without one is not clickable.
+.TP
+\fBicon\fR
+A glyph of one or two cells: its head on a rail, and before its text in a sidebar. The theme's \fB[bar.icons]\fR goes over it. Every module takes it.
+.TP
+\fBrail\fR
+What it is on a rail (see A rail\fR): \fB"stack"\fR (the default), \fB"value"\fR, \fB"icon"\fR, \fB"hide"\fR, or a function.
+.TP
+\fBrail_format\fR
+Its value rows on a rail, a line break between two: of its \fBfields\fR (\fB"{down}\en{up}"\fR), or with \fB%s\fR for an exec or system module's value.
+.TP
+\fBtooltip\fR
+A function returning \fB{ title, lines, keys }\fR (as \fBranma.tooltip\fR\fR's content) for its tooltip on a rail, under its text in full.
+.TP
+\fBclick_hint\fR
+What a click on it does, as that tooltip's key line: \fB"btop"\fR is \fBclick btop\fR.
 .TP
 \fBnested\fR
 Whose value it shows while the focused pane runs a ranma inside this one (over ssh): \fB"follow"\fR (default) shows that ranma's module of the same name when it has one, and this one's otherwise; \fB"own"\fR always shows this one's (a clock); \fB"hide"\fR follows, but shows nothing when the ranma inside has no module of that name (something about the focused pane, which is wrong about a pane running ssh). See ranma inside ranma\fR.
@@ -3325,7 +3416,8 @@ A small box under a span of a pane's cells (above it when there is no room
 below, pushed in from the right edge, never over the bar or the anchor's row),
 with a tick on its border in the anchor's column. \fBanchor\fR is \fB{ pane, line,
 col, span }\fR, numbered as pane handles\fR number lines (\fBpane\fR
-defaults to the focused one, \fBspan\fR to 1). \fBcontent\fR is a \fBtitle\fR, up to three
+defaults to the focused one, \fBspan\fR to 1), or \fB{ bar = "name" }\fR, a module of
+the bar: beside it on a bar down a side, over or under it on a row. \fBcontent\fR is a \fBtitle\fR, up to three
 \fBlines\fR (text, or segments \fB{ text, role, strong = }\fR), and \fBkeys\fR, drawn as
 the footer draws keys. A tooltip is at most 52 cells wide (48 of text); a
 longer line wraps at spaces, and a word longer than that (an address) is
@@ -4020,6 +4112,9 @@ the \fBworkspace_rename\fR event
 \fBmodule.nested\fR
 \fBranma.module\fR's \fBnested\fR option (\fBfollow\fR, \fBown\fR, \fBhide\fR)
 .TP
+\fBmodule.rail\fR
+\fBranma.module\fR's \fBicon\fR, \fBrail\fR, \fBrail_format\fR, \fBtooltip\fR and \fBclick_hint\fR, and \fBranma.tooltip({ bar = name }, ...)\fR
+.TP
 \fBmouse\fR
 \fBranma.mouse\fR binds
 .TP
@@ -4257,6 +4352,18 @@ cells, one side's outer gap over its axis's (\fBouter_top = 2\fR with \fBouter_v
 .TP
 \fBbar.position\fR
 \fBtop\fR, \fBbottom\fR, \fBleft\fR, \fBright\fR, \fBhidden\fR. On the left or right it is a column (see A bar on the left or right\fR)
+.TP
+\fBbar.side_form\fR
+what a bar on the left or right is: \fBrail\fR (the default: icons over short values), \fBsidebar\fR, or \fBopen\fR (a rail that opens into the sidebar under the pointer)
+.TP
+\fBbar.rail_width\fR
+\fB4\fR\-\fB10\fR, \fB6\fR by default: a rail's columns, the one against the panes included
+.TP
+\fBbar.glyphs\fR
+\fBplain\fR (the default) or \fBnerd\fR: whether the built\-in modules draw icons of a Nerd Font
+.TP
+\fBbar.icons.<module>\fR
+\fB[bar.icons]\fR: a module's icon, one or two cells, over the one it gives itself: \fBgit = "\eue725"\fR
 .TP
 \fBbar.sidebar_width\fR
 \fB16\fR\-\fB48\fR, \fB24\fR by default: the columns a bar on the left or right takes

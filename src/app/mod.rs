@@ -40,6 +40,7 @@ mod paste;
 mod pickerspec;
 mod placements;
 mod query;
+mod rail;
 mod rules;
 mod run;
 mod screen;
@@ -338,6 +339,10 @@ pub struct App {
     piece_states: u64,
     /// What on the bar is under the pointer, when it looks different there.
     bar_hover: Option<BarHover>,
+    /// A bar on the left or right: open over the panes, and its tooltip.
+    side: rail::SideState,
+    /// Modules' rows on a rail, as they last ran.
+    rail_values: HashMap<String, rail::RailValue>,
     /// What to call back when the picker or prompt a plugin opened closes.
     lua_ui: Option<crate::luaui::Hooks>,
     /// Panes that printed since they were last idle: when the burst began and
@@ -675,6 +680,8 @@ impl App {
             piece_due: HashMap::new(),
             piece_hover: None,
             piece_states: 0,
+            side: Default::default(),
+            rail_values: HashMap::new(),
             bar_hover: None,
             lua_ui: None,
             activity: HashMap::new(),
@@ -1089,7 +1096,12 @@ impl App {
         if self.bar_yielded() && !self.bar_overlaid() {
             return None;
         }
-        self.bar_row()
+        let closed = self.bar_row()?;
+        Some(if self.bar_is_open() {
+            self.opened(closed)
+        } else {
+            closed
+        })
     }
 
     /// The bar's rows: where the chrome puts them, or, for a yielded bar drawn
@@ -2362,6 +2374,7 @@ impl App {
 
     fn handle_input(&mut self, ev: Event) {
         self.hold_toasts(&ev, Instant::now());
+        self.side_bar_input(&ev, Instant::now());
         // An outer ranma's click on a module that shows this one's value:
         // before any modal, picker or mode, since none of them typed it.
         if let Event::Paste(text) = &ev
@@ -2626,6 +2639,27 @@ impl App {
             self.relayout();
             return true;
         }
+        if self.click_bar(x, y, right) {
+            return true;
+        }
+        if let Some(tb) = frame.tab_bars.iter().find(|t| t.rect.contains(x, y)) {
+            if let Some(p) = self
+                .tab_faces(tb)
+                .iter()
+                .find(|f| x >= f.x0 && x < f.x1)
+                .map(|f| f.id)
+            {
+                let p = &p;
+                self.focus(*p);
+                self.relayout();
+            }
+            return true;
+        }
+        false
+    }
+
+    /// A press on the bar, if it was one.
+    fn click_bar(&mut self, x: u16, y: u16, right: bool) -> bool {
         if let Some(bar) = self.bar_rect()
             && bar.contains(x, y)
         {
@@ -2664,20 +2698,8 @@ impl App {
                         self.click_module(&name);
                     }
                 }
+                Some(Click::OpenBar) => self.bar_action(crate::action::BarAction::Open),
                 None => {}
-            }
-            return true;
-        }
-        if let Some(tb) = frame.tab_bars.iter().find(|t| t.rect.contains(x, y)) {
-            if let Some(p) = self
-                .tab_faces(tb)
-                .iter()
-                .find(|f| x >= f.x0 && x < f.x1)
-                .map(|f| f.id)
-            {
-                let p = &p;
-                self.focus(*p);
-                self.relayout();
             }
             return true;
         }
@@ -2706,6 +2728,20 @@ impl App {
             self.dirty = true;
             if let Some(key) = self.toast_clicks.remove(&id) {
                 self.call_lua(|lua| lua.registry_value::<Function>(&key)?.call::<()>(()));
+            }
+            return;
+        }
+        if matches!(m.kind, MouseEventKind::Down(_)) && self.press_flag(m.column, m.row) {
+            return;
+        }
+        // An open side bar lies over borders and programs: what happens on
+        // it is the bar's, and reaches neither.
+        if self.drag.is_none()
+            && self.bar_is_open()
+            && self.bar_rect().is_some_and(|b| b.contains(m.column, m.row))
+        {
+            if let MouseEventKind::Down(b) = m.kind {
+                self.click_bar(m.column, m.row, b == MouseButton::Right);
             }
             return;
         }
@@ -3848,6 +3884,7 @@ impl App {
             | Action::CopyExit) => self.copy_action(a),
             Action::Hints => self.enter_hints(),
             Action::DisplayPanes => self.show_pane_numbers(),
+            Action::Bar(what) => self.bar_action(what),
             Action::Mode(name) => self.enter_user_mode(&name),
             Action::MonitorSilence(how) => self.monitor_silence(how),
             Action::ChooseBuffer => self.open_buffer_picker(),
@@ -4317,12 +4354,16 @@ impl App {
                             }
                         }
                         config::Op::Tooltip(spec) => {
+                            self.plugin_bar_tip(None);
                             self.tooltip = spec.and_then(|t| {
                                 let offset =
                                     self.panes.get(&t.pane)?.term.lock().grid().display_offset();
                                 Some((t, offset))
                             });
                             self.dirty = true;
+                        }
+                        config::Op::BarTooltip(name, title, lines) => {
+                            self.plugin_bar_tip(Some((name, title, lines)))
                         }
                         config::Op::Input(spec) => self.open_lua_input(spec),
                     }
@@ -4939,6 +4980,7 @@ impl App {
             .chain(self.idle_due)
             .chain(self.silence_due)
             .chain(self.hover_due)
+            .chain(self.side_bar_deadline())
             .chain(self.screen_deadline())
             .chain(self.watch_due)
             .chain(self.update_due())
@@ -5253,6 +5295,7 @@ impl App {
             self.hover_due = None;
             self.send_hover();
         }
+        self.side_bar_timers(now);
         if self.hint_due.is_some_and(|t| t <= now) {
             self.hint_due = None;
             self.hint_on = self.mode == Mode::Wm;
@@ -5326,6 +5369,7 @@ impl App {
                     .zip(now)
                     .and_then(|(a, b)| sysstat::cpu_percent(a, b));
                 self.cpu_prev = now;
+                let line = pct.map(|p| format!("{p}%"));
                 // The first tick has nothing to compare with: show nothing yet.
                 let seg = pct.map_or_else(Vec::new, |p| {
                     let text = bar::format_output(
@@ -5334,17 +5378,21 @@ impl App {
                     );
                     vec![Piece::new(text, sys_style(p))]
                 });
+                self.set_rail_value(name, &seg, None, line.as_deref());
                 self.set_module_value(name.to_string(), seg);
             }
             ModuleKind::Mem { format } => {
                 use crate::sysstat;
-                let seg = crate::os::read_mem().map_or_else(Vec::new, |m| {
+                let mem = crate::os::read_mem();
+                let line = mem.as_ref().map(|m| sysstat::gib(m.used_kib()));
+                let seg = mem.map_or_else(Vec::new, |m| {
                     let text = bar::format_output(
                         Some(format.as_deref().unwrap_or("mem %s")),
                         &sysstat::gib(m.used_kib()),
                     );
                     vec![Piece::new(text, sys_style(m.used_percent()))]
                 });
+                self.set_rail_value(name, &seg, None, line.as_deref());
                 self.set_module_value(name.to_string(), seg);
             }
             ModuleKind::Lua { render, fields } => {
@@ -5352,9 +5400,10 @@ impl App {
                     return;
                 };
                 let fields = fields.clone();
-                let seg = match self.call_lua(|_| f.call::<Value>(())) {
+                let value = self.call_lua(|_| f.call::<Value>(()));
+                let seg = match &value {
                     Some(v) => lua_segment(
-                        &v,
+                        v,
                         fields.as_ref(),
                         &self.config.theme.roles,
                         &format!("ranma.module(\"{name}\")"),
@@ -5364,6 +5413,7 @@ impl App {
                         Piece::new(format!("{name}: error"), Style::Urgent).on_click(Click::Logs),
                     ],
                 };
+                self.set_rail_value(name, &seg, value.as_ref(), None);
                 self.set_module_value(name.to_string(), seg);
             }
         }

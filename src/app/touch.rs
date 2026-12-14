@@ -225,7 +225,9 @@ impl App {
             rows: self.screen.h,
             bar,
             column: chrome::Column {
+                sidebar: theme_bar.side_form == crate::theme::SideForm::Sidebar,
                 width: theme_bar.sidebar_width,
+                rail: theme_bar.rail_width,
                 min_panes: theme_bar.side_min_panes,
                 min_rows: theme_bar.side_min_rows,
             },

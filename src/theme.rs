@@ -954,7 +954,13 @@ pub struct Bar {
     /// an arrow drawn between them in their two grounds.
     #[serde(default)]
     pub join: Join,
-    /// The bar on the left or right: its columns, gutter included.
+    /// The bar on the left or right: a narrow rail, a sidebar, or a rail
+    /// that opens into the sidebar under the pointer.
+    #[serde(default)]
+    pub side_form: SideForm,
+    #[serde(default = "rail_width")]
+    pub rail_width: u16,
+    /// The sidebar's columns, gutter included.
     #[serde(default = "sidebar_width")]
     pub sidebar_width: u16,
     /// The columns it must leave the panes, and the rows it needs: short of
@@ -969,6 +975,13 @@ pub struct Bar {
     /// What stands between it and the panes.
     #[serde(default)]
     pub edge: BarEdge,
+    /// Whether the built-in modules' own icons are drawn: they are in no
+    /// font but a Nerd Font.
+    #[serde(default)]
+    pub glyphs: Glyphs,
+    /// `[bar.icons]`: a module's icon, over the one it gives itself.
+    #[serde(default)]
+    pub icons: std::collections::BTreeMap<String, String>,
     /// A side's own shape over the bar's (`[bar.left]`, B6, B7).
     #[serde(default)]
     pub left: Option<BarSide>,
@@ -978,6 +991,29 @@ pub struct Bar {
     pub right: Option<BarSide>,
 }
 
+/// What a bar on the left or right is (`bar.side_form`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SideForm {
+    /// Icons over short values, always that width.
+    #[default]
+    Rail,
+    Sidebar,
+    /// A rail while the pointer is elsewhere.
+    Open,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Glyphs {
+    #[default]
+    Plain,
+    Nerd,
+}
+
+fn rail_width() -> u16 {
+    6
+}
 fn sidebar_width() -> u16 {
     24
 }
@@ -2294,7 +2330,16 @@ fn check(t: &Theme) -> Result<(), String> {
             f.check(k, &WORKSPACE_VARS)?;
         }
     }
+    for (k, glyph) in &t.bar.icons {
+        use unicode_width::UnicodeWidthStr;
+        if !(1..=2).contains(&glyph.width()) || glyph.chars().any(char::is_control) {
+            return Err(format!(
+                "bar.icons.{k}: an icon is one or two cells, not `{glyph}`"
+            ));
+        }
+    }
     for (k, n, lo, hi) in [
+        ("rail_width", t.bar.rail_width, 4, 10),
         ("sidebar_width", t.bar.sidebar_width, 16, 48),
         ("side_min_panes", t.bar.side_min_panes, 20, 400),
         ("side_min_rows", t.bar.side_min_rows, 3, 200),

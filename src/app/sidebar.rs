@@ -28,11 +28,17 @@ impl App {
         self.bar_rect()
     }
 
+    /// The columns it keeps from the panes: a rail's, open or not.
+    fn closed_column(&self) -> Option<Rect> {
+        self.bar_side().filter(|s| s.is_column())?;
+        self.chrome().bar
+    }
+
     /// The screen's columns beside a side bar; the whole screen with the bar
     /// anywhere else. What floats over the panes stays off the bar with it.
     pub fn beside_bar(&self) -> Rect {
         let s = self.screen;
-        match self.bar_column() {
+        match self.closed_column() {
             Some(b) if b.x == s.x => Rect::new(b.right(), s.y, s.right() - b.right(), s.h),
             Some(b) => Rect::new(s.x, s.y, b.x - s.x, s.h),
             None => s,
@@ -44,7 +50,7 @@ impl App {
     pub fn off_bar(&self) -> Rect {
         let a = self.beside_bar();
         match self.bar_rect() {
-            Some(b) if self.bar_column().is_none() => {
+            Some(b) if self.closed_column().is_none() => {
                 let top = u16::from(b.y == 0);
                 Rect::new(a.x, top, a.w, a.h.saturating_sub(1))
             }
@@ -96,21 +102,26 @@ impl App {
             }],
             None => self.side_blocks(&bar.center, &look),
         };
-        let mut out = lay_out(
-            [
-                self.side_blocks(&bar.left, &look),
-                middle,
-                self.side_blocks(&bar.right, &look),
-            ],
-            &look,
-        );
+        let open = self.bar_is_open();
+        let mut out = if self.chrome().rail && !open {
+            self.rail_pieces(width, rows)
+        } else {
+            lay_out(
+                [
+                    self.side_blocks(&bar.left, &look),
+                    middle,
+                    self.side_blocks(&bar.right, &look),
+                ],
+                &look,
+            )
+        };
         // The gutter: the mode from top to bottom while there is one, else
         // the rule that stands for the border the panes do not have.
         let mode = bar.all().any(|n| n == "mode")
             && self.segment("mode").iter().any(|p| p.style == Style::Mode);
         let gutter = if mode {
             Some(Piece::new(" ", Style::Mode))
-        } else if self.side_rule(look.right) {
+        } else if open || self.side_rule(look.right) {
             Some(Piece::new("│", Style::Edge))
         } else {
             None
@@ -175,7 +186,7 @@ impl App {
     fn side_module(&self, name: &str, look: &Look) -> Body {
         match name {
             bar::RULE => Body::Rule(Style::Separator),
-            "workspaces" => Body::Rows(self.side_workspaces()),
+            "workspaces" => Body::Rows(self.side_workspaces(false)),
             "pane_strip" => Body::Rows(self.side_panes()),
             "title" | "message" => {
                 let mut s = self.named_segment(name, self.segment(name));
@@ -197,6 +208,21 @@ impl App {
         look: &Look,
     ) -> Segment {
         let mut s = self.named_segment(name, self.fitted_segment(name, look.room() as u16));
+        // Its icon goes before its text, on a sidebar as on a rail.
+        if bar::width(&s) > 0
+            && let Some(icon) = self.module_icon(name)
+            && let Some(first) = s.first().cloned()
+            && !piece_starts(&s, icon)
+        {
+            s.insert(
+                0,
+                Piece {
+                    text: format!("{icon} "),
+                    style: Style::Dim,
+                    ..first
+                },
+            );
+        }
         // The blanks round a row's chips are the row's: a line starts at its
         // text. A chip filled with its own ground keeps them.
         if let Some(p) = s.first_mut()
@@ -212,8 +238,9 @@ impl App {
         s
     }
 
-    /// A line a workspace: its mark, number, program's icon and name.
-    fn side_workspaces(&self) -> Vec<Row> {
+    /// A line a workspace: its mark, number, program's icon and name, or on
+    /// a `rail` all of that but the name.
+    pub(super) fn side_workspaces(&self, rail: bool) -> Vec<Row> {
         let icons = !self.config.theme.icons.is_empty();
         let mut rows: Vec<Row> = self
             .workspace_list()
@@ -240,8 +267,8 @@ impl App {
                 self.side_workspace(
                     (n, mark, n.to_string()),
                     icons.then_some(icon),
-                    name,
-                    self.holder_in_use(n),
+                    name.filter(|_| !rail),
+                    (self.holder_in_use(n), rail),
                     style,
                 )
             })
@@ -256,8 +283,8 @@ impl App {
             rows.push(self.side_workspace(
                 (SCRATCHPAD, ' ', "S".into()),
                 icons.then_some(None),
-                Some("scratchpad".into()),
-                self.scratch_in_use(),
+                (!rail).then(|| "scratchpad".into()),
+                (self.scratch_in_use(), rail),
                 style,
             ));
         }
@@ -271,7 +298,7 @@ impl App {
         (n, mark, label): (u8, char, String),
         icon: Option<Option<&str>>,
         name: Option<String>,
-        holds: Option<usize>,
+        (holds, rail): (Option<usize>, bool),
         style: Style,
     ) -> Row {
         use unicode_width::UnicodeWidthStr;
@@ -284,9 +311,11 @@ impl App {
         let mut text = format!("{mark}{label}");
         if let Some(icon) = icon {
             let icon = icon.unwrap_or(" ");
+            // No air before the next column on a rail: there is none.
+            let pad = if rail { 1 } else { 2usize };
             text = format!(
                 "{text} {icon}{}",
-                " ".repeat(2usize.saturating_sub(icon.width()))
+                " ".repeat(pad.saturating_sub(icon.width()))
             );
         } else {
             text.push(' ');
@@ -297,7 +326,12 @@ impl App {
         if let Some(k) = holds {
             // On the current one's ground a dim count would be a hole in it.
             let st = if filled { style } else { Style::Dim };
-            pieces.push(piece(format!(" [{k}]"), st));
+            let count = match (rail, icon.is_some()) {
+                (false, _) => format!(" [{k}]"),
+                (true, true) => raised(k),
+                (true, false) => format!(" ⧉{}", raised(k)),
+            };
+            pieces.push(piece(count, st));
         }
         Row {
             pieces,
@@ -318,6 +352,21 @@ impl App {
             })
             .collect()
     }
+}
+
+/// A count as a raised digit: one cell beside a glyph.
+fn raised(n: usize) -> String {
+    ["⁰", "¹", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸", "⁹"]
+        .get(n)
+        .unwrap_or(&"⁺")
+        .to_string()
+}
+
+/// Whether the text already begins with its icon: a plugin's that draws one.
+fn piece_starts(s: &[Piece], icon: &str) -> bool {
+    s.iter()
+        .find(|p| !p.text.trim().is_empty())
+        .is_some_and(|p| p.text.trim_start().starts_with(icon))
 }
 
 #[cfg(test)]
@@ -346,6 +395,7 @@ mod tests {
         // The receiver goes with the test's panes, which live as long.
         std::mem::forget(events);
         a.config.theme.bar.position = side;
+        a.config.theme.bar.side_form = crate::theme::SideForm::Sidebar;
         size(&mut a, 120, 35);
         for m in ["one", "two", "clock"] {
             a.run_module(m);
@@ -399,9 +449,9 @@ mod tests {
     #[test]
     fn a_small_terminal_has_the_bar_at_the_bottom() {
         let mut a = side_app(BarPosition::Left, "");
-        size(&mut a, 80, 24);
+        size(&mut a, 65, 24);
         assert_eq!(a.bar_side(), Some(Side::Bottom));
-        assert_eq!(a.bar_rect(), Some(Rect::new(0, 23, 80, 1)));
+        assert_eq!(a.bar_rect(), Some(Rect::new(0, 23, 65, 1)));
         assert_eq!(a.beside_bar(), a.screen);
         size(&mut a, 120, 35);
         assert_eq!(a.bar_side(), Some(Side::Left));

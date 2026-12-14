@@ -2209,6 +2209,34 @@ fn ellipsize(row: &mut TipLine, w: i32) {
     row.push(("…".to_string(), role, false));
 }
 
+/// A tooltip's text, from (`x0`, `y0`), `inner` cells wide.
+fn tip_rows(s: &mut Grid, rows: &[TipLine], (x0, y0): (i32, i32), inner: i32) {
+    for (i, l) in rows.iter().enumerate() {
+        let y = y0 + i as i32;
+        let end = x0 + inner;
+        let mut cx = x0;
+        'row: for (t, role, strong) in l {
+            let st = role_st(*role, false, *strong);
+            for c in t.chars() {
+                let n = cells(c);
+                if n == 0 {
+                    continue;
+                }
+                if cx + n > end {
+                    break 'row;
+                }
+                s.set(cx, y, c, st);
+                // The cell a wide character spills into stays blank, so the
+                // terminal draws the character across both.
+                for k in 1..n {
+                    s.set(cx + k, y, ' ', st);
+                }
+                cx += n;
+            }
+        }
+    }
+}
+
 /// A tooltip anchored at (`ax`, `ay`), inside `area` (x, y, w, h): below the
 /// anchor when it fits, else above, never over the anchor's row; its left edge
 /// 3 cells before the anchor, pushed left at the right edge; a tick on the
@@ -2274,31 +2302,69 @@ pub fn draw_tooltip(
             bst,
         );
     }
-    for (i, l) in rows.iter().enumerate() {
-        let y = ty + 1 + i as i32;
-        let end = tx + 2 + inner;
-        let mut cx = tx + 2;
-        'row: for (t, role, strong) in l {
-            let st = role_st(*role, false, *strong);
-            for c in t.chars() {
-                let n = cells(c);
-                if n == 0 {
-                    continue;
-                }
-                if cx + n > end {
-                    break 'row;
-                }
-                s.set(cx, y, c, st);
-                // The cell a wide character spills into stays blank, so the
-                // terminal draws the character across both.
-                for k in 1..n {
-                    s.set(cx + k, y, ' ', st);
-                }
-                cx += n;
-            }
+    tip_rows(s, &rows, (tx + 2, ty + 1), inner);
+    (tx, ty, w, h)
+}
+
+/// A tooltip's rows, its title first, wrapped to `inner` cells.
+fn side_tip_rows(title: Option<&str>, body: &[TipLine], w: u16) -> (i32, Vec<TipLine>) {
+    let mut lines: Vec<TipLine> = Vec::new();
+    if let Some(t) = title {
+        lines.push(vec![(t.to_string(), Role::Normal, true)]);
+    }
+    lines.extend(body.iter().cloned());
+    let inner = (TOOLTIP_MAX_W.min(w as i32) - 4)
+        .min(lines.iter().map(tip_width).max().unwrap_or(0))
+        .max(1);
+    let rows = lines.iter().flat_map(|l| wrap_tip(l, inner)).collect();
+    (inner, rows)
+}
+
+/// The cells [`draw_side_tooltip`] takes, of `w` by `h` at most.
+pub fn side_tip_size(title: Option<&str>, body: &[TipLine], w: u16, h: u16) -> (u16, u16) {
+    let (inner, rows) = side_tip_rows(title, body, w);
+    ((inner as u16 + 4).min(w), (rows.len() as u16 + 2).min(h))
+}
+
+/// A tooltip beside a bar on the left or right (card c525): the box of
+/// [`draw_tooltip`], in `at`, with its tick on the side facing the bar, on
+/// the row `ay` of what it is about. `border` is its border's colour role.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_side_tooltip(
+    s: &mut Grid,
+    at: Rect,
+    ay: i32,
+    bar_on_right: bool,
+    title: Option<&str>,
+    body: &[TipLine],
+    border: &'static str,
+    b: &Lines,
+    style: BorderStyle,
+) {
+    let (tx, ty, w, h) = (at.x as i32, at.y as i32, at.w as i32, at.h as i32);
+    if w < 5 || h < 3 {
+        return;
+    }
+    let (inner, mut rows) = side_tip_rows(title, body, at.w);
+    if rows.len() > (h - 2) as usize {
+        rows.truncate((h - 2) as usize);
+        if let Some(last) = rows.last_mut() {
+            ellipsize(last, inner);
         }
     }
-    (tx, ty, w, h)
+    let none = style == BorderStyle::None;
+    let bst = st(border).bg(bst_bg(none));
+    s.fill(tx, ty, w, h, st("toast_fg").bg("toast_bg"));
+    s.boxed(tx, ty, w, h, b, bst);
+    if !none && ay > ty && ay < ty + h - 1 {
+        let (x, tick) = if bar_on_right {
+            (tx + w - 1, b.lt)
+        } else {
+            (tx, b.rt)
+        };
+        s.set(x, ay, tick, bst);
+    }
+    tip_rows(s, &rows, (tx + 2, ty + 1), inner);
 }
 
 /// `key label  key label`, as the footer draws keys.

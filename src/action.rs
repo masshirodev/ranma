@@ -235,6 +235,8 @@ pub enum Action {
     /// Number the panes on screen; typing a number focuses that pane (tmux's
     /// `display-panes`).
     DisplayPanes,
+    /// A side bar's rail opened into the sidebar, over the panes.
+    Bar(BarAction),
     /// Search the focused pane's history (copy mode with the search prompt open).
     Search,
     /// Create a session (named, or numbered) and switch to it.
@@ -292,6 +294,13 @@ pub enum Action {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarAction {
+    Open,
+    Close,
+    Toggle,
+}
+
 impl Action {
     /// Whether WM mode should end after this action when the bind does not say.
     ///
@@ -325,6 +334,7 @@ impl Action {
                 | Action::ChooseBuffer
                 | Action::PasteBuffer(_)
                 | Action::DisplayPanes
+                | Action::Bar(_)
                 | Action::Search
                 | Action::NewSession(_)
                 | Action::MoveWorkspaceToSession(_)
@@ -529,6 +539,7 @@ pub const CATALOGUE: &[(&str, &str)] = &[
     ("copy_exit", ""),
     ("hints", ""),
     ("display_panes", ""),
+    ("bar", "<open|close|toggle>"),
     ("mode", "<name>"),
     ("respawn_pane", ""),
     ("choose_buffer", ""),
@@ -1105,6 +1116,20 @@ impl FromStr for Action {
             "copy_exit" => no_arg(Action::CopyExit),
             "hints" => no_arg(Action::Hints),
             "display_panes" => no_arg(Action::DisplayPanes),
+            "bar" => match (first, second) {
+                (Some("open"), None) => Ok(Action::Bar(BarAction::Open)),
+                (Some("close"), None) => Ok(Action::Bar(BarAction::Close)),
+                (Some("toggle"), None) => Ok(Action::Bar(BarAction::Toggle)),
+                (None, _) => Err(ActionError::MissingArg {
+                    action: name.into(),
+                    expected: "open, close or toggle",
+                }),
+                _ => Err(ActionError::BadArg {
+                    action: name.into(),
+                    arg: rest.unwrap_or_default().into(),
+                    expected: "open, close or toggle",
+                }),
+            },
             "mode" => match (first, second) {
                 (Some(n), None) => Ok(Action::Mode(n.to_string())),
                 (None, _) => Err(ActionError::MissingArg {
@@ -1439,6 +1464,9 @@ impl fmt::Display for Action {
             Action::CopyExit => f.write_str("copy_exit"),
             Action::Hints => f.write_str("hints"),
             Action::DisplayPanes => f.write_str("display_panes"),
+            Action::Bar(BarAction::Open) => f.write_str("bar open"),
+            Action::Bar(BarAction::Close) => f.write_str("bar close"),
+            Action::Bar(BarAction::Toggle) => f.write_str("bar toggle"),
             Action::Mode(n) => write!(f, "mode {n}"),
             Action::RespawnPane => f.write_str("respawn_pane"),
             Action::ChooseBuffer => f.write_str("choose_buffer"),

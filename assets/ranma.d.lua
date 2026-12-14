@@ -222,6 +222,11 @@ function ranma.bar(bar) end
 ---@field priority? integer 0-100: on a bar too narrow for everything, the lowest goes first, whole. Unset, never dropped, only cut.
 ---@field min_width? integer|string Cells (or "N%" of the bar) its text is padded to.
 ---@field max_width? integer|string Cells (or "N%" of the bar) its text is cut to, with an ellipsis.
+---@field icon? string A glyph of one or two cells: its head on a rail, before its text in a sidebar.
+---@field rail? "stack"|"value"|"icon"|"hide"|fun(width: integer, text: string): (string|{ [1]: string, style?: string }|(string|{ [1]: string, style?: string })[]|nil) What it is on a rail; a function returns up to five rows.
+---@field rail_format? string Its value rows on a rail: of its fields ("{down}\n{up}"), or with %s for an exec or system module's value.
+---@field tooltip? fun(): { title?: string, lines?: table[]|string[], keys?: string[][] }|nil What its tooltip on a rail adds.
+---@field click_hint? string What a click does, for that tooltip.
 
 ---Define a bar module, or configure a built-in one.
 ---@param name string
@@ -783,7 +788,8 @@ function ranma.unwatch(id) end
 ---A tooltip anchored to a span of a pane's cells (a link, as pane:link_at
 ---gives it), or nil to take it down. It goes on any key, when the pointer
 ---leaves the span, or when the pane scrolls; it takes no keys.
----@param anchor { pane?: integer, line: integer, col: integer, span?: integer }?
+---The anchor may be a module of the bar instead: { bar = "name" }.
+---@param anchor { pane?: integer, line: integer, col: integer, span?: integer }|{ bar: string }|nil
 ---@param content? { title?: string, lines?: (string|{ [1]: string, [2]: ranma.Role?, strong?: boolean }[])[], keys?: { [1]: string, [2]: string }[] }
 function ranma.tooltip(anchor, content) end
 

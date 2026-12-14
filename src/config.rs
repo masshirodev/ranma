@@ -271,6 +271,11 @@ pub struct Settings {
     pub start_profile: Option<String>,
     /// A second press on the same cell within this is a double one (c432).
     pub mouse_double_click: std::time::Duration,
+    /// How long the pointer rests on a rail before it opens, how long after
+    /// it left the open bar closes, and the rest before a rail's tooltip.
+    pub bar_open_delay: std::time::Duration,
+    pub bar_close_delay: std::time::Duration,
+    pub bar_tooltip_delay: std::time::Duration,
     /// Copies kept as paste buffers (card c431).
     pub buffers_kept: usize,
     /// Lines one notch of the wheel scrolls (card c429).
@@ -351,6 +356,9 @@ impl Default for Settings {
             nested_bar: NestedBar::Outer,
             buffers_kept: crate::app::buffers_kept_default(),
             mouse_double_click: std::time::Duration::from_millis(400),
+            bar_open_delay: std::time::Duration::from_millis(300),
+            bar_close_delay: std::time::Duration::from_millis(400),
+            bar_tooltip_delay: std::time::Duration::from_millis(150),
             toast_position: crate::toast::Corner::TopRight,
             toast_timeout: crate::toast::DEFAULT_TIMEOUT,
             toast_pause_on_hover: true,
@@ -404,6 +412,9 @@ struct SettingsPatch {
     nested_bar: Option<NestedBar>,
     buffers_kept: Option<usize>,
     mouse_double_click: Option<u64>,
+    bar_open_delay: Option<u64>,
+    bar_close_delay: Option<u64>,
+    bar_tooltip_delay: Option<u64>,
     hint_urls: Option<bool>,
     wm_mode: Option<WmModePatch>,
     mouse: Option<MouseMode>,
@@ -989,6 +1000,102 @@ impl ModuleFit {
             min_width: width("min_width")?,
             max_width: width("max_width")?,
         })
+    }
+}
+
+/// What a module is on a rail (card c525): each key as it was last given.
+#[derive(Debug, Clone, Default)]
+pub struct ModuleRail {
+    pub icon: Option<String>,
+    pub form: Option<RailForm>,
+    /// Its value rows, a line each; what it may name depends on the module.
+    pub format: Option<RailFormat>,
+    /// Returns `{ title, lines, keys }` for its tooltip.
+    pub tooltip: Option<Rc<RegistryKey>>,
+    /// What a click does, for the tooltip.
+    pub click_hint: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub enum RailForm {
+    /// Its head over its value.
+    Stack,
+    Value,
+    /// Its head alone, the value in the tooltip.
+    Icon,
+    Hide,
+    /// A function of the width and the bar text, returning the rows.
+    Draw(Rc<RegistryKey>),
+}
+
+#[derive(Debug, Clone)]
+pub enum RailFormat {
+    /// As given: read once the module it is for is known.
+    Given(String),
+    Fields(theme::Format),
+    /// With `%s` for the value.
+    Line(String),
+}
+
+/// The keys of `ranma.module` that say what it is on a rail.
+const RAIL_KEYS: [&str; 5] = ["icon", "rail", "rail_format", "tooltip", "click_hint"];
+
+impl ModuleRail {
+    /// Take the keys `opts` gives; the others stay as they were.
+    fn take(&mut self, lua: &Lua, who: &str, opts: &Table) -> mlua::Result<()> {
+        use unicode_width::UnicodeWidthStr;
+        let wrong = |k: &str, want: &str, v: &Value| {
+            Err(rt_err(format!(
+                "{who}: {k} must be {want}, not {}",
+                match v {
+                    Value::String(s) => format!("\"{}\"", s.to_string_lossy()),
+                    v => v.type_name().to_string(),
+                }
+            )))
+        };
+        match opts.get::<Value>("icon")? {
+            Value::Nil => {}
+            Value::String(s) if (1..=2).contains(&s.to_string_lossy().width()) => {
+                self.icon = Some(s.to_string_lossy());
+            }
+            v => return wrong("icon", "a glyph of one or two cells", &v),
+        }
+        const FORMS: &str = "\"stack\", \"value\", \"icon\", \"hide\" or a function";
+        match opts.get::<Value>("rail")? {
+            Value::Nil => {}
+            Value::Function(f) => {
+                self.form = Some(RailForm::Draw(Rc::new(lua.create_registry_value(f)?)));
+            }
+            v => {
+                self.form = Some(
+                    match v.as_string().map(|s| s.to_string_lossy()).as_deref() {
+                        Some("stack") => RailForm::Stack,
+                        Some("value") => RailForm::Value,
+                        Some("icon") => RailForm::Icon,
+                        Some("hide") => RailForm::Hide,
+                        _ => return wrong("rail", FORMS, &v),
+                    },
+                );
+            }
+        }
+        match opts.get::<Value>("rail_format")? {
+            Value::Nil => {}
+            Value::String(s) => self.format = Some(RailFormat::Given(s.to_string_lossy())),
+            v => return wrong("rail_format", "a format", &v),
+        }
+        match opts.get::<Value>("tooltip")? {
+            Value::Nil => {}
+            Value::Function(f) => {
+                self.tooltip = Some(Rc::new(lua.create_registry_value(f)?));
+            }
+            v => return wrong("tooltip", "a function", &v),
+        }
+        match opts.get::<Value>("click_hint")? {
+            Value::Nil => {}
+            Value::String(s) => self.click_hint = Some(s.to_string_lossy()),
+            v => return wrong("click_hint", "text", &v),
+        }
+        Ok(())
     }
 }
 
@@ -1798,6 +1905,8 @@ pub enum Op {
     ScreenSet(u64, Box<crate::luascreen::Update>),
     ScreenClose(u64),
     Tooltip(Option<crate::luaui::TooltipSpec>),
+    /// The same on a bar module: its name, the title and the lines.
+    BarTooltip(String, Option<String>, Vec<crate::screen::TipLine>),
     /// Put text on the clipboard of the terminal driving ranma (OSC 52).
     Copy(String),
     /// Run a bar module again now (`ranma.refresh_module`).
@@ -1847,6 +1956,7 @@ struct Builder {
     /// `ranma.module(name, { format = ... })` over a module defined
     /// elsewhere, applied once the whole load is done (c515).
     module_formats: HashMap<String, String>,
+    module_rails: HashMap<String, ModuleRail>,
     /// Modules a config set options on without defining them: each must be
     /// defined by the end of the load.
     module_options_only: Vec<String>,
@@ -1920,6 +2030,7 @@ pub struct Config {
     pub module_hover_styles: HashMap<String, String>,
     /// A module's `priority`, `min_width` and `max_width` (card c447).
     pub module_fits: HashMap<String, ModuleFit>,
+    pub module_rails: HashMap<String, ModuleRail>,
     /// The `separator` module's text (`ranma.module("separator", { text })`,
     /// card c499); `│` unless given.
     pub separator_text: String,
@@ -2714,6 +2825,31 @@ fn apply_settings(s: &mut Settings, patch: SettingsPatch, who: &str) -> Result<(
         }
         s.mouse_double_click = std::time::Duration::from_millis(ms);
     }
+    for (key, given, at) in [
+        (
+            "bar_open_delay",
+            patch.bar_open_delay,
+            &mut s.bar_open_delay,
+        ),
+        (
+            "bar_close_delay",
+            patch.bar_close_delay,
+            &mut s.bar_close_delay,
+        ),
+        (
+            "bar_tooltip_delay",
+            patch.bar_tooltip_delay,
+            &mut s.bar_tooltip_delay,
+        ),
+    ] {
+        let Some(ms) = given else { continue };
+        if ms > 5000 {
+            return Err(format!(
+                "{who}: {key} must be 0 to 5000 milliseconds, not {ms}"
+            ));
+        }
+        *at = std::time::Duration::from_millis(ms);
+    }
     if let Some(n) = patch.buffers_kept {
         if !(1..=crate::app::BUFFERS_MAX).contains(&n) {
             return Err(format!(
@@ -2879,6 +3015,7 @@ pub const CAPABILITIES: &[&str] = &[
     "mode.pass",
     "module.fields",
     "module.nested",
+    "module.rail",
     "mouse",
     "open",
     "open_here",
@@ -3583,6 +3720,37 @@ fn install_api(
                     .insert(name.clone(), style);
             }
             keys.retain(|k| k != "hover_style");
+            // What it is on a rail, for any module (card c525).
+            if keys.iter().any(|k| RAIL_KEYS.contains(&k.as_str()) || k == "render" || k == "exec")
+            {
+                let who = format!("ranma.module(\"{name}\")");
+                let mut b = lua.app_data_mut::<Builder>().ok_or_else(loading_only)?;
+                // A module written anew does not keep rows drawn for the old
+                // one's text: your own `datetime` over the default's.
+                let anew = keys.iter().any(|k| k == "render" || k == "exec")
+                    && b.modules.contains_key(&name);
+                let mut at = b.module_rails.remove(&name).unwrap_or_default();
+                if anew {
+                    at.format = None;
+                    if matches!(at.form, Some(RailForm::Draw(_))) {
+                        at.form = None;
+                    }
+                }
+                drop(b);
+                at.take(lua, &who, &opts)?;
+                if matches!(at.form, Some(RailForm::Draw(_)))
+                    && BUILTIN_MODULES.contains(&name.as_str())
+                {
+                    return Err(rt_err(format!(
+                        "{who}: `{name}` is built in and draws its own rail: rail is \"stack\", \"value\", \"icon\" or \"hide\""
+                    )));
+                }
+                lua.app_data_mut::<Builder>()
+                    .ok_or_else(loading_only)?
+                    .module_rails
+                    .insert(name.clone(), at);
+                keys.retain(|k| !RAIL_KEYS.contains(&k.as_str()));
+            }
             // How it fits a narrow bar, for any module (card c447).
             {
                 let who = format!("ranma.module(\"{name}\")");
@@ -3716,7 +3884,7 @@ fn install_api(
                     .find(|k| !["interval", "format", "nested", "style"].contains(&k.as_str()))
                 {
                     return Err(rt_err(format!(
-                        "ranma.module(\"{name}\"): `{name}` is built in and takes only interval, format, nested, style, hover_style, priority, min_width, max_width; `{k}` is not one"
+                        "ranma.module(\"{name}\"): `{name}` is built in and takes only interval, format, nested, style, hover_style, priority, min_width, max_width, icon, rail, rail_format, tooltip, click_hint; `{k}` is not one"
                     )));
                 }
                 let interval = opts.get::<Option<f64>>("interval")?;
@@ -3745,7 +3913,7 @@ fn install_api(
                 })
             {
                 return Err(rt_err(format!(
-                    "ranma.module(\"{name}\"): unknown option `{k}` (expected render, exec, fields, format, interval, timeout, on_click, nested, style, hover_style, priority, min_width, max_width)"
+                    "ranma.module(\"{name}\"): unknown option `{k}` (expected render, exec, fields, format, interval, timeout, on_click, nested, style, hover_style, priority, min_width, max_width, icon, rail, rail_format, tooltip, click_hint)"
                 )));
             }
             // Neither render nor exec: options for a module defined
@@ -4866,6 +5034,33 @@ fn load_layers(
             | ModuleKind::Mem { format } => *format = Some(fmt),
         }
     }
+    // A rail's rows, read as the module's own format is.
+    for (name, rail) in &mut builder.module_rails {
+        let Some(RailFormat::Given(fmt)) = &rail.format else {
+            continue;
+        };
+        let who = format!("ranma.module(\"{name}\")");
+        rail.format = Some(match builder.modules.get(name).map(|m| &m.kind) {
+            Some(ModuleKind::Lua {
+                fields: Some(f), ..
+            }) => RailFormat::Fields(
+                f.format(&who, fmt)
+                    .map_err(|e| anyhow::anyhow!(e.replace(": format", ": rail_format")))?,
+            ),
+            Some(ModuleKind::Exec { .. } | ModuleKind::Cpu { .. } | ModuleKind::Mem { .. })
+                if fmt.contains("%s") =>
+            {
+                RailFormat::Line(fmt.clone())
+            }
+            Some(ModuleKind::Exec { .. } | ModuleKind::Cpu { .. } | ModuleKind::Mem { .. }) => {
+                anyhow::bail!("{who}: rail_format shows the value where it has `%s`")
+            }
+            Some(ModuleKind::Lua { fields: None, .. }) => anyhow::bail!(
+                "{who}: rail_format needs fields to show; for a module of text, rail is a function"
+            ),
+            None => anyhow::bail!("{who}: rail_format: `{name}` has no value to show"),
+        });
+    }
     // Checked after the whole file ran, so a module may be defined after the
     // ranma.bar call that uses it.
     if let Some(unknown) = builder
@@ -5082,6 +5277,7 @@ fn load_layers(
         module_styles: builder.module_styles,
         module_hover_styles: builder.module_hover_styles,
         module_fits: builder.module_fits,
+        module_rails: builder.module_rails,
         workspaces_shown: builder.workspaces_shown,
         separator_text: builder
             .separator_text

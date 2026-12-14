@@ -136,6 +136,43 @@ fn tip_line(v: Value) -> mlua::Result<crate::screen::TipLine> {
     }
 }
 
+/// What a tooltip says: its title, and its lines with the keys last.
+pub fn tip_content(c: &Table) -> mlua::Result<(Option<String>, Vec<crate::screen::TipLine>)> {
+    for pair in c.pairs::<String, Value>() {
+        let (k, _) = pair?;
+        if !matches!(k.as_str(), "title" | "lines" | "keys") {
+            return Err(err(format!(
+                "ranma.tooltip: unknown field `{k}` (expected title, lines, keys)"
+            )));
+        }
+    }
+    let mut lines = Vec::new();
+    if let Some(t) = c.get::<Option<Table>>("lines")? {
+        for v in t.sequence_values::<Value>() {
+            lines.push(tip_line(v?)?);
+        }
+    }
+    if let Some(k) = c.get::<Option<Table>>("keys")? {
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        for p in k.sequence_values::<Table>() {
+            let p = p?;
+            pairs.push((p.get(1)?, p.get(2)?));
+        }
+        let refs: Vec<(&str, &str)> = pairs
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
+        lines.push(crate::screen::key_line(&refs));
+    }
+    if lines.is_empty() && c.get::<Option<String>>("title")?.is_none() {
+        return Err(err("ranma.tooltip: nothing to say (title, lines or keys)"));
+    }
+    if lines.len() > 3 {
+        return Err(err("ranma.tooltip: three lines at most, keys included"));
+    }
+    Ok((c.get("title")?, lines))
+}
+
 pub fn install(lua: &Lua, ranma: &Table) -> mlua::Result<()> {
     ranma.set(
         "tooltip",
@@ -146,46 +183,29 @@ pub fn install(lua: &Lua, ranma: &Table) -> mlua::Result<()> {
             };
             for pair in a.pairs::<String, Value>() {
                 let (k, _) = pair?;
-                if !matches!(k.as_str(), "pane" | "line" | "col" | "span") {
+                if !matches!(k.as_str(), "pane" | "line" | "col" | "span" | "bar") {
                     return Err(err(format!(
-                        "ranma.tooltip: unknown anchor field `{k}` (expected pane, line, col, span)"
+                        "ranma.tooltip: unknown anchor field `{k}` (expected pane, line, col, span, or bar)"
                     )));
                 }
             }
             let c = content.ok_or_else(|| {
                 err("ranma.tooltip: what it says is the second argument: { title, lines, keys }")
             })?;
-            for pair in c.pairs::<String, Value>() {
-                let (k, _) = pair?;
-                if !matches!(k.as_str(), "title" | "lines" | "keys") {
-                    return Err(err(format!(
-                        "ranma.tooltip: unknown field `{k}` (expected title, lines, keys)"
-                    )));
-                }
-            }
-            let mut lines = Vec::new();
-            if let Some(t) = c.get::<Option<Table>>("lines")? {
-                for v in t.sequence_values::<Value>() {
-                    lines.push(tip_line(v?)?);
-                }
-            }
-            if let Some(k) = c.get::<Option<Table>>("keys")? {
-                let mut pairs: Vec<(String, String)> = Vec::new();
-                for p in k.sequence_values::<Table>() {
-                    let p = p?;
-                    pairs.push((p.get(1)?, p.get(2)?));
-                }
-                let refs: Vec<(&str, &str)> = pairs
+            let (title, lines) = tip_content(&c)?;
+            if let Some(name) = a.get::<Option<String>>("bar")? {
+                if ["pane", "line", "col", "span"]
                     .iter()
-                    .map(|(a, b)| (a.as_str(), b.as_str()))
-                    .collect();
-                lines.push(crate::screen::key_line(&refs));
-            }
-            if lines.is_empty() && c.get::<Option<String>>("title")?.is_none() {
-                return Err(err("ranma.tooltip: nothing to say (title, lines or keys)"));
-            }
-            if lines.len() > 3 {
-                return Err(err("ranma.tooltip: three lines at most, keys included"));
+                    .any(|k| a.contains_key(*k).unwrap_or(false))
+                {
+                    return Err(err(
+                        "ranma.tooltip: an anchor is a bar module (bar) or a pane's cells, not both",
+                    ));
+                }
+                runtime(lua, "ranma.tooltip")?
+                    .ops
+                    .push(Op::BarTooltip(name, title, lines));
+                return Ok(());
             }
             let mut rt = runtime(lua, "ranma.tooltip")?;
             let pane = match a.get::<Option<crate::layout::PaneId>>("pane")? {
@@ -200,7 +220,7 @@ pub fn install(lua: &Lua, ranma: &Table) -> mlua::Result<()> {
                 line: a.get("line")?,
                 col: a.get("col")?,
                 span: a.get::<Option<usize>>("span")?.unwrap_or(1).max(1),
-                title: c.get("title")?,
+                title,
                 lines,
             })));
             Ok(())

@@ -2994,10 +2994,31 @@ are scarce and columns are not. The brief is `doc/briefs/SIDE_BAR.md`.
   pieces with a column and a row, on whichever edge. `App::bar_side` is the
   edge it is on *now*, which is what everything else asks; `bar.position` is
   only what the theme wants.
-- **A column falls back to the bottom row** when it would leave the panes
-  under `side_min_panes` columns or has under `side_min_rows` rows. This is in
-  `chrome::plan` with everything else that gives way, so a phone gets the bar
-  it always had.
+- **A rail and a sidebar are one bar at two widths** (`bar.side_form`). The
+  rail is 6 columns, not 4: five of content hold `24.1G`, `100%` and `10:45`
+  whole, and an odd width centres a one-cell icon.
+- **A column falls back**: a sidebar that would leave the panes under
+  `side_min_panes` columns is a rail that opens, a rail that would (or with
+  under `side_min_rows` rows) is the bottom row. This is in `chrome::plan`
+  with everything else that gives way, so a phone gets the bar it always had.
+- **Opening never resizes.** `App::bar_rect` is the bar as drawn and pressed,
+  open or not; `chrome().bar` is what the panes leave it. The pointer crosses
+  that edge all day, and a resize makes every program redraw.
+- **A rail's Lua runs when the module does**, not when the bar is drawn: the
+  rows are kept beside the module's value, with the text they were made from.
+  A value that came from a ranma inside this one has another text, and is split
+  by the general rule instead.
+- **A module need not know about rails.** Every plugin's is text made for a
+  row, so `sidebar::split` takes its name off, finds its icon, glues `↓` to its
+  number and puts a time first. `rail`, `rail_format` and `icon` are for those
+  that want more.
+- **Departures from the handoff.** A digit-a-row clock was drawn and advised
+  against; it is not the default, but `rail` may return five rows (the handoff
+  had three), because the owner wants one. A rail that opens has no tooltips:
+  at 150 ms each would flash before the bar opened at 300. `shift+b` is not in
+  the key hint, which is full at 80x24 and is read by people with no side bar.
+  The time is not bold, nor split from its date in a sidebar: both are one
+  module's text.
 - **What gives way is rows**, so the order is its own: blank lines, the
   title's lines, lines of one's own, modules by priority, the names in lists,
   the title.

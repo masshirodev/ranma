@@ -179,7 +179,8 @@ const fn k(group: &'static str, name: &'static str, shape: Shape) -> Kind {
 
 /// Which kind an action is, and which member of it (a direction, a digit, 0
 /// for previous and 1 for next). `None` for what the hint never lists: help is
-/// in its frame, and sending the leader is what the leader again does.
+/// in its frame, sending the leader is what the leader again does, and a side
+/// bar opens under the pointer, for those who have one.
 fn kind_of(a: &Action) -> Option<Result<(usize, u8), String>> {
     let dir = |d: &Dir| match d {
         Dir::Left => 0,
@@ -188,7 +189,7 @@ fn kind_of(a: &Action) -> Option<Result<(usize, u8), String>> {
         Dir::Right => 3,
     };
     let (i, member) = match a {
-        Action::Help | Action::SendLeader => return None,
+        Action::Help | Action::SendLeader | Action::Bar(_) => return None,
         Action::Focus(d) => (0, dir(d)),
         Action::Resize(d, _) => (1, dir(d)),
         Action::Move(d) => (2, dir(d)),

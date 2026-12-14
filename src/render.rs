@@ -232,6 +232,7 @@ pub fn draw(f: &mut Frame, app: &App) -> Option<CursorState> {
         draw_which_key(f, app);
     }
     draw_tooltip(f, app, &frame);
+    draw_bar_tip(f, app);
     draw_toasts(f, app);
     // The slot has the cursor while it has the keyboard. Handed to the
     // panes, it stays drawn, and the focused pane's cursor shows unless the
@@ -243,6 +244,13 @@ pub fn draw(f: &mut Frame, app: &App) -> Option<CursorState> {
     }
     if app.slot_has_keys() && app.picker().is_none() {
         return None;
+    }
+    // Nor does the cursor of a pane under an open side bar.
+    if let Some((_, at)) = cursor
+        && app.bar_is_open()
+        && app.bar_rect().is_some_and(|b| b.contains(at.x, at.y))
+    {
+        cursor = None;
     }
     if let (Some((x, y, w, h)), Some((_, at))) = (app.slot_rect(), cursor)
         && at.x >= x
@@ -2175,6 +2183,44 @@ fn draw_tooltip(f: &mut Frame, app: &App, frame: &crate::app::Frame) {
         &lines,
         b.style,
     );
+    paint_grid(f, app, &grid, &app.colors());
+}
+
+/// What stands beside the bar: a module's tooltip, a message a rail has no
+/// room for. On a bar that is a row, a plugin's tooltip hangs from its module.
+fn draw_bar_tip(f: &mut Frame, app: &App) {
+    use crate::settings::Lines;
+    let screen = f.area();
+    let b = &app.config.theme.border;
+    let lines = Lines::of(b.overlay(), b.six_chars());
+    let mut grid = crate::settings::Grid::new(screen.width, screen.height);
+    if let Some(t) = app.side_tip() {
+        crate::screen::draw_side_tooltip(
+            &mut grid,
+            app.side_tip_rect(&t),
+            t.y as i32,
+            app.bar_side() == Some(crate::chrome::Side::Right),
+            t.title.as_deref(),
+            &t.lines,
+            t.border,
+            &lines,
+            b.overlay(),
+        );
+    } else if let Some((x, y, t)) = app.row_tip() {
+        let free = app.off_bar();
+        crate::screen::draw_tooltip(
+            &mut grid,
+            x as i32,
+            y as i32,
+            t.title.as_deref(),
+            &t.lines,
+            (free.x as i32, free.y as i32, free.w as i32, free.h as i32),
+            &lines,
+            b.overlay(),
+        );
+    } else {
+        return;
+    }
     paint_grid(f, app, &grid, &app.colors());
 }
 

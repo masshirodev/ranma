@@ -188,6 +188,9 @@ Each call changes only the fields it names; call it as often as you like.
 | `shell` | `nil` | Program for new panes; `nil` means `$SHELL`, then `/bin/sh`. |
 | `scrollback_lines` | `10000` | Scrollback per pane. |
 | `mouse_double_click` | `400` | Milliseconds a second press on the same cell has to be a double one (100-2000): `double@` mouse binds, a double-click's word and a triple-click's line, and a double tap on a touch toolbar's latch. |
+| `bar_open_delay` | `300` | Milliseconds the pointer rests on a rail that opens before it does (0-5000): every move starts the count again, and so does a key typed with the pointer there. |
+| `bar_close_delay` | `400` | Milliseconds after the pointer left the open bar that it closes (0-5000). Esc or a press outside closes it at once. |
+| `bar_tooltip_delay` | `150` | Milliseconds the pointer rests on a rail's module before its tooltip (0-5000). |
 | `buffers_kept` | `50` | Copies kept to paste again (`choose_buffer`, `paste_buffer`), 1-1000, in memory only; fewer at a reload drops the oldest. |
 | `mouse_wheel_lines` | `3` | Lines one notch of the wheel scrolls (1-50): through a pane's scrollback, in copy mode, and as that many arrow keys to a full-screen program that takes no mouse (less, man). A program that takes the mouse gets the wheel as it is. |
 | `logs_open` | `"pager"` | What the `logs` action, and a click on an error in the bar, opens ranma's log in: `"pager"` (`less`, at its end) or `"editor"` (`$VISUAL`, else `$EDITOR`, else `vi`, on its last line), in a float. See [The log](#the-log). |
@@ -388,6 +391,7 @@ sent them, which it is not asked to.
 | `hints` | Label every link on the focused pane's screen (`leader o`): URLs in the text (`https`, `http`, `file`, `ftp`, `mailto`), whole even when wrapped onto the next row, and links programs made with OSC 8. Type a label to copy that link to the clipboard; type it in capitals to open it with `xdg-open` (`open` on macOS) instead. Opening happens where the ranma server runs, so from a terminal that came over SSH it copies instead and says so. `Esc` or a click cancels; the bar shows ` LINK ` meanwhile. Labels are drawn from `hint_alphabet`, single letters while they last, then pairs of its first nine. `hint_urls = false` leaves URLs in the text out (OSC 8 links stay). `ranma.hint_pattern(regex, { action })` labels more: what the regex (Rust's `regex` syntax, matched on each line, never across the cells a link or an earlier pattern took) finds, such as paths, commit hashes or a board's card ids. Typed in lower case, its label runs `action`: `"copy"` (the default), `"open"`, `"paste"` (typed into the pane), or a function given `{ text, pane }`; in capitals it opens. A regex that does not compile is an error at load. |
 | `mode <name>` | Enter a mode declared with `ranma.mode`: WM mode with its keys. See [Modes](#modes--ranmamodename-def). |
 | `display_panes` | Number the panes on screen, large (tmux's `display-panes`): type a number to focus that pane. With ten or more, numbers have two digits (`01`). Any other key or a click puts them away without passing the key on; the bar shows ` PANE ` meanwhile (`leader i`). |
+| `bar <open\|close\|toggle>` | Open a rail (a bar on the left or right with `bar.side_form` `"rail"` or `"open"`) into the sidebar, over the panes, until the next key, which still does what it does. `shift+b` in WM mode; the key hint leaves it out. |
 | `pipe_pane [off\|command line]` | Copy what the focused pane's program writes, as it wrote it (escape sequences and all), somewhere (tmux's `pipe-pane`). Bare, it toggles a log at `~/.local/state/ranma/logs/pane<ID>-<YYYYMMDD-HHMMSS>.log` (UTC); with a command line, the output goes into that command's stdin (`pipe_pane cat >> ~/build.log`, `pipe_pane grep --line-buffered error > ~/errors`), run by `sh -c` in the pane's directory; `off` stops. The bar says where it goes. Output a sink cannot keep up with is dropped rather than slowing the pane. A respawned pane keeps piping; an upgrade stops it. Bare, it is `leader x l`. |
 | `choose_buffer` | The copies kept lately, newest first, one line each (`↵` for a line break) with their size; Enter pastes the selected one into the focused pane (tmux's `choose-buffer`). Every copy is kept: copy mode's, a link copied from `hints`, `ranma.copy`, and what a program copies itself with OSC 52. The last 50 (`buffers_kept`), the same text once, in memory only: never written to disk, and gone when the server ends or upgrades (`leader V`, beside `v`; not tmux's `#`, which is Shift+3 and so moves with the keyboard layout). |
 | `paste_buffer [n]` | Paste the last copy into the focused pane, or the `n`th newest (tmux's `paste-buffer`), as a paste: bracketed when the program asked for that (`leader ]`, tmux's key). |
@@ -1058,9 +1062,15 @@ to a normal one (see [Toolbars](#toolbars--ranmatoolbarname-def)).
 ### A bar on the left or right
 
 With `bar.position = "left"` (or `"right"`) in the theme the bar is a column,
-`bar.sidebar_width` cells wide, and the panes are laid out beside it. Your
-`ranma.bar` needs no change: `left` is its top, `center` its middle, `right`
-its bottom.
+and the panes are laid out beside it. Your `ranma.bar` needs no change: `left`
+is its top, `center` its middle, `right` its bottom. `bar.side_form` says
+which column:
+
+- `"rail"` (the default): six cells of icons and short values.
+- `"sidebar"`: `bar.sidebar_width` cells, names and all.
+- `"open"`: a rail that opens into the sidebar while the pointer is on it.
+
+#### A sidebar
 
 ```
  work                   ╭─ zsh ──────
@@ -1089,11 +1099,56 @@ its bottom.
 - **As rows run out**, in order: the blank lines go, the title comes down to
   one line, modules are cut to share lines, those with a `priority` go (lowest
   first), workspaces keep only their numbers, and the title goes.
-- **On a small terminal** (fewer than `side_min_panes` columns left for the
-  panes, or fewer than `side_min_rows` rows) the bar is a row at the bottom
-  until there is room again: a phone always has that one.
+- **On a small terminal** a sidebar that would leave the panes fewer than
+  `side_min_panes` columns is a rail that opens. A rail that would, or one with
+  fewer than `side_min_rows` rows, is a row at the bottom until there is room
+  again: a phone always has that one.
 - `size = "large"` is a row's, and applies only there. A toolbar asked
   `beside` the bar goes to the bottom, and monocle's strip keeps its own row.
+
+#### A rail
+
+```
+ 1    ╭─ zsh ────     a workspace a row: mark, number, program's glyph
+ 2    │
+!3    │
+      │
+ net  │               a module: its head (an icon, else its name)
+↓1.2M │               over its value
+↑40K  │
+      │
+10:45 │
+Mo 14 ╰──────────
+```
+
+- **A module's value** comes from its own text: its name is left out, two
+  values take two rows, and a long one is shortened (`24.1G`, `24G`; `100%`,
+  `100`; then `…`). A `fields` module shows a field a row. `rail_format` picks
+  the rows, `rail = "value"` leaves the head out, `"icon"` the value, and
+  `"hide"` all of it.
+- **`rail` as a function** lays the rows out itself. It gets the cells there
+  are and the module's bar text, and returns up to five rows: text, or `{ text,
+  style = "dim" }`. It runs when the module does, never while the bar is drawn.
+  The default clocks have one (`10:45` over `Mo 14`). A clock read downwards:
+
+  ```lua
+  ranma.module("datetime", {
+    rail = function() return (os.date("%H:%M"):gsub(".", "%0\n")) end,
+  })
+  ```
+
+- **The title** is left out while the focused pane's border shows it.
+- **A tooltip** beside the rail has a module's text in full, what its `tooltip`
+  adds, and its `click_hint`; a workspace's has its name and programs. In a
+  sidebar only what was cut has one.
+- **A message** is a mark in the middle (`!` for an error) with its text beside
+  the rail. A press takes it down.
+- **A rail that opens** does so over the panes, which keep their size: no
+  program is told anything. The `bar` action opens any rail, and is how to read
+  one with `mouse = "off"`.
+- **As rows run out**: the blank rows go, the date under the clock, second
+  values, modules by `priority`, then heads and values share a row, the session
+  goes, and `⋯` (a press opens the bar) stands for the rest.
 
 ### Built-in modules
 
@@ -1151,6 +1206,11 @@ ranma.module("where", { render = function() return "ws " .. ranma.state().worksp
 | `priority` | `0`-`100`: how long it stays as the bar narrows, the lowest dropped first, whole (see [A narrow bar](#the-bar)). Unset, it is never dropped, only cut. Every module takes it. |
 | `min_width`, `max_width` | Cells, or a share of the bar (`"30%"`), its text is padded to and cut to (with `…`). Every module takes them. |
 | `on_click` | A function a click on the module calls (a plugin's module opening its screen). A module without one is not clickable. |
+| `icon` | A glyph of one or two cells: its head on a rail, and before its text in a sidebar. The theme's `[bar.icons]` goes over it. Every module takes it. |
+| `rail` | What it is on a rail (see [A rail](#a-rail)): `"stack"` (the default), `"value"`, `"icon"`, `"hide"`, or a function. |
+| `rail_format` | Its value rows on a rail, a line break between two: of its `fields` (`"{down}\n{up}"`), or with `%s` for an exec or system module's value. |
+| `tooltip` | A function returning `{ title, lines, keys }` (as [`ranma.tooltip`](#tooltips--ranmatooltipanchor-content)'s content) for its tooltip on a rail, under its text in full. |
+| `click_hint` | What a click on it does, as that tooltip's key line: `"btop"` is `click btop`. |
 | `nested` | Whose value it shows while the focused pane runs a ranma inside this one (over ssh): `"follow"` (default) shows that ranma's module of the same name when it has one, and this one's otherwise; `"own"` always shows this one's (a clock); `"hide"` follows, but shows nothing when the ranma inside has no module of that name (something about the focused pane, which is wrong about a pane running ssh). See [ranma inside ranma](#ranma-inside-ranma). |
 
 Give exactly one of `render` or `exec`, or neither to set options on a
@@ -2533,7 +2593,8 @@ A small box under a span of a pane's cells (above it when there is no room
 below, pushed in from the right edge, never over the bar or the anchor's row),
 with a tick on its border in the anchor's column. `anchor` is `{ pane, line,
 col, span }`, numbered as [pane handles](#pane-handles) number lines (`pane`
-defaults to the focused one, `span` to 1). `content` is a `title`, up to three
+defaults to the focused one, `span` to 1), or `{ bar = "name" }`, a module of
+the bar: beside it on a bar down a side, over or under it on a row. `content` is a `title`, up to three
 `lines` (text, or segments `{ text, role, strong = }`), and `keys`, drawn as
 the footer draws keys. A tooltip is at most 52 cells wide (48 of text); a
 longer line wraps at spaces, and a word longer than that (an address) is
@@ -3105,6 +3166,7 @@ the spelling against this table:
 | `mode.pass` | `ranma.mode`'s `pass`, and copy mode leaving a user mode it was entered from (and `mode_change` saying `copy`) |
 | `module.fields` | `fields` in `ranma.module`, and setting a module's `format` from another `ranma.module` call |
 | `module.nested` | `ranma.module`'s `nested` option (`follow`, `own`, `hide`) |
+| `module.rail` | `ranma.module`'s `icon`, `rail`, `rail_format`, `tooltip` and `click_hint`, and `ranma.tooltip({ bar = name }, ...)` |
 | `mouse` | `ranma.mouse` binds |
 | `open` | `ranma.open`, and floats that open without resizing the tiles |
 | `open_here` | `ranma.open_here`, which opens a file of this machine on the machine at the keyboard |
@@ -3205,6 +3267,10 @@ colours only; a key set to a name shows the name there.
 | `gaps.inner`, `outer_horizontal`, `outer_vertical` | cells |
 | `gaps.outer_top`, `outer_bottom`, `outer_left`, `outer_right` | cells, one side's outer gap over its axis's (`outer_top = 2` with `outer_vertical = 1`: two above, one below); unset, the side follows `outer_vertical` or `outer_horizontal`. A theme, profile or settings.toml that sets an axis takes back the sides set under it (in the theme it inherits) unless it names them too |
 | `bar.position` | `top`, `bottom`, `left`, `right`, `hidden`. On the left or right it is a column (see [A bar on the left or right](#a-bar-on-the-left-or-right)) |
+| `bar.side_form` | what a bar on the left or right is: `rail` (the default: icons over short values), `sidebar`, or `open` (a rail that opens into the sidebar under the pointer) |
+| `bar.rail_width` | `4`-`10`, `6` by default: a rail's columns, the one against the panes included |
+| `bar.glyphs` | `plain` (the default) or `nerd`: whether the built-in modules draw icons of a Nerd Font |
+| `bar.icons.<module>` | `[bar.icons]`: a module's icon, one or two cells, over the one it gives itself: `git = "\ue725"` |
 | `bar.sidebar_width` | `16`-`48`, `24` by default: the columns a bar on the left or right takes |
 | `bar.side_min_panes`, `side_min_rows` | the columns it must leave the panes (`20`-`400`, `60` by default) and the rows it needs (`3`-`200`, `10`); short of either, the bar is a row at the bottom |
 | `bar.side_title_lines` | `1`-`5`, `3` by default: the most lines a title or a message takes there |

@@ -202,15 +202,22 @@ outer_vertical = 0
 # top | bottom | left | right | hidden. On the left or right it is a column:
 # left, center and right of ranma.bar are its top, middle and bottom.
 position = "bottom"
-# On the left or right: its width (16-48), the columns it must leave the panes
-# and the rows it needs (short of either it goes to the bottom row), the most
-# lines a title takes (1-5), and its edge against the panes: auto (a rule only
-# beside panes without borders) | rule | none. These are what unset means.
+# On the left or right: rail (icons over short values) | sidebar | open (a rail
+# that opens into the sidebar under the pointer); the widths of the two (4-10,
+# 16-48); the columns it must leave the panes and the rows it needs (a sidebar
+# short of columns is a rail that opens, a rail short of either the bottom
+# row); the most lines a title takes (1-5); its edge against the panes: auto
+# (a rule only beside panes without borders) | rule | none; and whether cpu and
+# mem show their icons: plain | nerd (a Nerd Font's). These are what unset
+# means.
+# side_form = "rail"
+# rail_width = 6
 # sidebar_width = 24
 # side_min_panes = 60
 # side_min_rows = 10
 # side_title_lines = 3
 # edge = "auto"
+# glyphs = "plain"
 # Drawn between two modules on the same side.
 separator = "  "
 # A workspace in the workspaces module, and the current one: {n} is its

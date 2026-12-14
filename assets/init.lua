@@ -137,6 +137,13 @@ ranma.set {
   -- Milliseconds a second press on the same cell has to count as a double
   -- click: double@ mouse binds, a word's selection, a touch double tap.
   mouse_double_click = 400,
+  -- A bar on the left or right as a rail (the theme's bar.side_form): how long
+  -- the pointer rests on one that opens before it does, how long after the
+  -- pointer left it closes, and the rest before a module's tooltip. In
+  -- milliseconds, 0 to 5000.
+  bar_open_delay = 300,
+  bar_close_delay = 400,
+  bar_tooltip_delay = 150,
   -- Copies kept to paste again (choose_buffer, leader V; paste_buffer, leader
   -- ]), newest first, in memory only: a clipboard holds passwords.
   buffers_kept = 50,
@@ -244,6 +251,9 @@ ranma.bind("q", "close_pane")
 -- Pane numbers (tmux's display-panes): every pane on screen gets a large
 -- number; type one to focus that pane, any other key puts them away.
 ranma.bind("i", "display_panes")
+-- A bar on the left or right as a rail (the theme's bar.side_form) opens into
+-- the sidebar, over the panes, until the next key.
+ranma.bind("shift+b", "bar toggle", { desc = "open the bar" })
 ranma.bind("w", "toggle_floating")
 -- Floats are free: they overlap, and new ones cascade from the last. f raises
 -- the next one, cycling through the pile.
@@ -611,6 +621,10 @@ ranma.module("clock", {
   interval = 60,
   nested = "own",
   render = function() return os.date("%H:%M") end,
+  rail = function(width)
+    if width < 5 then return { os.date("%H"), os.date("%M") } end
+    return os.date("%H:%M")
+  end,
 })
 
 -- The date and time. To change the format, redefine it in your init.lua with
@@ -620,6 +634,15 @@ ranma.module("datetime", {
   interval = 60,
   nested = "own",
   render = function() return os.date("%a %d %b  %H:%M") end,
+  -- What it is on a rail (a narrow bar down a side): up to five rows, text or
+  -- { text, style = }, given the cells there are. A digit a row, read down:
+  --   rail = function() return { (os.date("%H%M"):gsub(".", "%0\n")) } end
+  rail = function(width)
+    local date = { os.date(width < 5 and "%d" or "%a %d"), style = "dim" }
+    if width < 5 then return { os.date("%H"), os.date("%M"), date } end
+    date[1] = date[1]:gsub("^(..).*( %d+)$", "%1%2")
+    return { os.date("%H:%M"), date }
+  end,
 })
 
 -- Toasts -------------------------------------------------------------------------

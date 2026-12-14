@@ -334,6 +334,339 @@ fn short_rows(rows: &[Row], look: &Look) -> Vec<Line> {
     out
 }
 
+/// What stands on a rail: one thing under another, each `Look::content`
+/// wide.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RailBody {
+    /// A row filled edge to edge, or a list's.
+    Rows(Vec<Row>),
+    /// A module: its head (an icon, its name) over its values, a row each.
+    Item {
+        head: Option<Piece>,
+        values: Vec<Piece>,
+    },
+    Rule(Style),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RailBlock {
+    pub body: RailBody,
+    pub priority: Option<u8>,
+    /// It goes before anything is hidden behind the last row (the session).
+    pub spare: bool,
+}
+
+impl RailBlock {
+    fn rows(&self) -> usize {
+        match &self.body {
+            RailBody::Rows(r) => r.len(),
+            RailBody::Item { head, values } => usize::from(head.is_some()) + values.len(),
+            RailBody::Rule(_) => 1,
+        }
+    }
+    fn is_list(&self) -> bool {
+        matches!(self.body, RailBody::Rows(_))
+    }
+}
+
+/// A blank row stands between two blocks unless both are rows of a list.
+fn airs(s: &[RailBlock]) -> usize {
+    s.windows(2)
+        .filter(|w| !(w[0].is_list() && w[1].is_list()))
+        .count()
+}
+
+/// Place a rail's three sections, as [`lay_out`] does a sidebar's. As rows
+/// run out, in order: the blank rows from the top down, what stands under a
+/// value with no head (the date under the clock), modules' second values by
+/// priority, modules by priority, the others' head and value onto one row,
+/// the spare rows, and then `more` stands for what is left of the last
+/// section, whose last block stays.
+pub fn lay_out_rail(
+    mut sections: [Vec<RailBlock>; 3],
+    look: &Look,
+    more: &Piece,
+) -> Vec<(u16, u16, Piece)> {
+    let rows = look.rows as usize;
+    let room = look.content();
+    if rows == 0 || room == 0 {
+        return Vec::new();
+    }
+    for s in &mut sections {
+        s.retain(|b| b.rows() > 0);
+        tidy_rules(s);
+    }
+    let mut more_row = false;
+    let mut air;
+    loop {
+        // The centre keeps a row for a message's mark.
+        let used = sections[0].iter().map(RailBlock::rows).sum::<usize>()
+            + sections[1]
+                .iter()
+                .map(RailBlock::rows)
+                .sum::<usize>()
+                .max(1)
+            + sections[2].iter().map(RailBlock::rows).sum::<usize>()
+            + usize::from(more_row);
+        air = sections.iter().map(|s| airs(s)).sum::<usize>();
+        if used <= rows {
+            air = air.min(rows - used);
+            break;
+        }
+        if !give_a_row(&mut sections, &mut more_row, room) {
+            air = 0;
+            break;
+        }
+    }
+    if more_row {
+        sections[2].push(RailBlock {
+            body: RailBody::Rows(vec![Row {
+                pieces: vec![centred(more, room)],
+                short: more.clone(),
+                filled: false,
+            }]),
+            priority: None,
+            spare: false,
+        });
+    }
+    let mut skip = sections.iter().map(|s| airs(s)).sum::<usize>() - air;
+    let built = sections.map(|s| {
+        let mut out: Vec<Line> = Vec::new();
+        for (i, b) in s.iter().enumerate() {
+            if i > 0 && !(s[i - 1].is_list() && b.is_list()) {
+                if skip > 0 {
+                    skip -= 1;
+                } else {
+                    out.push(Vec::new());
+                }
+            }
+            match &b.body {
+                RailBody::Rows(r) => out.extend(r.iter().map(|r| full_row(r, look))),
+                RailBody::Item { head, values } => out.extend(
+                    head.iter()
+                        .chain(values)
+                        .map(|p| vec![(look.mark(), centred(p, room))]),
+                ),
+                RailBody::Rule(st) => {
+                    out.push(vec![(look.mark(), Piece::new("─".repeat(room), *st))])
+                }
+            }
+        }
+        out
+    });
+    let [top, middle, bottom] = built;
+    let bottom_at = rows.saturating_sub(bottom.len());
+    let free = bottom_at.saturating_sub(top.len());
+    let mid_at = top.len() + free.saturating_sub(middle.len()) / 2;
+    [(0, top), (mid_at, middle), (bottom_at, bottom)]
+        .into_iter()
+        .flat_map(|(at, lines)| {
+            lines
+                .into_iter()
+                .enumerate()
+                .map(move |(i, l)| (at + i, l))
+                .filter(|(y, _)| *y < rows)
+                .flat_map(|(y, l)| l.into_iter().map(move |(x, p)| (x, y as u16, p)))
+        })
+        .collect()
+}
+
+/// Rules only between two blocks that show, one at a time.
+fn tidy_rules(s: &mut Vec<RailBlock>) {
+    let rule = |b: &RailBlock| matches!(b.body, RailBody::Rule(_));
+    s.dedup_by(|b, a| rule(a) && rule(b));
+    if s.first().is_some_and(rule) {
+        s.remove(0);
+    }
+    if s.last().is_some_and(rule) {
+        s.pop();
+    }
+}
+
+/// The next thing to give a rail a row or more back; false with nothing left.
+fn give_a_row(sections: &mut [Vec<RailBlock>; 3], more: &mut bool, room: usize) -> bool {
+    // Lowest first; what has no priority goes last.
+    let rank = |p: Option<u8>| p.map_or(u16::MAX, u16::from);
+    let find = |sections: &[Vec<RailBlock>; 3], f: &dyn Fn(&RailBlock) -> bool| {
+        sections
+            .iter()
+            .enumerate()
+            .flat_map(|(i, s)| s.iter().enumerate().map(move |(k, b)| (i, k, b)))
+            .filter(|(_, _, b)| f(b))
+            .min_by_key(|(i, k, b)| (rank(b.priority), *i, *k))
+            .map(|(i, k, _)| (i, k))
+    };
+    let second = |headed: bool| {
+        move |b: &RailBlock| {
+            matches!(&b.body, RailBody::Item { head, values }
+                if head.is_some() == headed && values.len() > 1)
+        }
+    };
+    let extra = find(sections, &second(false)).or_else(|| find(sections, &second(true)));
+    if let Some((i, k)) = extra {
+        if let RailBody::Item { values, .. } = &mut sections[i][k].body {
+            values.pop();
+        }
+        return true;
+    }
+    if let Some((i, k)) = find(sections, &|b| b.priority.is_some()) {
+        sections[i].remove(k);
+        tidy_rules(&mut sections[i]);
+        return true;
+    }
+    let two = |b: &RailBlock| matches!(&b.body, RailBody::Item { head: Some(_), values } if !values.is_empty());
+    if let Some((i, k)) = find(sections, &two) {
+        if let RailBody::Item { head, values } = &mut sections[i][k].body
+            && let Some(h) = head.take()
+        {
+            let h = clip(
+                h.text.trim(),
+                1 + h
+                    .text
+                    .trim()
+                    .chars()
+                    .next()
+                    .map_or(0, |c| c.width().unwrap_or(1).saturating_sub(1)),
+            );
+            let v = &mut values[0];
+            v.text = format!("{h}{}", shorten(&v.text, room.saturating_sub(h.width())));
+        }
+        return true;
+    }
+    if let Some((i, k)) = find(sections, &|b| b.spare) {
+        sections[i].remove(k);
+        return true;
+    }
+    if sections[2].len() > 1 {
+        sections[2].remove(0);
+        *more = true;
+        return true;
+    }
+    false
+}
+
+/// A piece across the whole rail, its text in the middle: the row is the
+/// target, not the two characters on it.
+fn centred(p: &Piece, room: usize) -> Piece {
+    let text = shorten(p.text.trim(), room);
+    let w = text.width();
+    let left = room.saturating_sub(w) / 2;
+    Piece {
+        text: format!(
+            "{}{text}{}",
+            " ".repeat(left),
+            " ".repeat(room.saturating_sub(w + left))
+        ),
+        ..p.clone()
+    }
+}
+
+/// A value held to `w` cells, losing in turn its fraction (`24.1G` is
+/// `24G`), a leading arrow, the percent sign, and then its end.
+pub fn shorten(s: &str, w: usize) -> String {
+    if s.width() <= w {
+        return s.to_string();
+    }
+    let mut out = s.to_string();
+    if let Some(dot) = out.find('.') {
+        let after = out[dot + 1..]
+            .find(|c: char| !c.is_ascii_digit())
+            .map_or(out.len(), |i| dot + 1 + i);
+        let number = dot > 0 && out.as_bytes()[dot - 1].is_ascii_digit() && after > dot + 1;
+        if number {
+            out.replace_range(dot..after, "");
+        }
+    }
+    let numeric = out.contains(|c: char| c.is_ascii_digit());
+    if out.width() > w
+        && numeric
+        && let Some(c) = out.chars().next().filter(|c| !c.is_alphanumeric())
+    {
+        out = out[c.len_utf8()..].to_string();
+    }
+    if out.width() > w
+        && numeric
+        && let Some(n) = out.strip_suffix('%')
+    {
+        out = n.to_string();
+    }
+    if out.width() <= w {
+        out
+    } else if w == 0 {
+        String::new()
+    } else {
+        format!("{}…", clip(&out, w - 1))
+    }
+}
+
+/// A bar module's text as a rail's rows, for a module that says nothing of
+/// its own: its head, when the text carries an icon, and its values. Its
+/// name is dropped from the front (the head says it), a lone sign is glued
+/// to what follows it (`↓ 1.2M`), words share a row while they fit, and a
+/// time comes first, whatever the rest is cut to.
+pub fn split(name: &str, text: &str, room: usize) -> (Option<String>, Vec<String>) {
+    let mut words: Vec<String> = Vec::new();
+    let mut glue = String::new();
+    for w in text.split_whitespace() {
+        let sign = w.width() <= 1 && !w.chars().all(char::is_alphanumeric);
+        if sign && !is_icon(w) {
+            glue.push_str(w);
+            continue;
+        }
+        words.push(format!("{}{w}", std::mem::take(&mut glue)));
+    }
+    if !glue.is_empty() {
+        words.push(glue);
+    }
+    let head = words
+        .first()
+        .filter(|w| words.len() > 1 && is_icon(w))
+        .cloned();
+    if head.is_some() {
+        words.remove(0);
+    }
+    if words.len() > 1 && words[0].trim_end_matches(':').eq_ignore_ascii_case(name) {
+        words.remove(0);
+    }
+    if let Some(i) = words.iter().position(|w| is_time(w)) {
+        let t = words.remove(i);
+        words.insert(0, t);
+    }
+    let mut rows: Vec<String> = Vec::new();
+    for w in words {
+        match rows.last_mut() {
+            Some(r) if !is_time(r) && r.width() + 1 + w.width() <= room => {
+                r.push(' ');
+                r.push_str(&w);
+            }
+            _ => rows.push(w),
+        }
+    }
+    rows.truncate(MOST_VALUES);
+    (head, rows)
+}
+
+/// Rows a module's values take at most when it does not lay them out itself.
+const MOST_VALUES: usize = 3;
+
+/// One glyph of a font's private area: a Nerd Font's icon.
+fn is_icon(s: &str) -> bool {
+    let mut c = s.chars();
+    matches!(
+        (c.next(), c.next()),
+        (Some('\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{10ffff}'), None)
+    )
+}
+
+/// `10:45`, `10:45:07`.
+pub fn is_time(s: &str) -> bool {
+    let parts: Vec<&str> = s.split(':').collect();
+    (2..=3).contains(&parts.len())
+        && parts
+            .iter()
+            .all(|p| (1..=2).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// `text` over at most `most` lines of `room` cells, broken at spaces (a
 /// longer word after a `/`, a path's, else where it must be), the last cut
 /// with `…`.
@@ -591,5 +924,145 @@ mod tests {
         assert_eq!(wrap("日本語", 4, 2), ["日本", "語"]);
         assert!(wrap("日", 1, 2).is_empty());
         assert!(wrap("x", 0, 2).is_empty());
+    }
+
+    fn item(head: &str, values: &[&str], priority: Option<u8>) -> RailBlock {
+        let dim = |s: &str| Piece::new(s, Style::Dim);
+        RailBlock {
+            body: RailBody::Item {
+                head: (!head.is_empty()).then(|| dim(head)),
+                values: values
+                    .iter()
+                    .map(|v| Piece::new(*v, Style::Normal))
+                    .collect(),
+            },
+            priority,
+            spare: false,
+        }
+    }
+    fn list(names: &[&str], spare: bool) -> RailBlock {
+        let Body::Rows(mut r) = rows(names).body else {
+            unreachable!()
+        };
+        for (r, n) in r.iter_mut().zip(names) {
+            r.pieces[0].text = n.to_string();
+        }
+        RailBlock {
+            body: RailBody::Rows(r),
+            priority: None,
+            spare,
+        }
+    }
+    /// The handoff's board 5c: git 30, net 20, disk 10, the rest none.
+    fn rail(rows: u16) -> Vec<String> {
+        let look = Look {
+            width: 6,
+            ..look(rows)
+        };
+        let sections = [
+            vec![
+                list(&["work"], true),
+                list(&[" 1", " 2", "!3", " 4"], false),
+            ],
+            vec![],
+            vec![
+                item("net", &["↓1.2M", "↑40K"], Some(20)),
+                item("disk", &["61%"], Some(10)),
+                item("git", &["main", "+2"], Some(30)),
+                item("C", &["12%"], None),
+                item("M", &["24.1G"], None),
+                item("", &["10:45", "Mo 14"], None),
+            ],
+        ];
+        let mut grid = vec![vec![' '; 6]; rows as usize];
+        for (x, y, p) in lay_out_rail(sections, &look, &Piece::new("⋯", Style::Dim)) {
+            for (i, c) in p.text.chars().enumerate() {
+                grid[y as usize][x as usize + i] = c;
+            }
+        }
+        grid.iter()
+            .map(|r| r.iter().collect::<String>().trim_end().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_rail_stacks_heads_over_values() {
+        let g = rail(35);
+        assert_eq!(&g[..6], ["work", " 1", " 2", "!3", " 4", ""]);
+        assert_eq!(
+            &g[16..],
+            [
+                " net", "↓1.2M", "↑40K", "", "disk", " 61%", "", " git", "main", " +2", "", "  C",
+                " 12%", "", "  M", "24.1G", "", "10:45", "Mo 14"
+            ]
+        );
+    }
+
+    /// The order of the handoff's board 5c.
+    #[test]
+    fn what_a_rail_gives_up_as_rows_run_out() {
+        let has = |g: &[String], s: &str| g.iter().any(|l| l.contains(s));
+        // 24: one blank row of the five is lost, the first.
+        let g = rail(24);
+        assert_eq!(&g[6..10], [" net", "↓1.2M", "↑40K", "disk"], "{g:?}");
+        assert!(has(&g, "Mo 14"));
+        // 18: the blanks, the date, net's second value (20 over disk's 10,
+        // which has none).
+        let g = rail(18);
+        assert!(!has(&g, "Mo 14") && !has(&g, "↑40K"), "{g:?}");
+        assert!(has(&g, "+2") && has(&g, "disk"), "{g:?}");
+        // 15: git's second value, then disk.
+        let g = rail(15);
+        assert!(!has(&g, "+2") && !has(&g, "disk"), "{g:?}");
+        assert!(has(&g, "net"), "{g:?}");
+        // 12: net, then git.
+        let g = rail(12);
+        assert!(!has(&g, "net") && !has(&g, "git"), "{g:?}");
+        // 10: head and value on one row.
+        let g = rail(10);
+        assert!(has(&g, "C12%") && has(&g, "10:45"), "{g:?}");
+        // Workspaces and the last block stay, the rest behind the mark.
+        let g = rail(7);
+        assert!(!has(&g, "work") && has(&g, "!3"), "{g:?}");
+        assert_eq!(&g[5..], ["10:45", "  ⋯"], "{g:?}");
+        assert!(rail(0).is_empty());
+    }
+
+    #[test]
+    fn a_value_is_shortened_in_order() {
+        for (s, w, want) in [
+            ("24.1G", 5, "24.1G"),
+            ("24.1G", 4, "24G"),
+            ("↓1.2M", 3, "↓1M"),
+            ("↓12.2M", 3, "12M"),
+            ("100%", 3, "100"),
+            ("deploy", 5, "depl…"),
+            ("v1.x", 3, "v1…"),
+            ("10", 0, ""),
+        ] {
+            assert_eq!(shorten(s, w), want, "{s} in {w}");
+        }
+    }
+
+    #[test]
+    fn a_text_that_says_nothing_of_rails_is_split_for_one() {
+        let rows = |n: &str, s: &str| split(n, s, 5).1;
+        assert_eq!(rows("net", "↓ 1.2M  ↑ 40K"), ["↓1.2M", "↑40K"]);
+        assert_eq!(rows("disk", "disk 61%"), ["61%"]);
+        assert_eq!(rows("git", "main +2"), ["main", "+2"]);
+        assert_eq!(
+            rows("datetime", "Mon 14 Dec  10:45"),
+            ["10:45", "Mon", "14"]
+        );
+        assert_eq!(rows("x", "a b c"), ["a b c"]);
+        assert_eq!(rows("x", "x"), ["x"], "a text that is only its name");
+        assert!(rows("x", "  ").is_empty());
+        let (head, rows) = split("cpu", "\u{f035b} 12%", 5);
+        assert_eq!(
+            (head.as_deref(), rows),
+            (Some("\u{f035b}"), vec!["12%".into()])
+        );
+        assert!(is_time("9:05") && is_time("10:45:07"));
+        assert!(!is_time("10:") && !is_time("a:b") && !is_time("10"));
     }
 }

@@ -28,7 +28,10 @@ impl Side {
 /// What a bar on the left or right asks for (card c525).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Column {
+    /// A sidebar, where there is room for one, rather than a rail.
+    pub sidebar: bool,
     pub width: u16,
+    pub rail: u16,
     /// The columns it must leave the panes, and the rows it needs.
     pub min_panes: u16,
     pub min_rows: u16,
@@ -78,6 +81,11 @@ pub struct Chrome {
     pub bar: Option<Rect>,
     /// Where it went: the bottom for a column there is no room for.
     pub bar_side: Option<Side>,
+    /// A column that is a rail, not a sidebar.
+    pub rail: bool,
+    /// A rail only for want of columns: it opens under the pointer whatever
+    /// the theme's form is.
+    pub folded: bool,
     pub bar_size: Size,
     /// The bar's columns left to it when a toolbar sits beside it.
     pub bar_room: u16,
@@ -106,12 +114,11 @@ pub fn plan(w: &Wants) -> Chrome {
     // a row at the bottom, as large as the config has it. `size` is a row's:
     // a column has none, and no toolbar sits beside one.
     let col = w.column;
+    let fits = |width: u16| w.cols >= width.saturating_add(col.min_panes);
+    let rail = !col.sidebar || !fits(col.width);
+    let width = if rail { col.rail } else { col.width };
     let want = w.bar.map(|(side, size)| match side {
-        Side::Left | Side::Right
-            if w.cols < col.width.saturating_add(col.min_panes) || w.rows < col.min_rows =>
-        {
-            (Side::Bottom, size)
-        }
+        Side::Left | Side::Right if !fits(width) || w.rows < col.min_rows => (Side::Bottom, size),
         Side::Left | Side::Right => (side, Size::Normal),
         _ => (side, size),
     });
@@ -188,13 +195,13 @@ pub fn plan(w: &Wants) -> Chrome {
                 r
             }
             Side::Left => {
-                let r = Rect::new(area.x, area.y, col.width, area.h);
-                area = Rect::new(r.right(), area.y, area.w - col.width, area.h);
+                let r = Rect::new(area.x, area.y, width, area.h);
+                area = Rect::new(r.right(), area.y, area.w - width, area.h);
                 r
             }
             Side::Right => {
-                let r = Rect::new(area.right() - col.width, area.y, col.width, area.h);
-                area = Rect::new(area.x, area.y, area.w - col.width, area.h);
+                let r = Rect::new(area.right() - width, area.y, width, area.h);
+                area = Rect::new(area.x, area.y, area.w - width, area.h);
                 r
             }
         };
@@ -244,6 +251,8 @@ pub fn plan(w: &Wants) -> Chrome {
     Chrome {
         bar,
         bar_side: want.map(|(s, _)| s),
+        rail: column && rail,
+        folded: column && rail && col.sidebar,
         bar_size,
         bar_room,
         toolbars: placed,
@@ -336,7 +345,9 @@ mod tests {
             rows,
             bar: Some((side, Size::Large)),
             column: Column {
+                sidebar: true,
                 width: 24,
+                rail: 6,
                 min_panes: 60,
                 min_rows: 10,
             },
@@ -360,11 +371,21 @@ mod tests {
 
     #[test]
     fn a_column_with_no_room_is_the_bottom_row() {
-        assert_eq!(plan(&desk(Side::Left, 84, 35)).bar_side, Some(Side::Left));
-        let c = plan(&desk(Side::Left, 83, 35));
+        // A sidebar short of columns is a rail first, one that opens.
+        let c = plan(&desk(Side::Left, 84, 35));
+        assert_eq!((c.bar.unwrap().w, c.rail, c.folded), (24, false, false));
+        let c = plan(&desk(Side::Right, 83, 35));
+        assert_eq!((c.bar.unwrap().w, c.rail, c.folded), (6, true, true));
+        let mut w = desk(Side::Left, 120, 35);
+        w.column.sidebar = false;
+        let c = plan(&w);
+        assert_eq!((c.bar.unwrap().w, c.rail, c.folded), (6, true, false));
+        assert_eq!(plan(&desk(Side::Left, 66, 35)).bar_side, Some(Side::Left));
+        let c = plan(&desk(Side::Left, 65, 35));
         assert_eq!(c.bar_side, Some(Side::Bottom));
         // As large as the config has it, as on a phone.
-        assert_eq!(c.bar, Some(Rect::new(0, 32, 83, 3)));
+        assert_eq!(c.bar, Some(Rect::new(0, 32, 65, 3)));
+        assert!(!c.rail && !c.folded);
         assert_eq!(
             plan(&desk(Side::Right, 120, 9)).bar_side,
             Some(Side::Bottom)

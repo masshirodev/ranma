@@ -186,6 +186,8 @@ pub enum Click {
     /// An error a ranma inside this one reported (its bar message): it opens
     /// its own log, inside the pane it runs in.
     InnerLogs,
+    /// The rail's `⋯`: the whole bar, over the panes.
+    OpenBar,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
