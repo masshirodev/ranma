@@ -75,14 +75,11 @@ impl App {
 
     /// Where the open slot is on screen: (x, y, w, h).
     pub fn slot_rect(&self) -> Option<(u16, u16, u16, u16)> {
-        let bar_y = self.bar_rect().map(|b| b.y);
-        let (w, h) = (self.screen.w, self.screen.h);
+        let free = self.off_bar();
         if let Some(st) = self.settings.as_ref() {
-            return Some(st.panel.rect(w, h, bar_y));
+            return Some(st.panel.rect(free));
         }
-        self.plugin_screen
-            .as_ref()
-            .map(|ps| ps.screen.rect(w, h, bar_y))
+        self.plugin_screen.as_ref().map(|ps| ps.screen.rect(free))
     }
 
     /// `settings` with the slot open: the keyboard moves between it and
@@ -387,12 +384,11 @@ impl App {
     }
 
     fn screen_mouse(&mut self, m: MouseEvent) -> bool {
-        let bar_y = self.bar_rect().map(|b| b.y);
-        let (w, h) = (self.screen.w, self.screen.h);
+        let free = self.off_bar();
         let Some(ps) = self.plugin_screen.as_mut() else {
             return false;
         };
-        let (x, y, pw, ph) = ps.screen.rect(w, h, bar_y);
+        let (x, y, pw, ph) = ps.screen.rect(free);
         let inside = m.column >= x && m.column < x + pw && m.row >= y && m.row < y + ph;
         if !inside {
             return false;

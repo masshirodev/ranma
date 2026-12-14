@@ -14,6 +14,24 @@ use crate::toolbar::{self, Position, Size};
 pub enum Side {
     Top,
     Bottom,
+    Left,
+    Right,
+}
+
+impl Side {
+    /// A column down the screen rather than a row across it.
+    pub fn is_column(self) -> bool {
+        matches!(self, Side::Left | Side::Right)
+    }
+}
+
+/// What a bar on the left or right asks for (card c525).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Column {
+    pub width: u16,
+    /// The columns it must leave the panes, and the rows it needs.
+    pub min_panes: u16,
+    pub min_rows: u16,
 }
 
 /// A toolbar the config shows.
@@ -31,6 +49,8 @@ pub struct Wants {
     pub cols: u16,
     pub rows: u16,
     pub bar: Option<(Side, Size)>,
+    /// The bar's measures when its side is the left or the right.
+    pub column: Column,
     /// Monocle has more than one pane to switch between.
     pub strip: bool,
     pub toolbars: Vec<WantToolbar>,
@@ -56,6 +76,8 @@ pub struct Placed {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Chrome {
     pub bar: Option<Rect>,
+    /// Where it went: the bottom for a column there is no room for.
+    pub bar_side: Option<Side>,
     pub bar_size: Size,
     /// The bar's columns left to it when a toolbar sits beside it.
     pub bar_room: u16,
@@ -80,12 +102,25 @@ const NORMAL_TOOLBAR: u16 = 12;
 const NO_TOOLBAR: u16 = 8;
 
 pub fn plan(w: &Wants) -> Chrome {
+    // A column that would leave the panes too little, or has too few rows, is
+    // a row at the bottom, as large as the config has it. `size` is a row's:
+    // a column has none, and no toolbar sits beside one.
+    let col = w.column;
+    let want = w.bar.map(|(side, size)| match side {
+        Side::Left | Side::Right
+            if w.cols < col.width.saturating_add(col.min_panes) || w.rows < col.min_rows =>
+        {
+            (Side::Bottom, size)
+        }
+        Side::Left | Side::Right => (side, Size::Normal),
+        _ => (side, size),
+    });
+    let column = want.is_some_and(|(s, _)| s.is_column());
+    let row = want.is_some() && !column;
     let large =
-        matches!(w.bar, Some((_, Size::Large))) || w.toolbars.iter().any(|t| t.size == Size::Large);
+        matches!(want, Some((_, Size::Large))) || w.toolbars.iter().any(|t| t.size == Size::Large);
     let beside_fits = |t: &WantToolbar| {
-        w.bar.is_some()
-            && t.position == Position::Beside
-            && toolbar::min_width(t.buttons, t.size) <= w.cols / 2
+        row && t.position == Position::Beside && toolbar::min_width(t.buttons, t.size) <= w.cols / 2
     };
     let saved: u16 = w
         .toolbars
@@ -95,12 +130,13 @@ pub fn plan(w: &Wants) -> Chrome {
         .sum();
     let eff = if large { w.rows + saved } else { u16::MAX };
 
-    let mut bar_size = w.bar.map_or(Size::Normal, |(_, s)| s);
-    let strip_in_bar = w.strip && w.bar.is_some() && eff < FOLD_STRIP;
+    let mut bar_size = want.map_or(Size::Normal, |(_, s)| s);
+    let strip_in_bar = w.strip && row && eff < FOLD_STRIP;
     if eff < NORMAL_BAR {
         bar_size = Size::Normal;
     }
-    let compact = eff < NORMAL_BAR;
+    // Names cost a column no rows.
+    let compact = eff < NORMAL_BAR && !column;
     let borderless = eff < NO_BORDER;
     let toolbar_size = |s: Size| {
         if eff < NORMAL_TOOLBAR {
@@ -138,7 +174,7 @@ pub fn plan(w: &Wants) -> Chrome {
     }
     let mut bar = None;
     let mut bar_room = w.cols;
-    if let Some((side, _)) = w.bar {
+    if let Some((side, _)) = want {
         let h = bar_size.rows().min(area.h);
         let r = match side {
             Side::Top => {
@@ -149,6 +185,16 @@ pub fn plan(w: &Wants) -> Chrome {
             Side::Bottom => {
                 let r = Rect::new(area.x, area.bottom() - h, area.w, h);
                 area = Rect::new(area.x, area.y, area.w, area.h - h);
+                r
+            }
+            Side::Left => {
+                let r = Rect::new(area.x, area.y, col.width, area.h);
+                area = Rect::new(r.right(), area.y, area.w - col.width, area.h);
+                r
+            }
+            Side::Right => {
+                let r = Rect::new(area.right() - col.width, area.y, col.width, area.h);
+                area = Rect::new(area.x, area.y, area.w - col.width, area.h);
                 r
             }
         };
@@ -181,7 +227,7 @@ pub fn plan(w: &Wants) -> Chrome {
     } else if strip_in_bar {
         Strip::InBar
     } else {
-        let h = if bar_size == Size::Large || (w.bar.is_none() && large) {
+        let h = if bar_size == Size::Large || (!row && large) {
             3
         } else {
             1
@@ -197,6 +243,7 @@ pub fn plan(w: &Wants) -> Chrome {
     };
     Chrome {
         bar,
+        bar_side: want.map(|(s, _)| s),
         bar_size,
         bar_room,
         toolbars: placed,
@@ -224,6 +271,7 @@ mod tests {
             cols: 52,
             rows,
             bar: Some((Side::Bottom, Size::Large)),
+            column: Column::default(),
             strip: true,
             toolbars: vec![touch(Position::Bottom)],
         }
@@ -282,6 +330,60 @@ mod tests {
         assert_eq!(c.bar, Some(Rect::new(0, 31, 52, 3)));
     }
 
+    fn desk(side: Side, cols: u16, rows: u16) -> Wants {
+        Wants {
+            cols,
+            rows,
+            bar: Some((side, Size::Large)),
+            column: Column {
+                width: 24,
+                min_panes: 60,
+                min_rows: 10,
+            },
+            strip: true,
+            toolbars: vec![],
+        }
+    }
+
+    #[test]
+    fn a_bar_on_a_side_takes_columns_and_no_rows() {
+        let c = plan(&desk(Side::Left, 120, 35));
+        assert_eq!(c.bar, Some(Rect::new(0, 0, 24, 35)));
+        // The strip keeps a row of its own over the pane, beside the bar.
+        assert_eq!(c.strip, Strip::Row(Rect::new(24, 0, 96, 1)));
+        assert_eq!(c.workspace, Rect::new(24, 1, 96, 34));
+        assert_eq!(c.bar_size, Size::Normal, "`size` is a row's");
+        let c = plan(&desk(Side::Right, 120, 35));
+        assert_eq!(c.bar, Some(Rect::new(96, 0, 24, 35)));
+        assert_eq!(c.workspace, Rect::new(0, 1, 96, 34));
+    }
+
+    #[test]
+    fn a_column_with_no_room_is_the_bottom_row() {
+        assert_eq!(plan(&desk(Side::Left, 84, 35)).bar_side, Some(Side::Left));
+        let c = plan(&desk(Side::Left, 83, 35));
+        assert_eq!(c.bar_side, Some(Side::Bottom));
+        // As large as the config has it, as on a phone.
+        assert_eq!(c.bar, Some(Rect::new(0, 32, 83, 3)));
+        assert_eq!(
+            plan(&desk(Side::Right, 120, 9)).bar_side,
+            Some(Side::Bottom)
+        );
+    }
+
+    /// Toolbars stay the outermost rows; one asked beside the bar has no row
+    /// to sit in, and goes to the bottom.
+    #[test]
+    fn toolbars_run_across_above_and_below_a_column() {
+        let mut w = desk(Side::Left, 120, 40);
+        w.strip = false;
+        w.toolbars = vec![touch(Position::Beside), touch(Position::Top)];
+        let c = plan(&w);
+        assert_eq!(c.toolbars[0].unwrap().rect, Rect::new(0, 37, 120, 3));
+        assert_eq!(c.toolbars[1].unwrap().rect, Rect::new(0, 0, 120, 3));
+        assert_eq!(c.bar, Some(Rect::new(0, 3, 24, 34)));
+    }
+
     /// Section 09: phone landscape, 110x22. The toolbar fits beside the bar,
     /// so all the chrome takes 3 rows and the strip goes into the bar.
     #[test]
@@ -290,6 +392,7 @@ mod tests {
             cols: 110,
             rows: 22,
             bar: Some((Side::Bottom, Size::Large)),
+            column: Column::default(),
             strip: true,
             toolbars: vec![touch(Position::Beside)],
         };
@@ -317,6 +420,7 @@ mod tests {
             cols: 120,
             rows: 40,
             bar: Some((Side::Bottom, Size::Large)),
+            column: Column::default(),
             strip: false,
             toolbars: vec![touch(Position::Bottom)],
         };
@@ -334,6 +438,7 @@ mod tests {
             cols: 200,
             rows: 50,
             bar: Some((Side::Bottom, Size::Normal)),
+            column: Column::default(),
             strip: true,
             toolbars: vec![WantToolbar {
                 position: Position::Top,
@@ -357,6 +462,7 @@ mod tests {
             cols: 80,
             rows: 24,
             bar: None,
+            column: Column::default(),
             strip: false,
             toolbars: Vec::new(),
         });

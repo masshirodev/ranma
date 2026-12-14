@@ -236,6 +236,10 @@ pub struct Colors {
     /// gives none; unset, `bar_dim`.
     #[serde(default)]
     pub separator: Option<Color>,
+    /// The rule between a bar on the left or right and the panes; unset,
+    /// `separator`.
+    #[serde(default)]
+    pub bar_edge: Option<Color>,
     /// A float's shadow's colour (`floating.shadow`); unset, cells are made
     /// faint (`shade`) or drawn in `bar_dim` (`char`).
     #[serde(default)]
@@ -320,6 +324,9 @@ impl Colors {
         self.background_fg.unwrap_or(self.bar_dim)
     }
     /// A workspace that printed while not shown: `bar_accent`.
+    pub fn bar_edge(&self) -> Color {
+        self.bar_edge.or(self.separator).unwrap_or(self.bar_dim)
+    }
     pub fn ws_activity(&self) -> Color {
         self.ws_activity.unwrap_or(self.bar_accent)
     }
@@ -880,6 +887,9 @@ impl Gaps {
 pub enum BarPosition {
     Top,
     Bottom,
+    /// A column down that side of the screen (card c525).
+    Left,
+    Right,
     Hidden,
 }
 
@@ -944,6 +954,21 @@ pub struct Bar {
     /// an arrow drawn between them in their two grounds.
     #[serde(default)]
     pub join: Join,
+    /// The bar on the left or right: its columns, gutter included.
+    #[serde(default = "sidebar_width")]
+    pub sidebar_width: u16,
+    /// The columns it must leave the panes, and the rows it needs: short of
+    /// either, the bar goes to the bottom row.
+    #[serde(default = "side_min_panes")]
+    pub side_min_panes: u16,
+    #[serde(default = "side_min_rows")]
+    pub side_min_rows: u16,
+    /// The most lines a title or a message takes there.
+    #[serde(default = "side_title_lines")]
+    pub side_title_lines: u8,
+    /// What stands between it and the panes.
+    #[serde(default)]
+    pub edge: BarEdge,
     /// A side's own shape over the bar's (`[bar.left]`, B6, B7).
     #[serde(default)]
     pub left: Option<BarSide>,
@@ -951,6 +976,30 @@ pub struct Bar {
     pub center: Option<BarSide>,
     #[serde(default)]
     pub right: Option<BarSide>,
+}
+
+fn sidebar_width() -> u16 {
+    24
+}
+fn side_min_panes() -> u16 {
+    60
+}
+fn side_min_rows() -> u16 {
+    10
+}
+fn side_title_lines() -> u8 {
+    3
+}
+
+/// The edge of a bar on the left or right, against the panes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BarEdge {
+    /// Nothing beside panes with borders, a rule beside panes with none.
+    #[default]
+    Auto,
+    Rule,
+    None,
 }
 
 /// How a side's pills meet (card c445).
@@ -2245,6 +2294,16 @@ fn check(t: &Theme) -> Result<(), String> {
             f.check(k, &WORKSPACE_VARS)?;
         }
     }
+    for (k, n, lo, hi) in [
+        ("sidebar_width", t.bar.sidebar_width, 16, 48),
+        ("side_min_panes", t.bar.side_min_panes, 20, 400),
+        ("side_min_rows", t.bar.side_min_rows, 3, 200),
+        ("side_title_lines", t.bar.side_title_lines.into(), 1, 5),
+    ] {
+        if !(lo..=hi).contains(&n) {
+            return Err(format!("bar.{k} must be {lo} to {hi}, not {n}"));
+        }
+    }
     check_edges(&t.border)?;
     for (k, c) in [
         ("panes.scrollbar_thumb", t.panes.scrollbar_thumb),
@@ -2489,7 +2548,8 @@ mod tests {
         let c: Colors = serde_json::from_value(j.clone()).unwrap();
         let role = |k: &str| -> Color { serde_json::from_value(j[k].clone()).unwrap() };
         type Get = fn(&Colors) -> Color;
-        let table: [(&str, Get, &str); 17] = [
+        let table: [(&str, Get, &str); 18] = [
+            ("bar_edge", Colors::bar_edge, "bar_dim"),
             ("picker_fg", Colors::picker_fg, "toast_fg"),
             ("picker_bg", Colors::picker_bg, "toast_bg"),
             ("picker_border", Colors::picker_border, "bar_dim"),

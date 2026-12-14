@@ -199,8 +199,18 @@ outer_vertical = 0
 # outer_top = 1
 
 [bar]
-# top | bottom | hidden
+# top | bottom | left | right | hidden. On the left or right it is a column:
+# left, center and right of ranma.bar are its top, middle and bottom.
 position = "bottom"
+# On the left or right: its width (16-48), the columns it must leave the panes
+# and the rows it needs (short of either it goes to the bottom row), the most
+# lines a title takes (1-5), and its edge against the panes: auto (a rule only
+# beside panes without borders) | rule | none. These are what unset means.
+# sidebar_width = 24
+# side_min_panes = 60
+# side_min_rows = 10
+# side_title_lines = 3
+# edge = "auto"
 # Drawn between two modules on the same side.
 separator = "  "
 # A workspace in the workspaces module, and the current one: {n} is its

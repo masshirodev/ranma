@@ -200,7 +200,10 @@ impl App {
             BarPosition::Hidden => None,
             BarPosition::Top => Some((Side::Top, self.config.bar.size)),
             BarPosition::Bottom => Some((Side::Bottom, self.config.bar.size)),
+            BarPosition::Left => Some((Side::Left, self.config.bar.size)),
+            BarPosition::Right => Some((Side::Right, self.config.bar.size)),
         };
+        let theme_bar = &self.config.theme.bar;
         let ws = self.active();
         let strip = self.layout_of(ws) == Layout::Monocle
             && !self.scratch_shown
@@ -221,6 +224,11 @@ impl App {
             cols: self.screen.w,
             rows: self.screen.h,
             bar,
+            column: chrome::Column {
+                width: theme_bar.sidebar_width,
+                min_panes: theme_bar.side_min_panes,
+                min_rows: theme_bar.side_min_rows,
+            },
             strip,
             toolbars,
         })

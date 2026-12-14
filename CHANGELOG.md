@@ -15,6 +15,7 @@ commit log has the detail.
 
 ### Added
 
+- The bar on the left or right: `bar.position = "left"` or `"right"` in the theme makes it a column beside the panes, `left`, `center` and `right` of `ranma.bar` its top, middle and bottom. Workspaces take a line each, short modules share one, and the title wraps. A terminal too small for it gets the bar at the bottom. New theme keys: `bar.sidebar_width`, `side_min_panes`, `side_min_rows`, `side_title_lines`, `edge`, and `colors.bar_edge`. (c525)
 - Several backgrounds. The theme's `background.art` takes a list (`art = ["cat", "dots", "waves"]`), and `background.pick` says which workspace shows which: `workspace` (the default) deals them out by number, `random` shows one drawn at random everywhere, `random_each` gives each workspace its own random one. `[background.workspaces]` sets a workspace's own (`3 = "cat"`, or `"none"` for no background there). The draw is made at start and kept across reloads; the new `background_shuffle` action draws again, and `ranma.every(30 * 60 * 1000, function() ranma.action("background_shuffle") end)` (every half hour) rotates them. (c523)
 
 ### Changed

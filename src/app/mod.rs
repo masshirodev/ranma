@@ -47,6 +47,7 @@ mod scroll;
 pub use scroll::{Edge, Peek};
 mod session;
 mod settings;
+mod sidebar;
 mod slotsel;
 mod snapshots;
 mod switch;
@@ -1102,7 +1103,11 @@ impl App {
             BarPosition::Hidden => None,
             _ if s.h == 0 => None,
             BarPosition::Top => Some(Rect::new(s.x, s.y, s.w, 1)),
-            BarPosition::Bottom => Some(Rect::new(s.x, s.bottom() - 1, s.w, 1)),
+            // An outer ranma too old to label borders: a side bar over the
+            // panes would hide whole columns of them, so it is the row here.
+            BarPosition::Bottom | BarPosition::Left | BarPosition::Right => {
+                Some(Rect::new(s.x, s.bottom() - 1, s.w, 1))
+            }
         }
     }
 
@@ -1121,8 +1126,7 @@ impl App {
         // three rows), and the panes are laid out beside it: what an edit to
         // gaps or borders does is seen as it is made.
         if let Some(st) = &self.settings {
-            let bar_y = self.bar_rect().map(|b| b.y);
-            let (px, py, pw, ph) = st.panel.rect(self.screen.w, self.screen.h, bar_y);
+            let (px, py, pw, ph) = st.panel.rect(self.off_bar());
             if st.panel.peek {
                 a.h = a.h.min(py.saturating_sub(a.y));
             } else if pw < a.w {
@@ -2625,13 +2629,7 @@ impl App {
         if let Some(bar) = self.bar_rect()
             && bar.contains(x, y)
         {
-            let target = self
-                .bar_pieces(bar.w)
-                .into_iter()
-                .find(|(px, p)| {
-                    x - bar.x >= *px && ((x - bar.x - px) as usize) < p.text.chars().count()
-                })
-                .and_then(|(_, p)| p.click);
+            let target = self.bar_piece_at(x, y).and_then(|p| p.click);
             match target {
                 Some(Click::Workspace(SCRATCHPAD)) => self.run_action(Action::ScratchpadToggle),
                 Some(Click::Workspace(n)) if right => self.open_workspace_menu(n, x, y),
@@ -5194,13 +5192,14 @@ impl App {
     }
 
     pub fn toast_layout(&self) -> Vec<(&crate::toast::Toast, Rect, Vec<crate::toast::Line>)> {
-        let (top, bottom) = match self.config.theme.bar.position {
-            BarPosition::Top => (self.screen.y + 1, self.screen.bottom()),
-            BarPosition::Bottom => (self.screen.y, self.screen.bottom().saturating_sub(1)),
+        use crate::chrome::Side;
+        let (top, bottom) = match self.bar_side() {
+            Some(Side::Top) => (self.screen.y + 1, self.screen.bottom()),
+            Some(Side::Bottom) => (self.screen.y, self.screen.bottom().saturating_sub(1)),
             _ => (self.screen.y, self.screen.bottom()),
         };
         self.toasts.layout_at(
-            self.screen,
+            self.beside_bar(),
             (top, bottom),
             self.config.settings.toast_position,
         )
@@ -5653,22 +5652,15 @@ impl App {
         if !ws_hover && self.config.module_hover_styles.is_empty() {
             return;
         }
-        let at = self.bar_rect().filter(|b| b.contains(x, y)).and_then(|b| {
-            let x = x - b.x;
-            self.bar_pieces(b.w).into_iter().find_map(|(px, p)| {
-                let w = unicode_width::UnicodeWidthStr::width(p.text.as_str()) as u16;
-                if x < px || x >= px + w {
-                    return None;
+        let at = self
+            .bar_piece_at(x, y)
+            .and_then(|p| match (p.click, &p.module) {
+                (Some(Click::Workspace(n)), _) if ws_hover => Some(BarHover::Workspace(n)),
+                (_, Some(m)) if self.config.module_hover_styles.contains_key(m) => {
+                    Some(BarHover::Module(m.clone()))
                 }
-                match (p.click, &p.module) {
-                    (Some(Click::Workspace(n)), _) if ws_hover => Some(BarHover::Workspace(n)),
-                    (_, Some(m)) if self.config.module_hover_styles.contains_key(m) => {
-                        Some(BarHover::Module(m.clone()))
-                    }
-                    _ => None,
-                }
-            })
-        });
+                _ => None,
+            });
         if at != self.bar_hover {
             self.bar_hover = at;
             self.dirty = true;
@@ -5812,27 +5804,8 @@ impl App {
         };
         let center_shape = theme_bar.shape(Side::Center);
         let wrap = |s: Segment| wrap_in(chips(s, &center_shape), None, &center_shape);
-        let role_of = |n: &str| match self
-            .config
-            .module_styles
-            .get(n)
-            .and_then(|st| Style::from_name(st, roles))
-        {
-            Some(Style::Role(r)) => Some(r),
-            _ => None,
-        };
-        // Its text held to `min_width` / `max_width` (card c447).
-        let fitted = |n: &String| {
-            let s = self.segment(n);
-            match self.config.module_fits.get(n) {
-                Some(f) if f.min_width.is_some() || f.max_width.is_some() => bar::sized(
-                    s,
-                    f.min_width.map(|w| w.cells(cols)),
-                    f.max_width.map(|w| w.cells(cols)),
-                ),
-                _ => s,
-            }
-        };
+        let role_of = |n: &str| self.module_role(n);
+        let fitted = |n: &String| self.fitted_segment(n, cols);
         let raw = |n: &String| {
             let s = fitted(n);
             if large && matches!(n.as_str(), "mode" | "workspaces" | "pane_strip") {
@@ -5841,28 +5814,7 @@ impl App {
                 s
             }
         };
-        // Its module's name on every piece, for hover; under the pointer, a
-        // module with a `hover_style` takes that role.
-        let hover_role = |n: &str| {
-            (self.bar_hover.as_ref() == Some(&BarHover::Module(n.to_string())))
-                .then(|| self.config.module_hover_styles.get(n))
-                .flatten()
-                .and_then(|st| Style::from_name(st, roles))
-        };
-        let named = |n: &String, s: Segment| -> Segment {
-            let hover = hover_role(n);
-            s.into_iter()
-                .map(|mut p| {
-                    p.module = Some(n.clone());
-                    if let Some(h) = hover
-                        && !p.text.trim().is_empty()
-                    {
-                        p.style = h;
-                    }
-                    p
-                })
-                .collect()
-        };
+        let named = |n: &String, s: Segment| self.named_segment(n, s);
         // A `separator` module is a rule, not a pill: no caps, no padding,
         // no chips (card c499). The large bar keeps its column of air on
         // either side, as it keeps one between chips.
@@ -6031,14 +5983,7 @@ impl App {
             }
         };
         let bar = &self.config.bar;
-        // A message of this ranma's, else one from a nested ranma that draws
-        // no bar of its own, the deepest first.
-        let status = self.status.clone().or_else(|| {
-            self.nested_path()
-                .iter()
-                .rev()
-                .find_map(|r| r.status.clone())
-        });
+        let status = self.bar_message();
         // A message takes the centre, unless the config put `message`
         // somewhere: then it shows there and the centre stays.
         let placed = bar.all().any(|n| n == "message");
@@ -6209,6 +6154,63 @@ impl App {
             0,
             bar.center_min as usize,
         )
+    }
+
+    /// The message up: this ranma's, else one from a nested ranma that draws
+    /// no bar of its own, the deepest first.
+    fn bar_message(&self) -> Option<String> {
+        self.status.clone().or_else(|| {
+            self.nested_path()
+                .iter()
+                .rev()
+                .find_map(|r| r.status.clone())
+        })
+    }
+
+    fn role_named(&self, style: &str) -> Option<crate::theme::RoleDef> {
+        match Style::from_name(style, &self.config.theme.roles) {
+            Some(Style::Role(r)) => Some(r),
+            _ => None,
+        }
+    }
+
+    /// The role a module stands on (`ranma.module(name, { style })`).
+    fn module_role(&self, name: &str) -> Option<crate::theme::RoleDef> {
+        self.role_named(self.config.module_styles.get(name)?)
+    }
+
+    /// A module's text held to `min_width` / `max_width` (card c447), a
+    /// share being of `cols`.
+    fn fitted_segment(&self, name: &str, cols: u16) -> Segment {
+        let s = self.segment(name);
+        match self.config.module_fits.get(name) {
+            Some(f) if f.min_width.is_some() || f.max_width.is_some() => bar::sized(
+                s,
+                f.min_width.map(|w| w.cells(cols)),
+                f.max_width.map(|w| w.cells(cols)),
+            ),
+            _ => s,
+        }
+    }
+
+    /// Its module's name on every piece, for hover; under the pointer, a
+    /// module with a `hover_style` takes that role.
+    fn named_segment(&self, name: &str, s: Segment) -> Segment {
+        let hover = (self.bar_hover == Some(BarHover::Module(name.to_string())))
+            .then(|| self.config.module_hover_styles.get(name))
+            .flatten()
+            .and_then(|st| Style::from_name(st, &self.config.theme.roles));
+        s.into_iter()
+            .map(|mut p| {
+                p.module = Some(name.to_string());
+                if let Some(h) = hover
+                    && !p.text.trim().is_empty()
+                {
+                    p.style = h;
+                }
+                p
+            })
+            .collect()
     }
 
     /// A bar message; one an error put there opens the log when clicked:

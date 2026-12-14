@@ -46,6 +46,8 @@ pub enum Style {
     RoleCap(crate::theme::RoleDef),
     /// `bar.separator`, between modules: `colors.separator`, else dim.
     Separator,
+    /// The rule between a bar on the left or right and the panes.
+    Edge,
     /// A group's separator, on its ground: the role's colour, else
     /// `colors.separator`, else dim.
     GroupSep(Option<crate::theme::Color>),

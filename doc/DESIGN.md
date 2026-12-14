@@ -2978,6 +2978,33 @@ Left out: images or pixel icons (a cell is a cell), animation (hover is a
 redraw on a pointer event, not a transition), a selector language over
 panes, and a GUI look shipped as a default.
 
+### The bar on a side (2026-12-14)
+
+`bar.position` is also `left` and `right` (card c525): on a wide screen rows
+are scarce and columns are not. The brief is `doc/briefs/SIDE_BAR.md`.
+
+- **One config.** `left`, `center` and `right` are the top, the middle and the
+  bottom of a column, so a theme moves the bar and `init.lua` does not change.
+- **A line is the unit, not a cell.** A row's formats, separators and caps are
+  made to abut sideways. A column stacks blocks (`src/sidebar.rs`): a text
+  that may share a line, a group, a list of rows, a text that wraps. The
+  theme's workspace formats are a row's and do not apply: a workspace is a
+  mark, a number, a glyph and a name.
+- **The bar is drawn, clicked and hovered from one list**, `App::bar_cells`:
+  pieces with a column and a row, on whichever edge. `App::bar_side` is the
+  edge it is on *now*, which is what everything else asks; `bar.position` is
+  only what the theme wants.
+- **A column falls back to the bottom row** when it would leave the panes
+  under `side_min_panes` columns or has under `side_min_rows` rows. This is in
+  `chrome::plan` with everything else that gives way, so a phone gets the bar
+  it always had.
+- **What gives way is rows**, so the order is its own: blank lines, the
+  title's lines, lines of one's own, modules by priority, the names in lists,
+  the title.
+- **An overlaid bar is never a column.** A nested ranma whose outer is too old
+  to label borders draws its bar over its panes; a column there would hide
+  twenty columns of them, so that one is the bottom row.
+
 ### Powerline bars: grounds, groups and arrows (2026-11-04)
 
 The bar could make pills (each module between `bar.module_left` and

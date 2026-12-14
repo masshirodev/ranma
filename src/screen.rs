@@ -8,6 +8,7 @@
 //! `crate::settings` uses. A port of the handoff's script, function by
 //! function, tested cell for cell against its rendering.
 
+use crate::layout::Rect;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::lineedit::{Edit, LineEdit};
@@ -1368,30 +1369,19 @@ impl Screen {
             || self.alts.iter().any(|(_, a)| a == name)
     }
 
-    /// The area the screen takes on a `w` × `h` screen.
-    pub fn rect(&self, w: u16, h: u16, bar_y: Option<u16>) -> (u16, u16, u16, u16) {
-        let (top, height) = match bar_y {
-            Some(0) => (1, h.saturating_sub(1)),
-            Some(_) => (0, h.saturating_sub(1)),
-            None => (0, h),
-        };
+    /// The area the screen takes of `free`, the terminal's less the bar.
+    pub fn rect(&self, free: Rect) -> (u16, u16, u16, u16) {
         if self.peek {
-            return (0, top + height.saturating_sub(3), w, 3.min(height));
+            let h = 3.min(free.h);
+            return (free.x, free.bottom() - h, free.w, h);
         }
-        let pw = panel_width(w);
-        (w - pw, top, pw, height)
+        let pw = panel_width(free.w);
+        (free.right() - pw, free.y, pw, free.h)
     }
 
-    pub fn draw(
-        &self,
-        w: u16,
-        h: u16,
-        bar_y: Option<u16>,
-        lines: &Lines,
-        style: BorderStyle,
-    ) -> Grid {
+    pub fn draw(&self, w: u16, h: u16, free: Rect, lines: &Lines, style: BorderStyle) -> Grid {
         let mut s = Grid::new(w, h);
-        let (x, y, pw, ph) = self.rect(w, h, bar_y);
+        let (x, y, pw, ph) = self.rect(free);
         if self.peek {
             if let Some(row) = self.selected().cloned() {
                 self.draw_peek(&mut s, x as i32, y as i32, pw as i32, &row, lines, style);
@@ -2806,8 +2796,14 @@ mod tests {
     }
 
     fn check_screen(scr: Screen, w: u16, h: u16, style: BorderStyle, title: &str) {
-        let g = scr.draw(w, h, Some(h - 1), &Lines::of(style, None), style);
-        let (x, y, pw, ph) = scr.rect(w, h, Some(h - 1));
+        let g = scr.draw(
+            w,
+            h,
+            Rect::new(0, 0, w, h - 1),
+            &Lines::of(style, None),
+            style,
+        );
+        let (x, y, pw, ph) = scr.rect(Rect::new(0, 0, w, h - 1));
         compare(&g, &mock(title), x, x + pw, y..y + ph, title);
     }
 
@@ -3647,7 +3643,13 @@ mod tests {
         scr.filter = Filter::Names;
         scr.sel = Some(s("media.ranma"));
         let style = BorderStyle::Rounded;
-        let g = scr.draw(60, 37, Some(36), &Lines::of(style, None), style);
+        let g = scr.draw(
+            60,
+            37,
+            Rect::new(0, 0, 60, 36),
+            &Lines::of(style, None),
+            style,
+        );
         compare(
             &g,
             &hako_mock("2 · Two updates, one failed load · 60 cells"),
@@ -3668,7 +3670,15 @@ mod tests {
     #[test]
     fn hako_rule_footer_and_clear_are_the_handoff_cell_for_cell() {
         let style = BorderStyle::Rounded;
-        let draw = |scr: &Screen| scr.draw(60, 37, Some(36), &Lines::of(style, None), style);
+        let draw = |scr: &Screen| {
+            scr.draw(
+                60,
+                37,
+                Rect::new(0, 0, 60, 36),
+                &Lines::of(style, None),
+                style,
+            )
+        };
 
         let mut run = hako(Vec::new());
         run.rule = Some(vec![
@@ -3821,7 +3831,7 @@ mod tests {
         let g = scr.draw(
             80,
             24,
-            Some(23),
+            Rect::new(0, 0, 80, 23),
             &Lines::of(BorderStyle::Rounded, None),
             BorderStyle::Rounded,
         );

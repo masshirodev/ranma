@@ -341,7 +341,9 @@ impl App {
         // The area above or below the bar; the box sits a third of the way
         // down it.
         let screen = self.screen;
-        let bar = self.bar_rect().filter(|b| b.h > 0);
+        let bar = self
+            .bar_rect()
+            .filter(|b| b.h > 0 && self.bar_column().is_none());
         let (top, avail) = match bar {
             Some(b) if b.y == screen.y => (b.bottom(), screen.h.saturating_sub(b.h)),
             Some(b) => (screen.y, screen.h.saturating_sub(b.h)),

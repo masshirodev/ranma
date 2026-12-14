@@ -11,6 +11,7 @@
 //! side. Keys move a selection and change pending values; what a change does
 //! to ranma (applying it live, saving it) is the app's business.
 
+use crate::layout::Rect;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use toml::Value;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -1472,32 +1473,21 @@ impl Panel {
 
     // ---- drawing ------------------------------------------------------------------
 
-    /// The panel on a `w` × `h` screen: the area it takes (x, y, width,
-    /// height), the bar's row left out (`bar_y`).
-    pub fn rect(&self, w: u16, h: u16, bar_y: Option<u16>) -> (u16, u16, u16, u16) {
-        let (top, height) = match bar_y {
-            Some(0) => (1, h.saturating_sub(1)),
-            Some(_) => (0, h.saturating_sub(1)),
-            None => (0, h),
-        };
+    /// The area the panel takes (x, y, width, height) of `free`, the screen
+    /// less the bar.
+    pub fn rect(&self, free: Rect) -> (u16, u16, u16, u16) {
         if self.peek {
-            return (0, top + height.saturating_sub(3), w, 3.min(height));
+            let h = 3.min(free.h);
+            return (free.x, free.bottom() - h, free.w, h);
         }
-        let pw = panel_width(w);
-        (w - pw, top, pw, height)
+        let pw = panel_width(free.w);
+        (free.right() - pw, free.y, pw, free.h)
     }
 
     /// Draw the panel into a grid the size of the screen.
-    pub fn draw(
-        &self,
-        w: u16,
-        h: u16,
-        bar_y: Option<u16>,
-        lines: &Lines,
-        style: BorderStyle,
-    ) -> Grid {
+    pub fn draw(&self, w: u16, h: u16, free: Rect, lines: &Lines, style: BorderStyle) -> Grid {
         let mut s = Grid::new(w, h);
-        let (x, y, pw, ph) = self.rect(w, h, bar_y);
+        let (x, y, pw, ph) = self.rect(free);
         if self.peek {
             self.draw_peek(&mut s, x as i32, y as i32, pw as i32, lines, style);
         } else {
@@ -2540,13 +2530,13 @@ mod tests {
             "bar.position",
             "looks",
             "Bar position",
-            e(&["top", "bottom", "hidden"]),
+            e(&["top", "bottom", "left", "right", "hidden"]),
             Theme,
             None,
             s("bottom"),
             None,
             None,
-            "top, bottom, or hidden.",
+            "top, bottom, left, right, or hidden.",
         );
         add(
             "bar.separator",
@@ -2789,9 +2779,15 @@ mod tests {
             _ => "rounded",
         };
         let p = panel_for(sc, name);
-        let g = p.draw(w, h, Some(h - 1), &Lines::of(style, None), style);
+        let g = p.draw(
+            w,
+            h,
+            Rect::new(0, 0, w, h - 1),
+            &Lines::of(style, None),
+            style,
+        );
         let want = mock(&format!("{}{suffix}", sc.title));
-        let (x, y, pw, ph) = p.rect(w, h, Some(h - 1));
+        let (x, y, pw, ph) = p.rect(Rect::new(0, 0, w, h - 1));
         for row in y..y + ph {
             let got = g.text(x, x + pw, row);
             let exp: String = want[row as usize]
@@ -2912,7 +2908,7 @@ mod tests {
             let g = p.draw(
                 200,
                 50,
-                Some(49),
+                Rect::new(0, 0, 200, 49),
                 &Lines::of(BorderStyle::Rounded, None),
                 BorderStyle::Rounded,
             );
@@ -3040,11 +3036,11 @@ mod tests {
         let g = p.draw(
             w,
             h,
-            Some(h - 1),
+            Rect::new(0, 0, w, h - 1),
             &Lines::of(BorderStyle::Rounded, None),
             BorderStyle::Rounded,
         );
-        let (x, y, pw, ph) = p.rect(w, h, Some(h - 1));
+        let (x, y, pw, ph) = p.rect(Rect::new(0, 0, w, h - 1));
         (y..y + ph).find_map(|row| {
             (x..x + pw).find_map(|col| {
                 let c = g.get(col, row)?;

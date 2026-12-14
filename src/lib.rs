@@ -51,6 +51,7 @@ pub mod restore;
 pub(crate) mod scratch;
 pub mod screen;
 pub mod settings;
+pub mod sidebar;
 pub mod snapshot;
 pub mod splash;
 pub mod store;

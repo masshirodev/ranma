@@ -432,6 +432,10 @@ From using milestones 17 and 18 at work, over ssh into the workstation
 - [x] A `separator` bar module: a rule only where it is listed, never
   dangling, never doubled with `bar.separator` (c499)
 
+- [x] The bar on the left or right, as a sidebar (c525)
+- [ ] The same as a rail of icons, and a rail that opens under the pointer
+  (c525)
+
 Fixed on the way, in the CHANGELOG: a nested ranma vanishing from the outer
 bar (c448, c453), pill text in its role's colour (c449), `ranma.bar` naming
 a theme key's place (c459), caps with no ground drawn blank (c465).

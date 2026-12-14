@@ -1433,7 +1433,7 @@ longer hears that combination.
 .PP
 The bar is on from the first start, at the bottom: the mode, the session and
 the workspaces on the left, the focused pane's title in the middle, the date on
-the right. Where it sits (\fBbar.position\fR: \fBtop\fR, \fBbottom\fR, \fBhidden\fR), its
+the right. Where it sits (\fBbar.position\fR: \fBtop\fR, \fBbottom\fR, \fBleft\fR, \fBright\fR, \fBhidden\fR), its
 colours and the pill shape around each module belong to the theme (see
 Themes\fR); which modules it shows, to \fBinit.lua\fR. The bar in the
 README's screenshot is \fBdoc/examples/screenshot/\fR, both halves of it: round
@@ -1509,6 +1509,53 @@ the middle row, and the mode, workspace and strip chips are at least five
 columns wide, a column apart, filled top to bottom so a thumb can hit them.
 \fB"normal"\fR (the default) is one row. On a short screen a large bar gives way
 to a normal one (see Toolbars\fR).
+.SS "A bar on the left or right"
+.PP
+With \fBbar.position = "left"\fR (or \fB"right"\fR) in the theme the bar is a column,
+\fBbar.sidebar_width\fR cells wide, and the panes are laid out beside it. Your
+\fBranma.bar\fR needs no change: \fBleft\fR is its top, \fBcenter\fR its middle, \fBright\fR
+its bottom.
+.PP
+.RS 4
+.nf
+ work                   ╭─ zsh ──────
+                        │
+ 1 zsh                  │
+ 2 nvim                 │
+!3 logs                 │
+                        │
+ bar.rs \- NVIM          │
+                        │
+ disk 61%   main +2     │
+ Mon 14 Dec  10:45      ╰────────────
+.fi
+.RE
+.IP \(bu 2
+\fBWorkspaces\fR take a line each: a mark (\fB!\fR urgent, \fB•\fR printed while
+hidden), the number, the program's glyph when the theme has \fB[icons]\fR, and
+the name. The theme's workspace formats are a row's, and are not used here.
+\fBpane_strip\fR takes a line a pane.
+.IP \(bu 2
+\fBOther modules\fR share a line two by two where both fit, in the order
+listed. A group keeps to lines of its own, with \fBbar.group_separator\fR
+between two on one. A \fBseparator\fR is a rule across. \fBmax_width = "30%"\fR is a
+share of the column's line.
+.IP \(bu 2
+\fBThe title and messages\fR wrap at spaces, over \fBbar.side_title_lines\fR lines.
+.IP \(bu 2
+\fBA mode\fR (\fBWM\fR, \fBCOPY\fR) also fills the column against the panes from
+top to bottom.
+.IP \(bu 2
+\fBAs rows run out\fR, in order: the blank lines go, the title comes down to
+one line, modules are cut to share lines, those with a \fBpriority\fR go (lowest
+first), workspaces keep only their numbers, and the title goes.
+.IP \(bu 2
+\fBOn a small terminal\fR (fewer than \fBside_min_panes\fR columns left for the
+panes, or fewer than \fBside_min_rows\fR rows) the bar is a row at the bottom
+until there is room again: a phone always has that one.
+.IP \(bu 2
+\fBsize = "large"\fR is a row's, and applies only there. A toolbar asked
+\fBbeside\fR the bar goes to the bottom, and monocle's strip keeps its own row.
 .SS "Built\-in modules"
 .TP
 \fBmode\fR
@@ -4209,7 +4256,22 @@ cells
 cells, one side's outer gap over its axis's (\fBouter_top = 2\fR with \fBouter_vertical = 1\fR: two above, one below); unset, the side follows \fBouter_vertical\fR or \fBouter_horizontal\fR. A theme, profile or settings.toml that sets an axis takes back the sides set under it (in the theme it inherits) unless it names them too
 .TP
 \fBbar.position\fR
-\fBtop\fR, \fBbottom\fR, \fBhidden\fR
+\fBtop\fR, \fBbottom\fR, \fBleft\fR, \fBright\fR, \fBhidden\fR. On the left or right it is a column (see A bar on the left or right\fR)
+.TP
+\fBbar.sidebar_width\fR
+\fB16\fR\-\fB48\fR, \fB24\fR by default: the columns a bar on the left or right takes
+.TP
+\fBbar.side_min_panes\fR, \fBside_min_rows\fR
+the columns it must leave the panes (\fB20\fR\-\fB400\fR, \fB60\fR by default) and the rows it needs (\fB3\fR\-\fB200\fR, \fB10\fR); short of either, the bar is a row at the bottom
+.TP
+\fBbar.side_title_lines\fR
+\fB1\fR\-\fB5\fR, \fB3\fR by default: the most lines a title or a message takes there
+.TP
+\fBbar.edge\fR
+what stands between it and the panes: \fBauto\fR (the default: nothing beside panes with borders, a rule beside panes with none), \fBrule\fR, \fBnone\fR
+.TP
+\fBcolors.bar_edge\fR
+that rule's colour; unset, \fBseparator\fR's
 .TP
 \fBbar.separator\fR
 text drawn between two modules on the same side; not on either side of a \fBseparator\fR module, which puts its own rule there (see Built\-in modules\fR)

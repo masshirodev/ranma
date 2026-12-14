@@ -982,7 +982,7 @@ longer hears that combination.
 
 The bar is on from the first start, at the bottom: the mode, the session and
 the workspaces on the left, the focused pane's title in the middle, the date on
-the right. Where it sits (`bar.position`: `top`, `bottom`, `hidden`), its
+the right. Where it sits (`bar.position`: `top`, `bottom`, `left`, `right`, `hidden`), its
 colours and the pill shape around each module belong to the theme (see
 [Themes](#themes)); which modules it shows, to `init.lua`. The bar in the
 README's screenshot is `doc/examples/screenshot/`, both halves of it: round
@@ -1054,6 +1054,46 @@ the middle row, and the mode, workspace and strip chips are at least five
 columns wide, a column apart, filled top to bottom so a thumb can hit them.
 `"normal"` (the default) is one row. On a short screen a large bar gives way
 to a normal one (see [Toolbars](#toolbars--ranmatoolbarname-def)).
+
+### A bar on the left or right
+
+With `bar.position = "left"` (or `"right"`) in the theme the bar is a column,
+`bar.sidebar_width` cells wide, and the panes are laid out beside it. Your
+`ranma.bar` needs no change: `left` is its top, `center` its middle, `right`
+its bottom.
+
+```
+ work                   ╭─ zsh ──────
+                        │
+ 1 zsh                  │
+ 2 nvim                 │
+!3 logs                 │
+                        │
+ bar.rs - NVIM          │
+                        │
+ disk 61%   main +2     │
+ Mon 14 Dec  10:45      ╰────────────
+```
+
+- **Workspaces** take a line each: a mark (`!` urgent, `•` printed while
+  hidden), the number, the program's glyph when the theme has `[icons]`, and
+  the name. The theme's workspace formats are a row's, and are not used here.
+  `pane_strip` takes a line a pane.
+- **Other modules** share a line two by two where both fit, in the order
+  listed. A group keeps to lines of its own, with `bar.group_separator`
+  between two on one. A `separator` is a rule across. `max_width = "30%"` is a
+  share of the column's line.
+- **The title and messages** wrap at spaces, over `bar.side_title_lines` lines.
+- **A mode** (` WM `, ` COPY `) also fills the column against the panes from
+  top to bottom.
+- **As rows run out**, in order: the blank lines go, the title comes down to
+  one line, modules are cut to share lines, those with a `priority` go (lowest
+  first), workspaces keep only their numbers, and the title goes.
+- **On a small terminal** (fewer than `side_min_panes` columns left for the
+  panes, or fewer than `side_min_rows` rows) the bar is a row at the bottom
+  until there is room again: a phone always has that one.
+- `size = "large"` is a row's, and applies only there. A toolbar asked
+  `beside` the bar goes to the bottom, and monocle's strip keeps its own row.
 
 ### Built-in modules
 
@@ -3164,7 +3204,12 @@ colours only; a key set to a name shows the name there.
 | `border.indicator` | `none`, or `arrows`: arrows on the focused pane's edges, pointing in (not on the edge its title is on) |
 | `gaps.inner`, `outer_horizontal`, `outer_vertical` | cells |
 | `gaps.outer_top`, `outer_bottom`, `outer_left`, `outer_right` | cells, one side's outer gap over its axis's (`outer_top = 2` with `outer_vertical = 1`: two above, one below); unset, the side follows `outer_vertical` or `outer_horizontal`. A theme, profile or settings.toml that sets an axis takes back the sides set under it (in the theme it inherits) unless it names them too |
-| `bar.position` | `top`, `bottom`, `hidden` |
+| `bar.position` | `top`, `bottom`, `left`, `right`, `hidden`. On the left or right it is a column (see [A bar on the left or right](#a-bar-on-the-left-or-right)) |
+| `bar.sidebar_width` | `16`-`48`, `24` by default: the columns a bar on the left or right takes |
+| `bar.side_min_panes`, `side_min_rows` | the columns it must leave the panes (`20`-`400`, `60` by default) and the rows it needs (`3`-`200`, `10`); short of either, the bar is a row at the bottom |
+| `bar.side_title_lines` | `1`-`5`, `3` by default: the most lines a title or a message takes there |
+| `bar.edge` | what stands between it and the panes: `auto` (the default: nothing beside panes with borders, a rule beside panes with none), `rule`, `none` |
+| `colors.bar_edge` | that rule's colour; unset, `separator`'s |
 | `bar.separator` | text drawn between two modules on the same side; not on either side of a `separator` module, which puts its own rule there (see [Built-in modules](#built-in-modules)) |
 | `bar.workspace_empty_format`, `workspace_urgent_format`, `workspace_activity_format` | a workspace with nothing in it, one that is urgent, one that printed while not shown; each unset, `workspace_format`. The current one's is `workspace_current_format`; then urgent, then activity, then empty. Formats for different states should be the same width, or the row shifts as states change: a cell cannot grow, so "a bigger dot" is another glyph of one cell (`·` `•` `●`; `⬤` is drawn wider than a cell by several fonts). |
 | `colors.ws_hover_fg`, `ws_hover_bg` | a workspace under the pointer, over its state's own format and colours; unset, as it is |

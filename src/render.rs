@@ -1873,9 +1873,10 @@ fn draw_bar(f: &mut Frame, app: &App, area: Rect) {
     let buf = f.buffer_mut();
     buf.set_style(rrect(area), base);
     // A large bar is three rows: the chips fill all of them, the text sits on
-    // the middle one.
-    let mid = area.y + area.h / 2;
-    for (x, piece) in app.bar_pieces(area.w) {
+    // the middle one. A bar down a side has a line to a row.
+    let large = area.h > 1 && app.bar_column().is_none();
+    for (x, y, piece) in app.bar_cells(area) {
+        let mid = area.y + y;
         let filled = matches!(
             piece.style,
             bar::Style::Mode
@@ -1924,7 +1925,7 @@ fn draw_bar(f: &mut Frame, app: &App, area: Rect) {
             }
         }
         let room = area.w.saturating_sub(x);
-        if filled && area.h > 1 {
+        if filled && large {
             let w = (piece.text.width() as u16).min(room);
             buf.set_style(RRect::new(area.x + x, area.y, w, area.h), style);
         }
@@ -1999,16 +2000,24 @@ fn draw_which_key(f: &mut Frame, app: &App) {
     };
     let (w, h) = (p.w.min(screen.width), p.h.min(screen.height));
     // The rows the panes use: the screen less the bar.
-    let (top, bottom) = match app.bar_rect() {
+    let column = app.bar_column();
+    let beside = app.beside_bar();
+    let (top, bottom) = match app.bar_rect().filter(|_| column.is_none()) {
         Some(bar) if bar.y == screen.y => (bar.bottom(), screen.bottom()),
         Some(bar) => (screen.y, bar.y),
         None => (screen.y, screen.bottom()),
     };
-    let right = screen.right().saturating_sub(w);
+    let left = beside.x;
+    let right = beside.right().saturating_sub(w).max(left);
     let low = bottom.saturating_sub(h).max(top);
     use crate::config::HintAt;
     let (x, y) = match app.hint_at() {
         // Standing on the bar from its left end, where the mode chip is.
+        // On a side bar that end is its top: beside it, from the chip's row.
+        HintAt::Bar if let Some(bar) = column => {
+            let x = if bar.x < beside.x { left } else { right };
+            (x, bar.y.min(low))
+        }
         HintAt::Bar => (
             screen.x,
             match app.bar_rect() {
@@ -2017,12 +2026,12 @@ fn draw_which_key(f: &mut Frame, app: &App) {
                 None => screen.bottom().saturating_sub(p.h),
             },
         ),
-        HintAt::TopLeft => (screen.x, top),
+        HintAt::TopLeft => (left, top),
         HintAt::TopRight => (right, top),
-        HintAt::BottomLeft => (screen.x, low),
+        HintAt::BottomLeft => (left, low),
         HintAt::BottomRight => (right, low),
         HintAt::Center => (
-            screen.x + (screen.width - w) / 2,
+            left + beside.w.saturating_sub(w) / 2,
             (top + (bottom.saturating_sub(top).saturating_sub(h)) / 2).max(top),
         ),
     };
@@ -2152,11 +2161,7 @@ fn draw_tooltip(f: &mut Frame, app: &App, frame: &crate::app::Frame) {
         return;
     }
     let screen = f.area();
-    let (top, h): (u16, u16) = match app.bar_rect() {
-        Some(b) if b.y == 0 => (1, screen.height.saturating_sub(1)),
-        Some(_) => (0, screen.height.saturating_sub(1)),
-        None => (0, screen.height),
-    };
+    let free = app.off_bar();
     let b = &app.config.theme.border;
     let lines = Lines::of(b.overlay(), b.six_chars());
     let mut grid = crate::settings::Grid::new(screen.width, screen.height);
@@ -2166,7 +2171,7 @@ fn draw_tooltip(f: &mut Frame, app: &App, frame: &crate::app::Frame) {
         y,
         t.title.as_deref(),
         &t.lines,
-        (0, top as i32, screen.width as i32, h as i32),
+        (free.x as i32, free.y as i32, free.w as i32, free.h as i32),
         &lines,
         b.style,
     );
@@ -2522,6 +2527,7 @@ fn piece_style(c: &Colors, st: &Styles, s: bar::Style) -> Style {
             None => fg(c.ws_active_bg, st.ws_active),
         },
         // A module's edge: its ground's colour on the bar's.
+        bar::Style::Edge => fg(c.bar_edge(), Default::default()),
         bar::Style::Separator => fg(
             c.separator.unwrap_or(c.bar_dim),
             st.separator.unwrap_or(st.dim),

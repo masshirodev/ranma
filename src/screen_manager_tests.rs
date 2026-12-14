@@ -6,6 +6,7 @@
 //! manager is hako now, and the title here is only text.
 
 use super::*;
+use crate::layout::Rect;
 
 const MOCK: &str = include_str!("../doc/handoffs/PLUGIN_MANAGER_MOCK.txt");
 
@@ -31,8 +32,14 @@ fn cut(row: &str, x0: u16, x1: u16) -> String {
 }
 
 fn check(scr: &Screen, w: u16, h: u16, style: BorderStyle, title: &str) {
-    let g = scr.draw(w, h, Some(h - 1), &Lines::of(style, None), style);
-    let (x, y, pw, ph) = scr.rect(w, h, Some(h - 1));
+    let g = scr.draw(
+        w,
+        h,
+        Rect::new(0, 0, w, h - 1),
+        &Lines::of(style, None),
+        style,
+    );
+    let (x, y, pw, ph) = scr.rect(Rect::new(0, 0, w, h - 1));
     let want = mock(title);
     for row in y..y + ph {
         let exp = want

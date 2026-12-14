@@ -169,16 +169,16 @@ impl App {
     pub fn slot_grid(&self) -> Option<Grid> {
         use crate::settings::Lines;
         let (w, h) = (self.screen.w, self.screen.h);
-        let bar_y = self.bar_rect().map(|r| r.y);
+        let free = self.off_bar();
         if let Some(st) = self.settings_panel() {
             let b = &st.theme.border;
             let lines = Lines::of(b.overlay(), b.six_chars());
-            return Some(st.panel.draw(w, h, bar_y, &lines, b.overlay()));
+            return Some(st.panel.draw(w, h, free, &lines, b.overlay()));
         }
         let ps = self.plugin_screen()?;
         let b = &self.config.theme.border;
         let lines = Lines::of(b.overlay(), b.six_chars());
-        Some(ps.screen.draw(w, h, bar_y, &lines, b.overlay()))
+        Some(ps.screen.draw(w, h, free, &lines, b.overlay()))
     }
 
     /// The cells to draw as selected in the slot: (row, first, last column).

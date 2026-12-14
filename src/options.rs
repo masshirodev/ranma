@@ -745,9 +745,9 @@ pub fn builtin() -> Vec<Opt> {
             "bar.position",
             "looks",
             "Bar position",
-            choices(&["top", "bottom", "hidden"]),
+            choices(&["top", "bottom", "left", "right", "hidden"]),
             Theme,
-            "top, bottom, or hidden.",
+            "top, bottom, left, right, or hidden.",
         ),
         opt(
             "bar.separator",
