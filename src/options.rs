@@ -1084,6 +1084,26 @@ impl Layers {
         };
         Some((p.name.clone(), get(table, &o.key)?.clone()))
     }
+
+    /// The theme keys `over` (settings.toml's `[theme]`, with any unsaved
+    /// edits) with those of the profile in use over them, as a load layers
+    /// them. A theme rebuilt without them drops what the profile sets, such
+    /// as its `bar.position`.
+    pub fn with_profile_theme(&self, mut over: Table) -> Table {
+        if let Some(p) = &self.profile {
+            crate::theme::merge_into(&mut over, p.theme.clone());
+        }
+        over
+    }
+
+    /// The theme file to build on: the one the profile in use names, else
+    /// `setting`, the `theme` setting.
+    pub fn theme_base<'a>(&'a self, setting: &'a str) -> &'a str {
+        self.profile
+            .as_ref()
+            .and_then(|p| p.set.get("theme")?.as_str())
+            .unwrap_or(setting)
+    }
 }
 
 impl Layers {

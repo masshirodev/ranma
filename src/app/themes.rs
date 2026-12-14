@@ -17,10 +17,14 @@ pub(super) struct Preview {
 
 impl App {
     /// A theme as the configuration builds it: the named file, with
-    /// `settings.toml`'s `[theme]` over it.
+    /// `settings.toml`'s `[theme]` over it, and the theme keys of the profile
+    /// in use over that.
     fn theme_over(&self, name: &str) -> anyhow::Result<Theme> {
         let dirs = crate::theme::theme_dirs(self.config_dir.as_deref());
-        let overlay = self.config.values.borrow().layers.panel_theme.clone();
+        let overlay = {
+            let v = self.config.values.borrow();
+            v.layers.with_profile_theme(v.layers.panel_theme.clone())
+        };
         Ok(crate::theme::load_over(name, &dirs, Some(&overlay))?.0)
     }
 
@@ -278,6 +282,22 @@ mod tests {
             !_dir.join(crate::config::SETTINGS_FILE).exists(),
             "nothing written"
         );
+    }
+
+    #[test]
+    fn a_theme_shown_or_chosen_keeps_the_theme_keys_of_the_profile_in_use() {
+        use crate::theme::BarPosition;
+        let top = ("themes/top.toml", "[bar]\nposition = \"top\"\n");
+        let src = r#"ranma.profile("main", { theme = { bar = { position = "bottom" } } })"#;
+        let (mut a, _dir) = app_in("profile-keys", &[top], src);
+        a.run_action("profile main".parse().unwrap());
+        a.open_theme_picker();
+        select(&mut a, "top");
+        a.preview_theme();
+        assert_eq!(a.config.theme.name, "top");
+        assert_eq!(a.config.theme.bar.position, BarPosition::Bottom);
+        a.choose_theme("top".into());
+        assert_eq!(a.config.theme.bar.position, BarPosition::Bottom);
     }
 
     #[test]

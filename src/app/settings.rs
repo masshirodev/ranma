@@ -251,9 +251,13 @@ impl App {
             }
         }
         let dirs = crate::theme::theme_dirs(self.config_dir.as_deref());
-        let (new_theme, _) =
-            crate::theme::load_over_unset(&settings.theme, &dirs, Some(&theme), &unset_theme)
-                .map_err(|e| format!("{e:#}"))?;
+        let (new_theme, _) = {
+            let v = self.config.values.borrow();
+            let base = v.layers.theme_base(&settings.theme);
+            let over = v.layers.with_profile_theme(theme);
+            crate::theme::load_over_unset(base, &dirs, Some(&over), &unset_theme)
+                .map_err(|e| format!("{e:#}"))?
+        };
         self.return_bar();
         self.config.settings = settings;
         self.own_colors = None;

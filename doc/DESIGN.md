@@ -2673,6 +2673,15 @@ still writes it, for when the profile is not in use, and a toast says so.
 `choose_theme` does the same on `Enter`. The panel never writes into the
 profile's files: they are the owner's code, and the profile is meant to win.
 
+Every edit, of any option, builds the theme again, and so does each theme
+`choose_theme` shows. Both layer it as a load does (2026-12-14): the theme
+file (in the panel the profile's `theme.base`, if it names one; in the picker
+the theme pointed at), settings.toml's `[theme]` and the unsaved edits, then
+the profile's `theme` keys (`Layers::with_profile_theme`). They used to stop
+before the last, so the first edit of anything moved the owner's bar from the
+profile's bottom to the theme's top. `profile main` could not undo it, since
+naming the profile already in use does nothing (hooks name it on every event).
+
 ### A role the theme lacks is drawn as normal (2026-12-03)
 
 A module's `style` (`"where"`, `"time"`) names a role in the theme's

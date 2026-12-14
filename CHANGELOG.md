@@ -24,6 +24,7 @@ commit log has the detail.
 ### Fixed
 
 - When ranma cannot watch the config directory (inotify out of instances on a busy machine, say), the log says so, naming the directory and the reason, instead of the server running on without ever reloading an edit. The reload action still works. And when the kernel drops file events under load, ranma reloads rather than missing the edit. (c520)
+- Changing any option in the settings panel no longer drops the theme keys of the profile in use until the next reload: a profile with `bar = { position = "bottom" }` over a theme with the bar on top had its bar jump to the top at the first edit, and `:profile` did not bring it back. A theme shown in `choose_theme` keeps them too.
 
 ## [0.7.0] - 2026-12-09
 

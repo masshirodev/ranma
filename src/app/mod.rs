@@ -7807,6 +7807,67 @@ mod tests {
         assert_eq!(e.profile_note(), None);
     }
 
+    /// Any edit in the panel builds the theme again: the profile's theme
+    /// keys, and the file it is built over, are still over it.
+    #[test]
+    fn a_settings_edit_keeps_the_theme_of_the_profile_in_use() {
+        use crate::theme::BarPosition;
+        use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+        let dir = crate::scratch::dir("settings-profile-theme");
+        std::fs::create_dir_all(dir.join("themes")).unwrap();
+        for name in ["high", "other"] {
+            std::fs::write(
+                dir.join(format!("themes/{name}.toml")),
+                "[bar]\nposition = \"top\"\n",
+            )
+            .unwrap();
+        }
+        let cfg = crate::config::load_from(
+            Some(&dir),
+            None,
+            Some(
+                r#"
+                ranma.set { theme = "high", mouse_wheel_lines = 3 }
+                ranma.profile("main", { theme = { bar = { position = "bottom" } } })
+                ranma.profile("based", {
+                  theme = { base = "other", bar = { position = "bottom" } },
+                })
+                "#,
+            ),
+        )
+        .unwrap();
+        let mut a = app(None);
+        a.config = cfg;
+        a.config_dir = Some(dir);
+        a.screen = crate::layout::Rect::new(0, 0, 160, 50);
+        let key = |a: &mut App, c: char| {
+            a.settings_input(Event::Key(KeyEvent::new(
+                KeyCode::Char(c),
+                KeyModifiers::NONE,
+            )));
+        };
+        for (profile, file) in [("main", "high"), ("based", "other")] {
+            a.run_action(format!("profile {profile}").parse().unwrap());
+            assert_eq!(a.config.theme.bar.position, BarPosition::Bottom);
+            // One setting that is not the theme's, and one that is.
+            for (opt, shown) in [("mouse_wheel_lines", 0), ("gaps.inner", 1)] {
+                a.run_action(Action::Settings);
+                a.settings.as_mut().unwrap().panel.sel = opt.into();
+                let before = a.config.theme.clone();
+                key(&mut a, 'l');
+                let st = a.settings.as_ref().unwrap();
+                assert!(st.panel.selected().unwrap().unsaved(), "{opt}");
+                assert_eq!(st.panel.error, None, "{opt}");
+                assert_eq!(a.config.theme.bar.position, BarPosition::Bottom, "{opt}");
+                assert_eq!(a.config.theme.name, file, "{opt}");
+                assert_eq!(a.config.theme != before, shown == 1, "{opt} is shown");
+                a.settings = None;
+                a.config.values.borrow_mut().layers.pending_set.clear();
+                a.config.values.borrow_mut().layers.pending_theme.clear();
+            }
+        }
+    }
+
     #[test]
     fn a_profiles_layout_wins_over_a_workspaces_own_until_it_goes() {
         let mut a = app(Some(
