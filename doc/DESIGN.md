@@ -2981,7 +2981,8 @@ panes, and a GUI look shipped as a default.
 ### The bar on a side (2026-12-14)
 
 `bar.position` is also `left` and `right` (card c525): on a wide screen rows
-are scarce and columns are not. The brief is `doc/briefs/SIDE_BAR.md`.
+are scarce and columns are not. The brief is `doc/briefs/done/SIDE_BAR.md`, the handoff
+`doc/handoffs/done/SIDE_BAR_MOCK.txt`.
 
 - **One config.** `left`, `center` and `right` are the top, the middle and the
   bottom of a column, so a theme moves the bar and `init.lua` does not change.
@@ -3012,11 +3013,21 @@ are scarce and columns are not. The brief is `doc/briefs/SIDE_BAR.md`.
   row, so `sidebar::split` takes its name off, finds its icon, glues `↓` to its
   number and puts a time first. `rail`, `rail_format` and `icon` are for those
   that want more.
+- **Pills are the row's** (`stand`, `between_caps`): a theme is written once. A
+  cap is half a cell across and half a row is a whole one, so a rail's pill is
+  a tab, with quadrants (`▖▌▘`) in the gutter for corners. Its blank rows tell
+  one from the next, so there they go after the modules with a priority.
+- **Brackets on their side are a tree** (`nestbar::tree`), from the same
+  reports. The inner ranma draws no bar, whichever side its own theme has it on.
+- **A lent bar does not move or widen this one** (`nested_bar = "inner"`): its
+  form, widths, edge and glyphs are this terminal's, as its position is, or
+  focus moving into a pane would resize every one of them.
 - **Departures from the handoff.** A digit-a-row clock was drawn and advised
   against; it is not the default, but `rail` may return five rows (the handoff
   had three), because the owner wants one. A rail that opens has no tooltips:
   at 150 ms each would flash before the bar opened at 300. `shift+b` is not in
   the key hint, which is full at 80x24 and is read by people with no side bar.
+  `[bar.rail] pill_edge` is not a key: nobody has asked for other corners.
   The time is not bold, nor split from its date in a sidebar: both are one
   module's text.
 - **What gives way is rows**, so the order is its own: blank lines, the

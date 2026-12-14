@@ -1561,6 +1561,16 @@ hidden), the number, the program's glyph when the theme has \fB[icons]\fR, and
 the name. The theme's workspace formats are a row's, and are not used here.
 \fBpane_strip\fR takes a line a pane.
 .IP \(bu 2
+\fBA ranma inside this one\fR has its workspaces as a tree under the one that
+holds it, where a row has them in brackets, on a rail too. A click on one goes
+there. A rail has room for one level: a ranma deeper in is a count. Beside the
+focus, its label is on the bottom edge of its pane, at the end nearest the bar.
+.IP \(bu 2
+\fBPills and arrows\fR are the theme's, as on a row: each module a pill on its
+line, a group one pill a line, and with \fBbar.join = "arrows"\fR each line a short
+run of them. On a rail a pill is a tab against the screen's edge, its corners
+cut on the side facing the panes, and with arrows they abut.
+.IP \(bu 2
 \fBOther modules\fR share a line two by two where both fit, in the order
 listed. A group keeps to lines of its own, with \fBbar.group_separator\fR
 between two on one. A \fBseparator\fR is a rule across. \fBmax_width = "30%"\fR is a

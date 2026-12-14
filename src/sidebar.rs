@@ -1,5 +1,5 @@
 //! The bar on the left or right: how modules stack in a column (DESIGN.md,
-//! "The bar on a side"; the brief is `doc/briefs/SIDE_BAR.md`).
+//! "The bar on a side"; the brief is `doc/briefs/done/SIDE_BAR.md`).
 //!
 //! Pure: what each module shows comes in as blocks, pieces with their cells
 //! come out, so what gives way as rows run out is one list, tested here.
@@ -7,6 +7,7 @@
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::bar::{self, Piece, Segment, Style};
+use crate::theme::Color;
 
 /// Cells between two modules on one line, at least.
 const APART: usize = 2;
@@ -20,15 +21,25 @@ pub struct Row {
     pub short: Piece,
     /// The line is filled to its end in its last piece's style.
     pub filled: bool,
+    /// Off the focus's path, under a holder: it folds into that one before
+    /// anything loses its name.
+    pub folds: bool,
+}
+
+/// `join = "arrows"`: what a module's line of pills goes on with, and the
+/// ground it is drawn from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Arrow {
+    pub glyph: String,
+    pub ground: Option<Color>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Body {
     /// A module's text: it shares a line with the next when both fit.
-    Text(Segment),
-    /// Modules that keep to lines of their own, the separator between two on
-    /// one line.
-    Group(Vec<Segment>, Option<Piece>),
+    Text(Segment, Option<Arrow>),
+    /// Lines of their own: a group's, [`gather`]ed.
+    Lines(Vec<(Segment, Option<Arrow>)>),
     /// A line each, a blank line around them.
     Rows(Vec<Row>),
     /// Text that wraps at spaces: the title, a message.
@@ -47,8 +58,8 @@ pub struct Block {
 impl Block {
     pub fn is_empty(&self) -> bool {
         match &self.body {
-            Body::Text(s) => bar::width(s) == 0,
-            Body::Group(s, _) => s.iter().all(|s| bar::width(s) == 0),
+            Body::Text(s, _) => bar::width(s) == 0,
+            Body::Lines(l) => l.iter().all(|(s, _)| bar::width(s) == 0),
             Body::Rows(r) => r.is_empty(),
             Body::Wrap(p) => p.text.trim().is_empty(),
             Body::Rule(_) => false,
@@ -145,6 +156,7 @@ pub fn lay_out(mut sections: [Vec<Block>; 3], look: &Look) -> Vec<(u16, u16, Pie
             give.tight = true;
         } else if let Some((i, k)) = lowest(&sections) {
             sections[i].remove(k);
+        } else if fold(&mut sections) {
         } else if !give.short {
             give.short = true;
         } else if !sections[1].is_empty() {
@@ -174,6 +186,19 @@ pub fn lay_out(mut sections: [Vec<Block>; 3], look: &Look) -> Vec<(u16, u16, Pie
     out
 }
 
+/// Fold the lists' rows that fold; false with none left.
+fn fold(sections: &mut [Vec<Block>; 3]) -> bool {
+    let mut any = false;
+    for b in sections.iter_mut().flatten() {
+        if let Body::Rows(r) = &mut b.body {
+            let had = r.len();
+            r.retain(|r| !r.folds);
+            any |= r.len() < had;
+        }
+    }
+    any
+}
+
 /// The block that goes next: the lowest priority, a tie the first.
 fn lowest(sections: &[Vec<Block>; 3]) -> Option<(usize, usize)> {
     sections
@@ -193,10 +218,10 @@ fn lines(blocks: &[Block], look: &Look, give: Give) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
     // A blank line is wanted before the next thing drawn.
     let mut gap = false;
-    let mut texts: Vec<Segment> = Vec::new();
+    let mut texts: Vec<(Segment, Option<Arrow>)> = Vec::new();
     let mut rule: Option<Style> = None;
-    let flush = |texts: &mut Vec<Segment>, out: &mut Vec<Line>| {
-        out.extend(pack(std::mem::take(texts), None, look, give.tight));
+    let flush = |texts: &mut Vec<(Segment, Option<Arrow>)>, out: &mut Vec<Line>| {
+        out.extend(pack(std::mem::take(texts), look, give.tight));
     };
     for b in blocks {
         if let Body::Rule(st) = &b.body {
@@ -212,11 +237,11 @@ fn lines(blocks: &[Block], look: &Look, give: Give) -> Vec<Line> {
                 Piece::new("─".repeat(look.room()), st),
             )]);
         }
-        if let Body::Text(s) = &b.body {
+        if let Body::Text(s, arrow) = &b.body {
             if std::mem::take(&mut gap) && give.gaps && !out.is_empty() {
                 out.push(Vec::new());
             }
-            texts.push(s.clone());
+            texts.push((s.clone(), arrow.clone()));
             continue;
         }
         flush(&mut texts, &mut out);
@@ -228,8 +253,8 @@ fn lines(blocks: &[Block], look: &Look, give: Give) -> Vec<Line> {
             out.push(Vec::new());
         }
         match &b.body {
-            Body::Group(segs, sep) => {
-                out.extend(pack(segs.clone(), sep.as_ref(), look, give.tight));
+            Body::Lines(l) => {
+                out.extend(l.iter().flat_map(|l| pack(vec![l.clone()], look, false)));
             }
             Body::Rows(rows) if give.short => out.extend(short_rows(rows, look)),
             Body::Rows(rows) => out.extend(rows.iter().map(|r| full_row(r, look))),
@@ -238,7 +263,7 @@ fn lines(blocks: &[Block], look: &Look, give: Give) -> Vec<Line> {
                     .into_iter()
                     .map(|text| vec![(look.text_x(), Piece { text, ..p.clone() })]),
             ),
-            Body::Text(_) | Body::Rule(_) => unreachable!("taken above"),
+            Body::Text(..) | Body::Rule(_) => unreachable!("taken above"),
         }
         gap = listed;
     }
@@ -248,46 +273,67 @@ fn lines(blocks: &[Block], look: &Look, give: Give) -> Vec<Line> {
 
 /// Segments two to a line where both fit: the second from the line's half,
 /// so that columns line up, or just after the first when that is longer.
-fn pack(segs: Vec<Segment>, sep: Option<&Piece>, look: &Look, tight: bool) -> Vec<Line> {
+/// Pills joined by arrows abut instead, each arrow in the grounds either side
+/// of it, the last onto the bar's.
+fn pack(segs: Vec<(Segment, Option<Arrow>)>, look: &Look, tight: bool) -> Vec<Line> {
     let room = look.room();
     let half = room / 2;
     let mut out: Vec<Line> = Vec::new();
     // Where the last line's text ends, while it can still take a second.
     let mut open: Option<usize> = None;
-    let place = |line: &mut Line, at: usize, s: Segment| {
+    for (s, arrow) in segs.into_iter().filter(|(s, _)| bar::width(s) > 0) {
+        let tip = arrow.as_ref().map_or(0, |a| a.glyph.width());
+        let most = if tight { half.saturating_sub(1) } else { room };
+        let s = bar::sized(s, None, Some(most.saturating_sub(tip).max(1)));
+        let w = bar::width(&s) + tip;
+        let at = open.map(|end| match &arrow {
+            Some(_) => end,
+            None if half.max(end + APART) + w <= room => half.max(end + APART),
+            None => end + APART,
+        });
+        let at = match (at.filter(|at| at + w <= room), out.last_mut()) {
+            (Some(at), Some(line)) => {
+                // The arrow before it points onto its ground now.
+                if let (Some(a), Some((_, p))) = (&arrow, line.last_mut())
+                    && let Style::Arrow(from, _) = p.style
+                {
+                    p.style = Style::Arrow(from, a.ground);
+                }
+                open = None;
+                at
+            }
+            _ => {
+                out.push(Vec::new());
+                open = Some(w);
+                0
+            }
+        };
+        let Some(line) = out.last_mut() else { continue };
         let mut x = at;
-        for p in s {
+        let tip = arrow.map(|a| Piece::new(a.glyph, Style::Arrow(a.ground, None)));
+        for p in s.into_iter().chain(tip) {
             let w = p.text.width();
             line.push((look.text_x() + x as u16, p));
             x += w;
         }
-    };
-    let apart = sep.map_or(APART, |p| p.text.width().max(1));
+    }
+    out
+}
+
+/// A group's members as lines of `room` cells at most, as many to a line as
+/// fit, `sep` between two on one.
+pub fn gather(segs: Vec<Segment>, sep: Option<&Piece>, room: usize) -> Vec<Segment> {
+    let mut out: Vec<Segment> = Vec::new();
+    let between = sep.map_or(Piece::new(" ", Style::Normal), Piece::clone);
     for s in segs.into_iter().filter(|s| bar::width(s) > 0) {
-        let most = if tight { half.saturating_sub(1) } else { room };
-        let s = bar::sized(s, None, Some(most.max(1)));
-        let w = bar::width(&s);
-        if let (Some(end), Some(line)) = (open, out.last_mut()) {
-            let at = if sep.is_some() {
-                end + apart
-            } else {
-                half.max(end + apart)
-            };
-            let at = if at + w > room { end + apart } else { at };
-            if at + w <= room {
-                if let Some(p) = sep {
-                    line.push((look.text_x() + end as u16, p.clone()));
-                }
-                place(line, at, s);
-                // A group's lines take as many as fit.
-                open = sep.map(|_| at + w);
-                continue;
+        let s = bar::sized(s, None, Some(room.max(1)));
+        match out.last_mut() {
+            Some(l) if bar::width(l) + between.text.width() + bar::width(&s) <= room => {
+                l.push(between.clone());
+                l.extend(s);
             }
+            _ => out.push(s),
         }
-        let mut line = Vec::new();
-        place(&mut line, 0, s);
-        out.push(line);
-        open = Some(w);
     }
     out
 }
@@ -344,8 +390,33 @@ pub enum RailBody {
     Item {
         head: Option<Piece>,
         values: Vec<Piece>,
+        tab: Option<Box<Tab>>,
     },
     Rule(Style),
+}
+
+/// A module on its own ground on a rail: a tab against the screen's edge. A
+/// cap is half a cell across, and half a row is a whole one, so its corners
+/// are cut on the side facing the panes, in the gutter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tab {
+    /// The gutter beside its first row, those between, and the last.
+    pub edge: [Option<Piece>; 3],
+    /// Beside the only row of one that has one.
+    pub only: Option<Piece>,
+    /// It abuts its neighbours: `join = "arrows"`.
+    pub abuts: bool,
+}
+
+impl Tab {
+    fn beside(&self, row: usize, rows: usize) -> Option<&Piece> {
+        match row {
+            _ if rows == 1 => self.only.as_ref(),
+            0 => self.edge[0].as_ref(),
+            r if r + 1 == rows => self.edge[2].as_ref(),
+            _ => self.edge[1].as_ref(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -360,20 +431,30 @@ impl RailBlock {
     fn rows(&self) -> usize {
         match &self.body {
             RailBody::Rows(r) => r.len(),
-            RailBody::Item { head, values } => usize::from(head.is_some()) + values.len(),
+            RailBody::Item { head, values, .. } => usize::from(head.is_some()) + values.len(),
             RailBody::Rule(_) => 1,
         }
     }
     fn is_list(&self) -> bool {
         matches!(self.body, RailBody::Rows(_))
     }
+    fn tab(&self) -> Option<&Tab> {
+        match &self.body {
+            RailBody::Item { tab, .. } => tab.as_deref(),
+            _ => None,
+        }
+    }
 }
 
-/// A blank row stands between two blocks unless both are rows of a list.
+/// A blank row stands between two blocks, unless both are rows of a list or
+/// pills that abut.
+fn airy(a: &RailBlock, b: &RailBlock) -> bool {
+    let abut = |x: &RailBlock| x.tab().is_some_and(|t| t.abuts);
+    !(a.is_list() && b.is_list() || abut(a) && abut(b))
+}
+
 fn airs(s: &[RailBlock]) -> usize {
-    s.windows(2)
-        .filter(|w| !(w[0].is_list() && w[1].is_list()))
-        .count()
+    s.windows(2).filter(|w| airy(&w[0], &w[1])).count()
 }
 
 /// Place a rail's three sections, as [`lay_out`] does a sidebar's. As rows
@@ -381,7 +462,8 @@ fn airs(s: &[RailBlock]) -> usize {
 /// value with no head (the date under the clock), modules' second values by
 /// priority, modules by priority, the others' head and value onto one row,
 /// the spare rows, and then `more` stands for what is left of the last
-/// section, whose last block stays.
+/// section, whose last block stays. Pills need the blank rows to be told
+/// apart: with those, they go after the modules with a priority.
 pub fn lay_out_rail(
     mut sections: [Vec<RailBlock>; 3],
     look: &Look,
@@ -397,6 +479,10 @@ pub fn lay_out_rail(
         tidy_rules(s);
     }
     let mut more_row = false;
+    let mut apart = sections
+        .iter()
+        .flatten()
+        .any(|b| b.tab().is_some_and(|t| !t.abuts));
     let mut air;
     loop {
         // The centre keeps a row for a message's mark.
@@ -409,11 +495,11 @@ pub fn lay_out_rail(
             + sections[2].iter().map(RailBlock::rows).sum::<usize>()
             + usize::from(more_row);
         air = sections.iter().map(|s| airs(s)).sum::<usize>();
-        if used <= rows {
+        if used + if apart { air } else { 0 } <= rows {
             air = air.min(rows - used);
             break;
         }
-        if !give_a_row(&mut sections, &mut more_row, room) {
+        if !give_a_row(&mut sections, &mut more_row, &mut apart, room) {
             air = 0;
             break;
         }
@@ -424,6 +510,7 @@ pub fn lay_out_rail(
                 pieces: vec![centred(more, room)],
                 short: more.clone(),
                 filled: false,
+                folds: false,
             }]),
             priority: None,
             spare: false,
@@ -433,7 +520,7 @@ pub fn lay_out_rail(
     let built = sections.map(|s| {
         let mut out: Vec<Line> = Vec::new();
         for (i, b) in s.iter().enumerate() {
-            if i > 0 && !(s[i - 1].is_list() && b.is_list()) {
+            if i > 0 && airy(&s[i - 1], b) {
                 if skip > 0 {
                     skip -= 1;
                 } else {
@@ -442,11 +529,16 @@ pub fn lay_out_rail(
             }
             match &b.body {
                 RailBody::Rows(r) => out.extend(r.iter().map(|r| full_row(r, look))),
-                RailBody::Item { head, values } => out.extend(
-                    head.iter()
-                        .chain(values)
-                        .map(|p| vec![(look.mark(), centred(p, room))]),
-                ),
+                RailBody::Item { head, values, tab } => {
+                    let n = b.rows();
+                    out.extend(head.iter().chain(values).enumerate().map(|(i, p)| {
+                        let mut line = vec![(look.mark(), centred(p, room))];
+                        if let Some(e) = tab.as_ref().and_then(|t| t.beside(i, n)) {
+                            line.push((look.gutter(), e.clone()));
+                        }
+                        line
+                    }));
+                }
                 RailBody::Rule(st) => {
                     out.push(vec![(look.mark(), Piece::new("─".repeat(room), *st))])
                 }
@@ -484,7 +576,12 @@ fn tidy_rules(s: &mut Vec<RailBlock>) {
 }
 
 /// The next thing to give a rail a row or more back; false with nothing left.
-fn give_a_row(sections: &mut [Vec<RailBlock>; 3], more: &mut bool, room: usize) -> bool {
+fn give_a_row(
+    sections: &mut [Vec<RailBlock>; 3],
+    more: &mut bool,
+    apart: &mut bool,
+    room: usize,
+) -> bool {
     // Lowest first; what has no priority goes last.
     let rank = |p: Option<u8>| p.map_or(u16::MAX, u16::from);
     let find = |sections: &[Vec<RailBlock>; 3], f: &dyn Fn(&RailBlock) -> bool| {
@@ -498,7 +595,7 @@ fn give_a_row(sections: &mut [Vec<RailBlock>; 3], more: &mut bool, room: usize) 
     };
     let second = |headed: bool| {
         move |b: &RailBlock| {
-            matches!(&b.body, RailBody::Item { head, values }
+            matches!(&b.body, RailBody::Item { head, values, .. }
                 if head.is_some() == headed && values.len() > 1)
         }
     };
@@ -514,9 +611,12 @@ fn give_a_row(sections: &mut [Vec<RailBlock>; 3], more: &mut bool, room: usize) 
         tidy_rules(&mut sections[i]);
         return true;
     }
-    let two = |b: &RailBlock| matches!(&b.body, RailBody::Item { head: Some(_), values } if !values.is_empty());
+    if std::mem::take(apart) {
+        return true;
+    }
+    let two = |b: &RailBlock| matches!(&b.body, RailBody::Item { head: Some(_), values, .. } if !values.is_empty());
     if let Some((i, k)) = find(sections, &two) {
-        if let RailBody::Item { head, values } = &mut sections[i][k].body
+        if let RailBody::Item { head, values, .. } = &mut sections[i][k].body
             && let Some(h) = head.take()
         {
             let h = clip(
@@ -531,6 +631,17 @@ fn give_a_row(sections: &mut [Vec<RailBlock>; 3], more: &mut bool, room: usize) 
             let v = &mut values[0];
             v.text = format!("{h}{}", shorten(&v.text, room.saturating_sub(h.width())));
         }
+        return true;
+    }
+    let mut folded = false;
+    for b in sections.iter_mut().flatten() {
+        if let RailBody::Rows(r) = &mut b.body {
+            let had = r.len();
+            r.retain(|r| !r.folds);
+            folded |= r.len() < had;
+        }
+    }
+    if folded {
         return true;
     }
     if let Some((i, k)) = find(sections, &|b| b.spare) {
@@ -730,7 +841,7 @@ mod tests {
 
     fn text(s: &str) -> Block {
         Block {
-            body: Body::Text(vec![Piece::new(s, Style::Normal)]),
+            body: Body::Text(vec![Piece::new(s, Style::Normal)], None),
             priority: None,
         }
     }
@@ -754,6 +865,7 @@ mod tests {
                 pieces: vec![Piece::new(format!(" {} {n}", i + 1), Style::WsOccupied)],
                 short: Piece::new(format!(" {} ", i + 1), Style::WsOccupied),
                 filled: i == 0,
+                folds: false,
             })
             .collect();
         Block {
@@ -896,13 +1008,13 @@ mod tests {
 
     #[test]
     fn a_group_keeps_to_its_lines_with_its_separator() {
+        let members = ["cpu 12%", "mem 9G", "swap 100%"]
+            .map(|s| vec![Piece::new(s, Style::Normal)])
+            .to_vec();
+        let sep = Piece::new(" | ", Style::Dim);
+        let lines = gather(members, Some(&sep), 22);
         let group = Block {
-            body: Body::Group(
-                ["cpu 12%", "mem 9G", "swap 100%"]
-                    .map(|s| vec![Piece::new(s, Style::Normal)])
-                    .to_vec(),
-                Some(Piece::new(" | ", Style::Dim)),
-            ),
+            body: Body::Lines(lines.into_iter().map(|l| (l, None)).collect()),
             priority: None,
         };
         let g = drawn(
@@ -910,6 +1022,48 @@ mod tests {
             &look(6),
         );
         assert_eq!(&g[..4], [" x", " cpu 12% | mem 9G", " swap 100%", " y"]);
+    }
+
+    /// Each line a short powerline bar: an arrow between two in their
+    /// grounds, the last onto the bar's.
+    #[test]
+    fn pills_joined_by_arrows_abut_on_their_line() {
+        let pill = |s: &str, n: u8| Block {
+            body: Body::Text(
+                vec![Piece::new(format!(" {s} "), Style::Normal)],
+                Some(Arrow {
+                    glyph: ">".into(),
+                    ground: Some(Color::Indexed(n)),
+                }),
+            ),
+            priority: None,
+        };
+        let s = || {
+            [
+                vec![pill("disk", 1), pill("main", 2), pill("cpu 12%", 3)],
+                vec![],
+                vec![],
+            ]
+        };
+        let g = drawn(s(), &look(6));
+        assert_eq!(&g[..2], ["  disk > main >", "  cpu 12% >"]);
+        let (a, b) = (Some(Color::Indexed(1)), Some(Color::Indexed(2)));
+        let arrows: Vec<Style> = lay_out(s(), &look(6))
+            .into_iter()
+            .filter(|(_, y, p)| *y == 0 && p.text == ">")
+            .map(|(_, _, p)| p.style)
+            .collect();
+        assert_eq!(arrows, [Style::Arrow(a, b), Style::Arrow(b, None)]);
+    }
+
+    #[test]
+    fn rows_off_the_path_fold_before_names_go() {
+        let mut list = rows(&["zsh", "pc", "far"]);
+        if let Body::Rows(r) = &mut list.body {
+            r[2].folds = true;
+        }
+        let g = drawn([vec![list], vec![], vec![text("a b"), text("c")]], &look(3));
+        assert_eq!(g, [" 1 zsh", " 2 pc", " a b        c"]);
     }
 
     #[test]
@@ -935,6 +1089,7 @@ mod tests {
                     .iter()
                     .map(|v| Piece::new(*v, Style::Normal))
                     .collect(),
+                tab: None,
             },
             priority,
             spare: false,
@@ -1026,6 +1181,61 @@ mod tests {
         assert!(!has(&g, "work") && has(&g, "!3"), "{g:?}");
         assert_eq!(&g[5..], ["10:45", "  ⋯"], "{g:?}");
         assert!(rail(0).is_empty());
+    }
+
+    fn tabbed(abuts: bool, rows: u16) -> Vec<String> {
+        let p = |s: &str| Some(Piece::new(s, Style::Cap));
+        let tab = |mut b: RailBlock| {
+            if let RailBody::Item { tab, .. } = &mut b.body {
+                *tab = Some(Box::new(Tab {
+                    edge: [p("a"), p("b"), p("c")],
+                    only: p(")"),
+                    abuts,
+                }));
+            }
+            b
+        };
+        let look = Look {
+            width: 6,
+            ..look(rows)
+        };
+        let s = [
+            vec![],
+            vec![],
+            vec![
+                tab(item("net", &["1M", "2M"], None)),
+                tab(item("git", &["main"], Some(3))),
+                tab(item("", &["10:45"], None)),
+            ],
+        ];
+        let mut grid = vec![vec![' '; 6]; rows as usize];
+        for (x, y, p) in lay_out_rail(s, &look, &Piece::new("⋯", Style::Dim)) {
+            for (i, c) in p.text.chars().enumerate() {
+                grid[y as usize][x as usize + i] = c;
+            }
+        }
+        grid.iter().map(|r| r.iter().collect()).collect()
+    }
+
+    /// A pill on a rail is a tab, its edge in the gutter; its blank rows
+    /// outlast modules with a priority. Joined by arrows they abut.
+    #[test]
+    fn a_rails_pills_are_tabs() {
+        assert_eq!(
+            tabbed(false, 9),
+            [
+                "      ", " net a", " 1M  b", " 2M  c", "      ", " git a", "main c", "      ",
+                "10:45)"
+            ]
+        );
+        assert_eq!(
+            tabbed(false, 5)[1..],
+            [" net a", " 1M  c", "      ", "10:45)"]
+        );
+        assert_eq!(
+            tabbed(true, 7)[1..],
+            [" net a", " 1M  b", " 2M  c", " git a", "main c", "10:45)"]
+        );
     }
 
     #[test]

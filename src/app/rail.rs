@@ -6,8 +6,8 @@ use super::*;
 use crate::chrome::Side;
 use crate::config::{RailForm, RailFormat, TitleEntry};
 use crate::screen::{Role, TipLine, key_line};
-use crate::sidebar::{Look, RailBlock, RailBody, Row, lay_out_rail, split};
-use crate::theme::{Glyphs, SideForm, TitlePosition};
+use crate::sidebar::{Look, RailBlock, RailBody, Row, Tab, lay_out_rail, split};
+use crate::theme::{Glyphs, Join, RoleDef, Side as Part, SideForm, TitlePosition};
 
 /// The rows a module lays out itself, at most: enough for a time read
 /// downwards, its colon included.
@@ -517,34 +517,42 @@ impl App {
         };
         let message = !bar.all().any(|n| n == "message") && self.bar_message().is_some();
         let middle = if message {
-            self.rail_module("message", &look).into_iter().collect()
+            self.rail_module("message", None, Part::Center, &look)
+                .into_iter()
+                .collect()
         } else {
-            self.rail_blocks(&bar.center, &look)
+            self.rail_blocks(&bar.center, Part::Center, &look)
         };
         lay_out_rail(
             [
-                self.rail_blocks(&bar.left, &look),
+                self.rail_blocks(&bar.left, Part::Left, &look),
                 middle,
-                self.rail_blocks(&bar.right, &look),
+                self.rail_blocks(&bar.right, Part::Right, &look),
             ],
             &look,
             &Piece::new("⋯", Style::Dim).on_click(Click::OpenBar),
         )
     }
 
-    fn rail_blocks(&self, entries: &[TitleEntry], look: &Look) -> Vec<RailBlock> {
+    fn rail_blocks(&self, entries: &[TitleEntry], part: Part, look: &Look) -> Vec<RailBlock> {
         let own = |n: &String| self.config.module_fits.get(n).and_then(|f| f.priority);
         let mut out = Vec::new();
         for e in entries {
-            let (names, group): (&[String], Option<u8>) = match e {
-                TitleEntry::Piece(n) => (std::slice::from_ref(n), None),
+            let (names, group, role): (&[String], Option<u8>, Option<RoleDef>) = match e {
+                TitleEntry::Piece(n) => (std::slice::from_ref(n), None, None),
                 // Two rows a module: a group gives way one at a time here.
                 TitleEntry::Group {
-                    pieces, priority, ..
-                } => (pieces, *priority),
+                    pieces,
+                    priority,
+                    style,
+                } => (
+                    pieces,
+                    *priority,
+                    style.as_deref().and_then(|s| self.role_named(s)),
+                ),
             };
             for n in names {
-                if let Some(mut b) = self.rail_module(n, look) {
+                if let Some(mut b) = self.rail_module(n, role, part, look) {
                     b.priority = own(n)
                         .or(group)
                         .filter(|_| !matches!(n.as_str(), bar::RULE | "workspaces" | "mode"));
@@ -555,7 +563,13 @@ impl App {
         out
     }
 
-    fn rail_module(&self, name: &str, look: &Look) -> Option<RailBlock> {
+    fn rail_module(
+        &self,
+        name: &str,
+        role: Option<RoleDef>,
+        part: Part,
+        look: &Look,
+    ) -> Option<RailBlock> {
         let room = look.width.saturating_sub(1) as usize;
         let block = |body| {
             Some(RailBlock {
@@ -568,6 +582,7 @@ impl App {
             short: p.clone(),
             pieces: vec![p],
             filled,
+            folds: false,
         };
         let rail = self.config.module_rails.get(name);
         let form = rail.and_then(|r| r.form.clone());
@@ -612,6 +627,7 @@ impl App {
                 return block(RailBody::Item {
                     head: None,
                     values: vec![p],
+                    tab: None,
                 });
             }
             "message" => {
@@ -632,6 +648,7 @@ impl App {
                         module: Some(name.into()),
                         ..msg
                     }],
+                    tab: None,
                 });
             }
             // On the focused pane's border already.
@@ -640,13 +657,19 @@ impl App {
         }
         let text = piece_text(&seg);
         let first = seg.into_iter().find(|p| !p.text.trim().is_empty())?;
-        let role = self.module_role(name);
+        let role = role.or_else(|| self.module_role(name));
+        let on = role.and_then(|r| r.bg);
+        let colors = &self.config.theme.colors;
         let like = |text: String, style: Style| Piece {
             text,
             style: match (role, style) {
                 (Some(r), Style::Normal) => Style::Role(r),
+                // A head is dim, unless its ground has a text colour.
+                (Some(r), Style::Dim) if on.is_some() && r.fg.is_some() => Style::Role(r),
                 _ => style,
             },
+            boxed: on.or(colors.module_bg).is_some(),
+            ground: on,
             ..first.clone()
         };
         let (found, texts) = split(name, &text, room);
@@ -681,7 +704,51 @@ impl App {
             Some(RailForm::Icon) => Vec::new(),
             _ => values,
         };
-        block(RailBody::Item { head, values })
+        block(RailBody::Item {
+            head,
+            values,
+            tab: self.rail_tab(role, part, look).map(Box::new),
+        })
+    }
+
+    /// The tab a module with a ground is, in the shape of its side's pills.
+    fn rail_tab(&self, role: Option<RoleDef>, part: Part, look: &Look) -> Option<Tab> {
+        let shape = self.config.theme.bar.shape(part);
+        let role = role.filter(|r| r.bg.is_some());
+        let ground = role
+            .and_then(|r| r.bg)
+            .or(self.config.theme.colors.module_bg)?;
+        if shape.join == Join::Arrows {
+            let glyph = if look.right { "\u{e0b2}" } else { "\u{e0b0}" };
+            let p = Some(Piece::new(glyph, Style::Arrow(Some(ground), None)));
+            return Some(Tab {
+                edge: [p.clone(), p.clone(), p.clone()],
+                only: p,
+                abuts: true,
+            });
+        }
+        let own = role.filter(|r| r.left.is_some() || r.right.is_some());
+        let (left, right) = match own {
+            Some(r) => (
+                r.left.map(String::from).unwrap_or_default(),
+                r.right.map(String::from).unwrap_or_default(),
+            ),
+            None => (shape.module_left, shape.module_right),
+        };
+        let style = role.map_or(Style::Cap, Style::RoleCap);
+        let cap = |s: &str| Some(Piece::new(s, style));
+        let round = if look.right { &left } else { &right };
+        // Square pills, with no caps, have no corners to cut either.
+        let edge = match (round.is_empty(), look.right) {
+            (true, _) => [None, None, None],
+            (false, false) => [cap("▖"), cap("▌"), cap("▘")],
+            (false, true) => [cap("▗"), cap("▐"), cap("▝")],
+        };
+        Some(Tab {
+            edge,
+            only: cap(round).filter(|_| !round.is_empty()),
+            abuts: false,
+        })
     }
 
     /// A module's icon: the theme's for it, its own, or a built-in's.

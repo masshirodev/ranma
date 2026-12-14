@@ -5,8 +5,8 @@
 use super::*;
 use crate::chrome::Side;
 use crate::config::TitleEntry;
-use crate::sidebar::{Block, Body, Look, Row, lay_out};
-use crate::theme::{BarEdge, BorderStyle, Edge};
+use crate::sidebar::{Arrow, Block, Body, Look, Row, gather, lay_out};
+use crate::theme::{BarEdge, BorderStyle, Edge, Join, RoleDef, Side as Part, SideShape};
 
 impl App {
     /// The edge the bar is on now: the bottom for a side bar the screen has
@@ -100,7 +100,7 @@ impl App {
                 body: Body::Wrap(self.message_piece(m)),
                 priority: None,
             }],
-            None => self.side_blocks(&bar.center, &look),
+            None => self.side_blocks(&bar.center, Part::Center, &look),
         };
         let open = self.bar_is_open();
         let mut out = if self.chrome().rail && !open {
@@ -108,9 +108,9 @@ impl App {
         } else {
             lay_out(
                 [
-                    self.side_blocks(&bar.left, &look),
+                    self.side_blocks(&bar.left, Part::Left, &look),
                     middle,
-                    self.side_blocks(&bar.right, &look),
+                    self.side_blocks(&bar.right, Part::Right, &look),
                 ],
                 &look,
             )
@@ -145,13 +145,14 @@ impl App {
         }
     }
 
-    fn side_blocks(&self, entries: &[TitleEntry], look: &Look) -> Vec<Block> {
+    fn side_blocks(&self, entries: &[TitleEntry], part: Part, look: &Look) -> Vec<Block> {
+        let shape = self.config.theme.bar.shape(part);
         let priority = |n: &str| self.config.module_fits.get(n).and_then(|f| f.priority);
         entries
             .iter()
             .map(|e| match e {
                 TitleEntry::Piece(n) => Block {
-                    body: self.side_module(n, look),
+                    body: self.side_module(n, &shape, look),
                     // A rule goes with its neighbours, never on its own.
                     priority: priority(n).filter(|_| n != bar::RULE),
                 },
@@ -162,19 +163,26 @@ impl App {
                 } => {
                     let role = style.as_deref().and_then(|s| self.role_named(s));
                     let sep = &self.config.theme.bar.group_separator;
+                    let sep = (!sep.is_empty()).then(|| {
+                        let own = role.and_then(|r| r.separator);
+                        Piece::new(sep.clone(), Style::GroupSep(own))
+                    });
+                    let members = pieces
+                        .iter()
+                        .filter(|n| *n != bar::RULE)
+                        .map(|n| self.side_segment(n, role, look))
+                        .collect();
+                    // One pill a line, its caps and padding off the room.
+                    let blank = vec![Piece::new("x", Style::Normal)];
+                    let (pill, arrow) = self.side_pill(blank, role, &shape);
+                    let caps = bar::width(&pill) - 1 + usize::from(arrow.is_some());
+                    let room = look.room().saturating_sub(caps);
                     Block {
-                        body: Body::Group(
-                            pieces
-                                .iter()
-                                .filter(|n| *n != bar::RULE)
-                                .map(|n| self.side_segment(n, role, look))
+                        body: Body::Lines(
+                            gather(members, sep.as_ref(), room)
+                                .into_iter()
+                                .map(|l| self.side_pill(l, role, &shape))
                                 .collect(),
-                            (!sep.is_empty()).then(|| {
-                                Piece::new(
-                                    sep.clone(),
-                                    Style::GroupSep(role.and_then(|r| r.separator)),
-                                )
-                            }),
                         ),
                         priority: *priority,
                     }
@@ -183,7 +191,7 @@ impl App {
             .collect()
     }
 
-    fn side_module(&self, name: &str, look: &Look) -> Body {
+    fn side_module(&self, name: &str, shape: &SideShape, look: &Look) -> Body {
         match name {
             bar::RULE => Body::Rule(Style::Separator),
             "workspaces" => Body::Rows(self.side_workspaces(false)),
@@ -192,21 +200,48 @@ impl App {
                 let mut s = self.named_segment(name, self.segment(name));
                 match (s.pop(), s.is_empty()) {
                     (Some(p), true) => Body::Wrap(p),
-                    _ => Body::Text(Vec::new()),
+                    _ => Body::Text(Vec::new(), None),
                 }
             }
-            _ => Body::Text(self.side_segment(name, self.module_role(name), look)),
+            _ => {
+                let role = self.module_role(name);
+                let s = self.side_segment(name, role, look);
+                let s = bar::rounded(s, &shape.chip_left, &shape.chip_right);
+                let (s, arrow) = self.side_pill(s, role, shape);
+                Body::Text(s, arrow)
+            }
         }
+    }
+
+    /// A module's text as a pill, as the row draws one, and the arrow that
+    /// follows it where the theme's pills abut.
+    fn side_pill(
+        &self,
+        s: Segment,
+        role: Option<RoleDef>,
+        shape: &SideShape,
+    ) -> (Segment, Option<Arrow>) {
+        if bar::width(&s) == 0 {
+            return (Vec::new(), None);
+        }
+        let mut s = stand(s, role, shape, false);
+        let ground = self.ground_of(&s);
+        // With no ground there is nothing for an arrow to be drawn in.
+        let arrow = (shape.join == Join::Arrows && ground.is_some()).then(|| Arrow {
+            glyph: "\u{e0b0}".into(),
+            ground,
+        });
+        if arrow.is_some() {
+            for p in s.iter_mut().filter(|p| p.boxed && p.text.trim().is_empty()) {
+                p.ground = ground;
+            }
+        }
+        (s, arrow)
     }
 
     /// A module's text as the row has it: held to its widths (a share is of
     /// the line here), in its role's colours, hover and all.
-    fn side_segment(
-        &self,
-        name: &str,
-        role: Option<crate::theme::RoleDef>,
-        look: &Look,
-    ) -> Segment {
+    fn side_segment(&self, name: &str, role: Option<RoleDef>, look: &Look) -> Segment {
         let mut s = self.named_segment(name, self.fitted_segment(name, look.room() as u16));
         // Its icon goes before its text, on a sidebar as on a rail.
         if bar::width(&s) > 0
@@ -218,7 +253,11 @@ impl App {
                 0,
                 Piece {
                     text: format!("{icon} "),
-                    style: Style::Dim,
+                    // Dim, unless its ground has a text colour of its own.
+                    style: match role {
+                        Some(r) if r.bg.is_some() && r.fg.is_some() => Style::Normal,
+                        _ => Style::Dim,
+                    },
                     ..first
                 },
             );
@@ -230,11 +269,6 @@ impl App {
         {
             p.text = p.text.trim_start().to_string();
         }
-        if let Some(r) = role {
-            for p in s.iter_mut().filter(|p| p.style == Style::Normal) {
-                p.style = Style::Role(r);
-            }
-        }
         s
     }
 
@@ -242,10 +276,18 @@ impl App {
     /// a `rail` all of that but the name.
     pub(super) fn side_workspaces(&self, rail: bool) -> Vec<Row> {
         let icons = !self.config.theme.icons.is_empty();
+        let nested = self.config.workspaces_nested;
+        let all = nested == crate::config::NestedWorkspaces::All;
+        let opens =
+            |on_path: bool| nested != crate::config::NestedWorkspaces::Off && (on_path || all);
+        let session = |r: &crate::nestbar::Report, name: Option<String>| match r.sessions {
+            0 | 1 => name,
+            _ => Some(format!("{}:{}", name.unwrap_or_default(), r.session)),
+        };
         let mut rows: Vec<Row> = self
             .workspace_list()
             .into_iter()
-            .map(|(n, current, occupied, urgent, activity, name)| {
+            .flat_map(|(n, current, occupied, urgent, activity, name)| {
                 let current = current && !self.scratch_shown;
                 let (style, mark) = match () {
                     _ if current => (Style::WsActive, ' '),
@@ -264,13 +306,25 @@ impl App {
                     .theme
                     .icon(program.map(String::as_str))
                     .filter(|_| occupied || current);
-                self.side_workspace(
+                let inner = self
+                    .workspaces
+                    .get(&n)
+                    .and_then(|w| w.focused)
+                    .and_then(|f| self.report_of(f))
+                    .filter(|_| opens(current));
+                let name = match inner {
+                    Some(r) => session(r, name),
+                    None => name,
+                };
+                let holder = self.side_workspace(
                     (n, mark, n.to_string()),
                     icons.then_some(icon),
                     name.filter(|_| !rail),
-                    (self.holder_in_use(n), rail),
+                    (self.holder_in_use(n).filter(|_| inner.is_none()), rail),
                     style,
-                )
+                );
+                std::iter::once(holder)
+                    .chain(inner.map_or(Vec::new(), |r| self.side_tree(r, n, current, rail)))
             })
             .collect();
         let (has, shown) = self.scratch_state();
@@ -280,15 +334,93 @@ impl App {
             } else {
                 Style::WsOccupied
             };
+            let inner = self
+                .scratch
+                .focused
+                .and_then(|f| self.report_of(f))
+                .filter(|_| opens(shown));
+            let name = Some("scratchpad".to_string());
+            let name = match inner {
+                Some(r) => session(r, name),
+                None => name,
+            };
             rows.push(self.side_workspace(
                 (SCRATCHPAD, ' ', "S".into()),
                 icons.then_some(None),
-                (!rail).then(|| "scratchpad".into()),
-                (self.scratch_in_use(), rail),
+                name.filter(|_| !rail),
+                (self.scratch_in_use().filter(|_| inner.is_none()), rail),
                 style,
             ));
+            if let Some(r) = inner {
+                rows.extend(self.side_tree(r, SCRATCHPAD, shown, rail));
+            }
         }
         rows
+    }
+
+    /// The workspaces of the ranma in workspace `n`, as a tree under it. A
+    /// rail has room to indent once: a ranma deeper in is its holder's count.
+    fn side_tree(&self, r: &crate::nestbar::Report, n: u8, on_path: bool, rail: bool) -> Vec<Row> {
+        let theme = &self.config.theme;
+        let all = self.config.workspaces_nested == crate::config::NestedWorkspaces::All;
+        let deepest = if rail { 1 } else { usize::MAX };
+        let tree = crate::nestbar::tree(r, &[n], on_path, all, deepest);
+        let many = tree.len();
+        tree.into_iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let piece = |text: String, style: Style| Piece {
+                    click: t.click,
+                    module: Some("workspaces".into()),
+                    ..Piece::new(text, style)
+                };
+                let icon =
+                    (!theme.icons.is_empty()).then(|| theme.icon(t.name.as_deref()).unwrap_or(" "));
+                let turn = if t.last { "╰" } else { "├" };
+                let mut pieces = if rail {
+                    // The line gives way to the mark: there is one column.
+                    let first = match t.mark {
+                        ' ' => piece(turn.into(), Style::Separator),
+                        m => piece(m.into(), t.style),
+                    };
+                    let icon = icon.map_or(String::new(), |i| format!(" {i}"));
+                    vec![first, piece(format!("{}{icon}", t.label), t.style)]
+                } else {
+                    let trunk: String = t
+                        .trunk
+                        .iter()
+                        .map(|on| if *on { "│ " } else { "  " })
+                        .collect();
+                    let icon = icon.map_or(String::new(), |i| {
+                        use unicode_width::UnicodeWidthStr;
+                        format!(" {i}{}", " ".repeat(2usize.saturating_sub(i.width())))
+                    });
+                    let name = t.name.clone().unwrap_or_default();
+                    let gap = if icon.is_empty() { " " } else { "" };
+                    let text = format!("{}{icon}{gap}{name}", t.label);
+                    vec![
+                        piece(t.mark.into(), t.style),
+                        piece(format!("{trunk}{turn} "), Style::Separator),
+                        piece(text.trim_end().to_string(), t.style),
+                    ]
+                };
+                if let Some(k) = t.count {
+                    let text = if rail { raised(k) } else { format!(" [{k}]") };
+                    pieces.push(piece(text, Style::Dim));
+                }
+                // With no line to themselves, in the row's brackets.
+                let (l, e) = (
+                    if i == 0 { "[" } else { "" },
+                    if i + 1 == many { "] " } else { " " },
+                );
+                Row {
+                    pieces,
+                    short: piece(format!("{l}{}{e}", t.label), t.style),
+                    filled: false,
+                    folds: !on_path,
+                }
+            })
+            .collect()
     }
 
     /// `icon` is `None` with no icons in the theme at all, so that names
@@ -337,6 +469,7 @@ impl App {
             pieces,
             short: piece(format!("{mark}{label} "), style),
             filled,
+            folds: false,
         }
     }
 
@@ -348,6 +481,7 @@ impl App {
             .map(|p| Row {
                 short: p.clone(),
                 filled: p.style == Style::TabActive,
+                folds: false,
                 pieces: vec![p],
             })
             .collect()
@@ -378,6 +512,13 @@ mod tests {
 
     /// A 120x35 app with the bar on `side` and `more` config.
     fn side_app(side: BarPosition, more: &str) -> App {
+        let (a, events) = side_app_with(side, more);
+        // The receiver goes with the test's panes, which live as long.
+        std::mem::forget(events);
+        a
+    }
+
+    fn side_app_with(side: BarPosition, more: &str) -> (App, std::sync::mpsc::Receiver<AppEvent>) {
         let src = format!(
             r#"
             ranma.bar {{
@@ -392,15 +533,13 @@ mod tests {
             "#
         );
         let (mut a, events) = app(Some(&src));
-        // The receiver goes with the test's panes, which live as long.
-        std::mem::forget(events);
         a.config.theme.bar.position = side;
         a.config.theme.bar.side_form = crate::theme::SideForm::Sidebar;
         size(&mut a, 120, 35);
         for m in ["one", "two", "clock"] {
             a.run_module(m);
         }
-        a
+        (a, events)
     }
 
     fn size(a: &mut App, w: u16, h: u16) {
@@ -593,5 +732,208 @@ mod tests {
         );
         assert!(g[33].starts_with(" ────"), "{}", g[33]);
         assert!(g[34].starts_with(" 2 "), "{}", g[34]);
+    }
+
+    /// A sidebar whose workspace 4 holds a ranma (`vps`), focus in it.
+    fn nested(form: crate::theme::SideForm, more: &str) -> (App, PaneId) {
+        let (mut a, events) = side_app_with(BarPosition::Left, more);
+        a.config.theme.bar.side_form = form;
+        a.run_action("workspace 4".parse().unwrap());
+        // Its title says a ranma runs there.
+        let say = format!(
+            "printf '\\033]2;{}inner\\007'; sleep 60",
+            crate::pane::NESTED_MARKER
+        );
+        let id = open(&mut a, &say);
+        let end = Instant::now() + Duration::from_secs(5);
+        while !a.panes[&id].hosts_ranma() && Instant::now() < end {
+            if let Ok(e) = events.recv_timeout(Duration::from_millis(50)) {
+                a.handle(e);
+            }
+        }
+        std::mem::forget(events);
+        a.programs.insert(id, "vps".into());
+        let r = crate::nestbar::Report::parse(&format!(
+            r#"{{"v":{},"session":"main","sessions":2,"current":1,"scratch":true,"ws":[
+                {{"n":1,"name":"nvim","occ":true}},
+                {{"n":2,"name":"logs","occ":true,"urgent":true}}]}}"#,
+            crate::nestbar::PROTOCOL
+        ))
+        .unwrap();
+        a.reports.insert(id, r);
+        (a, id)
+    }
+
+    fn left(a: &App, w: usize) -> Vec<String> {
+        drawn(a)
+            .iter()
+            .map(|l| l.chars().take(w).collect::<String>().trim_end().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_ranma_inside_hangs_under_its_holder() {
+        let (a, _) = nested(crate::theme::SideForm::Sidebar, "");
+        let g = left(&a, 23);
+        assert_eq!(
+            &g[..6],
+            [" ⧉", "", " 4 vps:main", " ├ 1 nvim", "!├ 2 logs", " ╰ S"],
+            "{g:?}"
+        );
+        // A click on one goes into that ranma.
+        let p = a.bar_piece_at(5, 4).unwrap();
+        assert!(
+            matches!(p.click, Some(Click::Nested { holder: 4, depth: 1, path }) if path[0] == 2)
+        );
+        // A rail: the mark in the line's place, no names.
+        let (a, _) = nested(crate::theme::SideForm::Rail, "");
+        assert_eq!(&left(&a, 5)[1..5], [" 4", "├1", "!2", "╰S"]);
+        // Elsewhere, the holder says how many; off, nothing.
+        let (mut a, _) = nested(crate::theme::SideForm::Sidebar, "");
+        a.run_action("workspace 1".parse().unwrap());
+        let g = left(&a, 23);
+        assert!(g[1].ends_with("[2]") && g[2].is_empty(), "{g:?}");
+        let off = r#"ranma.module("workspaces", { nested = "off" })"#;
+        let (a, _) = nested(crate::theme::SideForm::Sidebar, off);
+        assert_eq!(&left(&a, 23)[2..4], [" 4 vps", ""]);
+    }
+
+    /// All of them open: those off the path are the first to fold.
+    #[test]
+    fn every_ranma_inside_may_be_open() {
+        let (mut a, _) = nested(
+            crate::theme::SideForm::Sidebar,
+            r#"ranma.module("workspaces", { nested = "all" })"#,
+        );
+        a.run_action("workspace 1".parse().unwrap());
+        assert_eq!(left(&a, 23)[2], " ├ 1 nvim");
+        let rows = a.side_workspaces(false);
+        assert_eq!(
+            rows.iter().map(|r| r.folds).collect::<Vec<_>>(),
+            [false, false, true, true, true]
+        );
+        let short: String = rows.iter().map(|r| r.short.text.clone()).collect();
+        assert_eq!(short, " 1  4 [1 2 S] ");
+    }
+
+    /// The inner's look is lent; where the bar is and its width are not, or
+    /// focus moving into a pane would resize it.
+    #[test]
+    fn a_lent_bar_keeps_this_ones_side_and_width() {
+        let (mut a, _) = nested(
+            crate::theme::SideForm::Sidebar,
+            r#"ranma.set { nested_bar = "inner" }"#,
+        );
+        // The inner's own bar: on the other side, and wider.
+        let (inner, _e) = app(Some("ranma.bar { right = {} }"));
+        let mut bar = inner.own_report().bar.unwrap();
+        let look = bar.look.as_mut().unwrap();
+        look["bar"]["position"] = "right".into();
+        look["bar"]["sidebar_width"] = 40.into();
+        look["bar"]["separator"] = "~".into();
+        let id = a.focused().unwrap();
+        a.reports.get_mut(&id).unwrap().bar = Some(bar);
+        let before = a.bar_rect();
+        a.follow_inner_bar();
+        assert!(a.config.bar.right.is_empty(), "lent");
+        assert_eq!(a.config.theme.bar.separator, "~", "and its look");
+        assert_eq!(a.bar_rect(), before);
+    }
+
+    /// The label of a ranma beside the focus is at the bar's end of the
+    /// border.
+    #[test]
+    fn an_unfocused_ranmas_label_is_at_the_bars_end() {
+        for (side, at_left) in [(BarPosition::Left, true), (BarPosition::Right, false)] {
+            let (mut a, id) = nested(crate::theme::SideForm::Sidebar, "");
+            a.config.theme.bar.position = side;
+            open(&mut a, "sleep 60");
+            let frame = a.frame();
+            let pane = frame.views.iter().find(|v| v.id == id).unwrap().outer;
+            let labels = a.nest_labels(&frame);
+            let l = &labels[0];
+            assert_eq!(l.y, pane.bottom() - 1);
+            let end = l.x + bar::width(&l.pieces) as u16;
+            let (before, after) = (l.x - pane.x, pane.right() - end);
+            assert_eq!(before < after, at_left, "{side:?}: {before} and {after}");
+        }
+    }
+
+    fn pills(a: &mut App, join: Join) {
+        use crate::theme::Color;
+        let b = &mut a.config.theme.bar;
+        b.module_left = "(".into();
+        b.module_right = ")".into();
+        b.join = join;
+        a.config.theme.colors.module_bg = Some(Color::Indexed(8));
+    }
+
+    #[test]
+    fn modules_are_pills_on_a_sidebar_as_on_a_row() {
+        let mut a = side_app(BarPosition::Left, "");
+        pills(&mut a, Join::Pills);
+        let g = left(&a, 23);
+        assert_eq!(&g[33..], [" (one 1)    (two 2)", " (10:45)"]);
+        assert!(a.bar_piece_at(3, 34).unwrap().boxed);
+        // Joined by arrows they abut, the last onto the bar.
+        pills(&mut a, Join::Arrows);
+        let g = left(&a, 23);
+        assert_eq!(g[34], "  10:45 \u{e0b0}", "{g:?}");
+        assert_eq!(g[33], "  one 1 \u{e0b0} two 2 \u{e0b0}");
+    }
+
+    #[test]
+    fn a_groups_pill_is_one_to_a_line() {
+        let mut a = side_app(
+            BarPosition::Left,
+            r#"ranma.bar { right = { { "one", "two", "clock" } } }"#,
+        );
+        pills(&mut a, Join::Pills);
+        a.config.theme.bar.group_separator = " | ".into();
+        let g = left(&a, 23);
+        assert_eq!(&g[33..], [" (one 1 | two 2)", " (10:45)"]);
+    }
+
+    #[test]
+    fn modules_are_tabs_on_a_rail() {
+        let mut a = side_app(BarPosition::Left, "");
+        a.config.theme.bar.side_form = crate::theme::SideForm::Rail;
+        pills(&mut a, Join::Pills);
+        assert_eq!(
+            &left(&a, 6)[28..],
+            [" one ▖", "  1  ▘", "", " two ▖", "  2  ▘", "", "10:45)"],
+        );
+        pills(&mut a, Join::Arrows);
+        let g = left(&a, 6);
+        assert_eq!(g[34], "10:45\u{e0b0}");
+        assert_eq!(g[33], "  2  \u{e0b0}", "no blank row between: {g:?}");
+        // Mirrored on the right.
+        a.config.theme.bar.position = BarPosition::Right;
+        pills(&mut a, Join::Pills);
+        let g = drawn(&a);
+        let col = |y: usize| g[y].chars().nth(114).unwrap();
+        assert_eq!((col(31), col(32), col(34)), ('▗', '▝', '('));
+        // A role's ground, and a pill with no caps has no corners.
+        a.config.theme.bar.module_left = String::new();
+        assert_eq!(drawn(&a)[34].chars().nth(114), Some(' '));
+    }
+
+    #[test]
+    fn an_icon_goes_before_the_text_in_what_reads_on_its_ground() {
+        let mut a = side_app(
+            BarPosition::Left,
+            r#"ranma.module("clock", { icon = "C", style = "time" })"#,
+        );
+        assert_eq!(left(&a, 23)[34], " C 10:45");
+        assert_eq!(a.bar_piece_at(1, 34).unwrap().style, Style::Dim);
+        let role: crate::theme::RoleDef =
+            toml::from_str("fg = \"#000000\"\nbg = \"#7aa2f7\"").unwrap();
+        a.config.theme.roles.insert("time".into(), role);
+        let p = a.bar_piece_at(1, 34).unwrap();
+        assert_eq!((p.style, p.ground), (Style::Role(role), role.bg));
+        // On a rail too, its ground the tab's.
+        a.config.theme.bar.side_form = crate::theme::SideForm::Rail;
+        let p = a.bar_piece_at(2, 33).unwrap();
+        assert_eq!((p.text.as_str(), p.style), ("  C  ", Style::Role(role)));
     }
 }

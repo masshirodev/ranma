@@ -5773,84 +5773,8 @@ impl App {
                 bar::rounded(s, &shape.chip_left, &shape.chip_right)
             }
         };
-        // Between the caps: on `role`'s ground when it has one (a module's
-        // `style`, else the role its text is in), a pill of that colour
-        // between the role's caps, else the side's (cards c444, c445). With
-        // arrows the pills abut, so there are no caps.
-        let wrap_caps = |s: Segment, role: Option<crate::theme::RoleDef>, shape: &SideShape| {
-            let role = role.filter(|r| r.bg.is_some()).or_else(|| {
-                s.iter()
-                    .find(|p| !p.text.is_empty())
-                    .and_then(|p| match p.style {
-                        Style::Role(r) if r.bg.is_some() => Some(r),
-                        _ => None,
-                    })
-            });
-            let arrows = shape.join == Join::Arrows;
-            match role {
-                Some(r) => {
-                    let own = r.left.is_some() || r.right.is_some();
-                    let (l, rt) = if arrows {
-                        (String::new(), String::new())
-                    } else if own {
-                        (
-                            r.left.map(String::from).unwrap_or_default(),
-                            r.right.map(String::from).unwrap_or_default(),
-                        )
-                    } else {
-                        (shape.module_left.clone(), shape.module_right.clone())
-                    };
-                    let pads = if own {
-                        (r.padding_left, r.padding_right)
-                    } else {
-                        (shape.module_padding_left, shape.module_padding_right)
-                    };
-                    let mut out =
-                        bar::boxed_in(s, (&l, &rt), pads, Style::RoleCap(r), Style::Role(r));
-                    for p in &mut out {
-                        p.ground = r.bg;
-                        // Plain text on a role's ground is in that role's
-                        // `fg` and attributes: the pill's text colour. Text
-                        // a module styled itself (dim, accent, urgent, its
-                        // own role) keeps its own.
-                        if p.style == Style::Normal {
-                            p.style = Style::Role(r);
-                        }
-                    }
-                    out
-                }
-                None if arrows => bar::boxed(
-                    s,
-                    "",
-                    "",
-                    shape.module_padding_left.max(1),
-                    shape.module_padding_right.max(1),
-                ),
-                None => bar::boxed(
-                    s,
-                    &shape.module_left,
-                    &shape.module_right,
-                    shape.module_padding_left,
-                    shape.module_padding_right,
-                ),
-            }
-        };
         let wrap_in = |s: Segment, role: Option<crate::theme::RoleDef>, shape: &SideShape| {
-            let mut out = wrap_caps(s, role, shape);
-            // A module stands on its ground (`module_bg`, its role's): its
-            // pieces are marked so between caps (`bar::boxed_in`), and with
-            // none (pills that abut with arrows, a side with no caps) they
-            // are marked here, so it stands on it all the same, its text and
-            // workspaces as much as its padding (cards c466, c468).
-            let capped = out
-                .iter()
-                .any(|p| p.boxed || matches!(p.style, Style::Cap | Style::RoleCap(_)));
-            if !capped && !large {
-                for p in &mut out {
-                    p.boxed = true;
-                }
-            }
-            out
+            stand(s, role, shape, large)
         };
         let center_shape = theme_bar.shape(Side::Center);
         let wrap = |s: Segment| wrap_in(chips(s, &center_shape), None, &center_shape);
@@ -5924,31 +5848,7 @@ impl App {
             }
             vec![wrap_in(inner, role, shape)]
         };
-        let colors = self.colors();
-        // A pill's ground, for the arrows on either side of it: a module that
-        // is one filled chip (the mode's ` WM `) is that chip's (B2).
-        let ground_of = |s: &Segment| -> Option<crate::theme::Color> {
-            // A rule stands on the bar's own ground: the run of pills
-            // breaks there, an arrow onto the bar before it and one off it
-            // after (card c499).
-            if bar::is_rule(s) {
-                return None;
-            }
-            let shown: Vec<&Piece> = s.iter().filter(|p| !p.text.trim().is_empty()).collect();
-            if let [p] = shown.as_slice() {
-                let chip = match p.style {
-                    Style::Mode => Some(colors.mode_bg),
-                    Style::WsActive => Some(colors.ws_active_bg),
-                    Style::TabActive => Some(colors.tab_active_bg),
-                    Style::TabInactive => Some(colors.tab_inactive_bg),
-                    _ => None,
-                };
-                if chip.is_some() {
-                    return chip;
-                }
-            }
-            s.iter().find_map(|p| p.ground).or(colors.module_bg)
-        };
+        let ground_of = |s: &Segment| self.ground_of(s);
         // With arrows, a side is one run of abutting pills: the arrow
         // between two in their grounds, and one at the side's inner end.
         let arrows = |segs: Vec<Segment>, side: Side, glyph: &str| -> Vec<Segment> {
@@ -6222,6 +6122,32 @@ impl App {
             Some(Style::Role(r)) => Some(r),
             _ => None,
         }
+    }
+
+    /// A pill's ground, for the arrows on either side of it: a module that
+    /// is one filled chip (the mode's ` WM `) is that chip's (B2).
+    fn ground_of(&self, s: &Segment) -> Option<crate::theme::Color> {
+        let colors = self.colors();
+        // A rule stands on the bar's own ground: the run of pills
+        // breaks there, an arrow onto the bar before it and one off it
+        // after (card c499).
+        if bar::is_rule(s) {
+            return None;
+        }
+        let shown: Vec<&Piece> = s.iter().filter(|p| !p.text.trim().is_empty()).collect();
+        if let [p] = shown.as_slice() {
+            let chip = match p.style {
+                Style::Mode => Some(colors.mode_bg),
+                Style::WsActive => Some(colors.ws_active_bg),
+                Style::TabActive => Some(colors.tab_active_bg),
+                Style::TabInactive => Some(colors.tab_inactive_bg),
+                _ => None,
+            };
+            if chip.is_some() {
+                return chip;
+            }
+        }
+        s.iter().find_map(|p| p.ground).or(colors.module_bg)
     }
 
     /// The role a module stands on (`ranma.module(name, { style })`).
@@ -6663,6 +6589,97 @@ pub(super) fn cursor_style(c: CursorState) -> SetCursorStyle {
         (_, true) => SetCursorStyle::BlinkingBlock,
         (_, false) => SetCursorStyle::SteadyBlock,
     }
+}
+
+/// Between the caps: on `role`'s ground when it has one (a module's
+/// `style`, else the role its text is in), a pill of that colour
+/// between the role's caps, else the side's (cards c444, c445). With
+/// arrows the pills abut, so there are no caps.
+fn between_caps(
+    s: Segment,
+    role: Option<crate::theme::RoleDef>,
+    shape: &crate::theme::SideShape,
+) -> Segment {
+    use crate::theme::Join;
+    let role = role.filter(|r| r.bg.is_some()).or_else(|| {
+        s.iter()
+            .find(|p| !p.text.is_empty())
+            .and_then(|p| match p.style {
+                Style::Role(r) if r.bg.is_some() => Some(r),
+                _ => None,
+            })
+    });
+    let arrows = shape.join == Join::Arrows;
+    match role {
+        Some(r) => {
+            let own = r.left.is_some() || r.right.is_some();
+            let (l, rt) = if arrows {
+                (String::new(), String::new())
+            } else if own {
+                (
+                    r.left.map(String::from).unwrap_or_default(),
+                    r.right.map(String::from).unwrap_or_default(),
+                )
+            } else {
+                (shape.module_left.clone(), shape.module_right.clone())
+            };
+            let pads = if own {
+                (r.padding_left, r.padding_right)
+            } else {
+                (shape.module_padding_left, shape.module_padding_right)
+            };
+            let mut out = bar::boxed_in(s, (&l, &rt), pads, Style::RoleCap(r), Style::Role(r));
+            for p in &mut out {
+                p.ground = r.bg;
+                // Plain text on a role's ground is in that role's
+                // `fg` and attributes: the pill's text colour. Text
+                // a module styled itself (dim, accent, urgent, its
+                // own role) keeps its own.
+                if p.style == Style::Normal {
+                    p.style = Style::Role(r);
+                }
+            }
+            out
+        }
+        None if arrows => bar::boxed(
+            s,
+            "",
+            "",
+            shape.module_padding_left.max(1),
+            shape.module_padding_right.max(1),
+        ),
+        None => bar::boxed(
+            s,
+            &shape.module_left,
+            &shape.module_right,
+            shape.module_padding_left,
+            shape.module_padding_right,
+        ),
+    }
+}
+
+/// A module's text on the ground it stands on, in a bar of either shape.
+fn stand(
+    s: Segment,
+    role: Option<crate::theme::RoleDef>,
+    shape: &crate::theme::SideShape,
+    large: bool,
+) -> Segment {
+    let mut out = between_caps(s, role, shape);
+    // A module stands on its ground (`module_bg`, its role's): its
+    // pieces are marked so between caps (`bar::boxed_in`), and with
+    // none (pills that abut with arrows, a side with no caps) they
+    // are marked here, so it stands on it all the same, its text and
+    // workspaces as much as its padding (cards c466, c468).
+    let capped = out
+        .iter()
+        .any(|p| p.boxed || matches!(p.style, Style::Cap | Style::RoleCap(_)));
+    if !capped && !large {
+        for p in &mut out {
+            p.boxed = true;
+        }
+    }
+    out
 }
 
 /// A bar entry: its pill, and the priority it gives way at (card c447).

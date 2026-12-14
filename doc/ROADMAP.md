@@ -435,7 +435,7 @@ From using milestones 17 and 18 at work, over ssh into the workstation
 - [x] The bar on the left or right, as a sidebar (c525)
 - [x] The same as a rail of icons, and a rail that opens under the pointer
   (c525)
-- [ ] On a side bar: the workspaces of a ranma inside this one, and pills and
+- [x] On a side bar: the workspaces of a ranma inside this one, and pills and
   arrows (c525)
 
 Fixed on the way, in the CHANGELOG: a nested ranma vanishing from the outer

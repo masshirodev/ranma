@@ -1089,6 +1089,14 @@ which column:
   hidden), the number, the program's glyph when the theme has `[icons]`, and
   the name. The theme's workspace formats are a row's, and are not used here.
   `pane_strip` takes a line a pane.
+- **A ranma inside this one** has its workspaces as a tree under the one that
+  holds it, where a row has them in brackets, on a rail too. A click on one goes
+  there. A rail has room for one level: a ranma deeper in is a count. Beside the
+  focus, its label is on the bottom edge of its pane, at the end nearest the bar.
+- **Pills and arrows** are the theme's, as on a row: each module a pill on its
+  line, a group one pill a line, and with `bar.join = "arrows"` each line a short
+  run of them. On a rail a pill is a tab against the screen's edge, its corners
+  cut on the side facing the panes, and with arrows they abut.
 - **Other modules** share a line two by two where both fit, in the order
   listed. A group keeps to lines of its own, with `bar.group_separator`
   between two on one. A `separator` is a rule across. `max_width = "30%"` is a

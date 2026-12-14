@@ -1,0 +1,1436 @@
+The handoff for doc/briefs/done/SIDE_BAR.md, its twenty boards as text.
+What was built differently is in doc/DESIGN.md, "The bar on a side".
+
+===== Main.dc.html
+ 1 · RAIL · 120×35 · LEFT
+The rail, closed
+Six columns: five of content and a gutter on the pane side. Icons, short values, numbers; no names. The panes are laid out beside it and never move.
+work  ╭─ bar.rs (~/src/ranma/src) - NVIM ─────────────────────╮╭─ zsh ─────────────────────────────────────────────────╮
+ 1   │  1 //! The bar: a row of modules on three sides.      ││~/src/ranma main ❯ cargo test bar::                    │
+ 2   │  2 use crate::layout::Rect;                           ││   Compiling ranma v0.6.0 (/home/me/src/ranma)         │
+!3 󰈙  │  3                                                    ││    Finished `test` profile in 8.31s                   │
+ 4 󰒋² │  4 /// Where a module stands on a side bar.           ││     Running unittests src/main.rs                     │
+      │  5 pub enum Form {                                    ││running 31 tests                                       │
+      │  6     Stack,   // icon over value                    ││test bar::tests::sides_land_where_they_belong ... ok   │
+      │  7     Value,                                         ││test bar::tests::a_cut_pill_keeps_its_closing_cap ... o│
+      │  8     Icon,                                          ││test bar::tests::separators_only_between_non_empty_modu│
+      │  9     Hide,                                          ││test bar::tests::a_rule_never_dangles ... ok           │
+      │ 10 }                                                  ││test bar::tests::right_wins_then_left_then_centre_trunc│
+      │ 11                                                    ││test bar::tests::wide_characters_count_as_two ... ok   │
+      │ 12 pub fn rail_rows(m: &Module, w: u16) -> Vec<Row> { ││test bar::tests::rail_stacks_icon_over_value ... ok    │
+      │ 13     let head = m.icon.or(m.label());               ││test bar::tests::rail_drops_gaps_before_modules ... ok │
+      │ 14     let value = shorten(&m.value, w);              ││                                                       │
+      │ 15     match m.form {                                 ││test result: ok. 31 passed; 0 failed; 0 ignored        │
+ net  │ 16         Form::Stack => vec![head, value],          ││                                                       │
+↓1.2M │ 17         Form::Value => vec![value],                ││~/src/ranma main +2 ❯                                  │
+↑40K  │ 18         Form::Icon => vec![head],                  ││                                                       │
+      │ 19         Form::Hide => Vec::new(),                  ││                                                       │
+disk  │ 20     }                                              ││                                                       │
+ 61%  │ 21 }                                                  ││                                                       │
+      │ 22                                                    ││                                                       │
+ git  │ 23 #[test]                                            ││                                                       │
+main  │ 24 fn a_value_wider_than_the_rail_drops_its_fraction()││                                                       │
+ +2   │ 25     assert_eq!(shorten("24.1G", 4), "24G");        ││                                                       │
+      │ 26 }                                                  ││                                                       │
+     │                                                       ││                                                       │
+ 12%  │                                                       ││                                                       │
+      │                                                       ││                                                       │
+     │                                                       ││                                                       │
+24.1G │                                                       ││                                                       │
+      │                                                       ││                                                       │
+10:45 │ NORMAL  bar.rs                         rust  13:19    ││                                                       │
+Mo 14 ╰───────────────────────────────────────────────────────╯╰───────────────────────────────────────────────────────╯
+What it shows
+Top: session, then one row per workspace: a mark column, the number, the program's icon.
+Middle: nothing. The title is on the focused pane's border already, so title hides on a rail (rail = "auto").
+Bottom: each module is its head over its value. Plugins have no icon, so their name is the head: net, disk, git. cpu and mem are built-ins with icons.
+Two values (↓1.2M, ↑40K; main, +2) take two rows, from the plugin's fields or a space in its text.
+One blank row between modules while there is room.
+Colour roles
+Ground: bar_bg (here the terminal's own). Gutter column: bar_bg.
+Session work: bar_accent, as today.
+Current workspace: a row across the content in ws_active_bg, number bold in ws_active_fg.
+Occupied: ws_occupied. Urgent: ws_urgent and a bold ! in the first column.
+Holder of a ranma, collapsed: its count ² in bar_dim.
+Module head (icon, or the name when it has none): bar_dim. Value: the module's style (normal is bar_fg).
+Time: bar_fg, bold. Date: bar_dim.
+Edge with the panes: nothing; the panes' own borders are it.
+
+===== RailTooltip.dc.html
+ 2 · RAIL · TOOLTIP
+Pointing at a module
+The pointer rests on mem. Its full text comes out beside the rail, level with it.
+work  ╭─ bar.rs (~/src/ranma/src) - NVIM ─────────────────────╮╭─ zsh ─────────────────────────────────────────────────╮
+ 1   │  1 //! The bar: a row of modules on three sides.      ││~/src/ranma main ❯ cargo test bar::                    │
+ 2   │  2 use crate::layout::Rect;                           ││   Compiling ranma v0.6.0 (/home/me/src/ranma)         │
+!3 󰈙  │  3                                                    ││    Finished `test` profile in 8.31s                   │
+ 4 󰒋² │  4 /// Where a module stands on a side bar.           ││     Running unittests src/main.rs                     │
+      │  5 pub enum Form {                                    ││running 31 tests                                       │
+      │  6     Stack,   // icon over value                    ││test bar::tests::sides_land_where_they_belong ... ok   │
+      │  7     Value,                                         ││test bar::tests::a_cut_pill_keeps_its_closing_cap ... o│
+      │  8     Icon,                                          ││test bar::tests::separators_only_between_non_empty_modu│
+      │  9     Hide,                                          ││test bar::tests::a_rule_never_dangles ... ok           │
+      │ 10 }                                                  ││test bar::tests::right_wins_then_left_then_centre_trunc│
+      │ 11                                                    ││test bar::tests::wide_characters_count_as_two ... ok   │
+      │ 12 pub fn rail_rows(m: &Module, w: u16) -> Vec<Row> { ││test bar::tests::rail_stacks_icon_over_value ... ok    │
+      │ 13     let head = m.icon.or(m.label());               ││test bar::tests::rail_drops_gaps_before_modules ... ok │
+      │ 14     let value = shorten(&m.value, w);              ││                                                       │
+      │ 15     match m.form {                                 ││test result: ok. 31 passed; 0 failed; 0 ignored        │
+ net  │ 16         Form::Stack => vec![head, value],          ││                                                       │
+↓1.2M │ 17         Form::Value => vec![value],                ││~/src/ranma main +2 ❯                                  │
+↑40K  │ 18         Form::Icon => vec![head],                  ││                                                       │
+      │ 19         Form::Hide => Vec::new(),                  ││                                                       │
+disk  │ 20     }                                              ││                                                       │
+ 61%  │ 21 }                                                  ││                                                       │
+      │ 22                                                    ││                                                       │
+ git  │ 23 #[test]                                            ││                                                       │
+main  │ 24 fn a_value_wider_than_the_rail_drops_its_fraction()││                                                       │
+ +2   │ 25     assert_eq!(shorten("24.1G", 4), "24G");        ││                                                       │
+      │ 26 }                                                  ││                                                       │
+     │                                                       ││                                                       │
+ 12%  │                                                       ││                                                       │
+      ╭───────────────────────╮                               ││                                                       │
+     ┤ mem 24.1G             │                               ││                                                       │
+24.1G │ 24.1G of 31.2G in use │                               ││                                                       │
+      │ click btop            │                               ││                                                       │
+10:45 ╰───────────────────────╯                rust  13:19    ││                                                       │
+Mo 14 ╰───────────────────────────────────────────────────────╯╰───────────────────────────────────────────────────────╯
+The tooltip
+Beside the rail, its tick ┤ on the row of the module's head; drawn over the pane, never moving it.
+It holds the module as the sidebar would draw it (mem 24.1G), then up to two lines the module may add with tooltip, then a key row from click_hint when it has an on_click.
+The same box as today's plugin tooltips: toast_bg inside, toast_fg text, border in bar_dim on the screen's ground, 52 cells at most, one at a time. Only the tick moves, from the top edge to the side facing the bar.
+The module under the pointer takes ws_hover_bg (a theme that sets it; unset, it stays as it is).
+Shown after the pointer rests 150 ms (the hover hook's stillness); gone when it leaves the module, or on any key.
+A workspace's tooltip is its name and its panes: 3:logs · journalctl, less.
+On a rail that opens
+Not needed for what the open sidebar shows in full. It stays for what the sidebar still cuts with … (a long title, a module past its line).
+
+===== RailOpen.dc.html
+ 3 · RAIL THAT OPENS · OPEN
+The rail, open
+The pointer rests on workspace 3: the rail opens into the sidebar, drawn over the panes. Nothing beside it resizes.
+ work                  │anma/src) - NVIM ─────────────────────╮╭─ zsh ─────────────────────────────────────────────────╮
+                       │a row of modules on three sides.      ││~/src/ranma main ❯ cargo test bar::                    │
+ 1  zsh               │yout::Rect;                           ││   Compiling ranma v0.6.0 (/home/me/src/ranma)         │
+ 2  nvim              │                                      ││    Finished `test` profile in 8.31s                   │
+!3 󰈙 logs              │odule stands on a side bar.           ││     Running unittests src/main.rs                     │
+ 4 󰒋 vps [2]           │ {                                    ││running 31 tests                                       │
+                       │// icon over value                    ││test bar::tests::sides_land_where_they_belong ... ok   │
+                       │                                      ││test bar::tests::a_cut_pill_keeps_its_closing_cap ... o│
+                       │                                      ││test bar::tests::separators_only_between_non_empty_modu│
+                       │                                      ││test bar::tests::a_rule_never_dangles ... ok           │
+                       │                                      ││test bar::tests::right_wins_then_left_then_centre_trunc│
+                       │                                      ││test bar::tests::wide_characters_count_as_two ... ok   │
+                       │ows(m: &Module, w: u16) -> Vec<Row> { ││test bar::tests::rail_stacks_icon_over_value ... ok    │
+                       │= m.icon.or(m.label());               ││test bar::tests::rail_drops_gaps_before_modules ... ok │
+                       │ = shorten(&m.value, w);              ││                                                       │
+                       │orm {                                 ││test result: ok. 31 passed; 0 failed; 0 ignored        │
+                       │:Stack => vec![head, value],          ││                                                       │
+ bar.rs                │:Value => vec![value],                ││~/src/ranma main +2 ❯                                  │
+ (~/src/ranma/src) -   │:Icon => vec![head],                  ││                                                       │
+ NVIM                  │:Hide => Vec::new(),                  ││                                                       │
+                       │                                      ││                                                       │
+                       │                                      ││                                                       │
+                       │                                      ││                                                       │
+                       │                                      ││                                                       │
+                       │der_than_the_rail_drops_its_fraction()││                                                       │
+                       │!(shorten("24.1G", 4), "24G");        ││                                                       │
+                       │                                      ││                                                       │
+                       │                                      ││                                                       │
+                       │                                      ││                                                       │
+                       │                                      ││                                                       │
+                       │                                      ││                                                       │
+ ↓ 1.2M  ↑ 40K         │                                      ││                                                       │
+ disk 61%   main +2    │                                      ││                                                       │
+  cpu 12%   mem 24.1G│                       rust  13:19    ││                                                       │
+ Mon 14 Dec       10:45│──────────────────────────────────────╯╰───────────────────────────────────────────────────────╯
+Open
+The rail becomes the 24-column sidebar over the panes: the left pane keeps its size and its program is never told; columns 6-23 of it are hidden while the bar is open.
+The rail's rows are not kept in place: the open bar is laid out as the sidebar, so the eye goes from the rail to the same order, named.
+Edge: a rule │ in bar_edge (new, default separator) on the last column, so cut words in the pane read as cut.
+Ground: bar_bg, opaque. With bar_bg = "default" the cells are still cleared, as the bar clears its row today.
+Opens after the pointer rests 300 ms in the rail; closes 400 ms after it leaves the open area (not the rail). See Rules.
+Clicks act at once in both states: a click on the closed rail does not wait for it to open.
+
+===== SidebarLeft.dc.html
+ 4 · SIDEBAR · 250×70 · LEFT
+The sidebar, on the left
+Twenty-four columns: a margin at the screen edge, 22 of content, a gutter. Names readable, the bar's order kept top to bottom.
+ work                   ╭─ bar.rs (~/src/ranma/src) - NVIM ─────────────────────────────────────────────────────────────────────────────╮╭─ zsh ─────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+                        │  1 //! The bar: a row of modules on three sides.                                                              ││~/src/ranma main ❯ cargo test bar::                                                                            │
+ 1  zsh                │  2 use crate::layout::Rect;                                                                                   ││   Compiling ranma v0.6.0 (/home/me/src/ranma)                                                                 │
+ 2  nvim               │  3                                                                                                            ││    Finished `test` profile in 8.31s                                                                           │
+!3 󰈙 logs               │  4 /// Where a module stands on a side bar.                                                                   ││     Running unittests src/main.rs                                                                             │
+ 4 󰒋 vps [2]            │  5 pub enum Form {                                                                                            ││running 31 tests                                                                                               │
+                        │  6     Stack,   // icon over value                                                                            ││test bar::tests::sides_land_where_they_belong ... ok                                                           │
+                        │  7     Value,                                                                                                 ││test bar::tests::a_cut_pill_keeps_its_closing_cap ... ok                                                       │
+                        │  8     Icon,                                                                                                  ││test bar::tests::separators_only_between_non_empty_modules ... ok                                              │
+                        │  9     Hide,                                                                                                  ││test bar::tests::a_rule_never_dangles ... ok                                                                   │
+                        │ 10 }                                                                                                          ││test bar::tests::right_wins_then_left_then_centre_truncates ... ok                                             │
+                        │ 11                                                                                                            ││test bar::tests::wide_characters_count_as_two ... ok                                                           │
+                        │ 12 pub fn rail_rows(m: &Module, w: u16) -> Vec<Row> {                                                         ││test bar::tests::rail_stacks_icon_over_value ... ok                                                            │
+                        │ 13     let head = m.icon.or(m.label());                                                                       ││test bar::tests::rail_drops_gaps_before_modules ... ok                                                         │
+                        │ 14     let value = shorten(&m.value, w);                                                                      ││                                                                                                               │
+                        │ 15     match m.form {                                                                                         ││test result: ok. 31 passed; 0 failed; 0 ignored                                                                │
+                        │ 16         Form::Stack => vec![head, value],                                                                  ││                                                                                                               │
+                        │ 17         Form::Value => vec![value],                                                                        ││~/src/ranma main +2 ❯                                                                                          │
+                        │ 18         Form::Icon => vec![head],                                                                          ││                                                                                                               │
+                        │ 19         Form::Hide => Vec::new(),                                                                          ││                                                                                                               │
+                        │ 20     }                                                                                                      ││                                                                                                               │
+                        │ 21 }                                                                                                          ││                                                                                                               │
+                        │ 22                                                                                                            ││                                                                                                               │
+                        │ 23 #[test]                                                                                                    ││                                                                                                               │
+                        │ 24 fn a_value_wider_than_the_rail_drops_its_fraction() {                                                      ││                                                                                                               │
+                        │ 25     assert_eq!(shorten("24.1G", 4), "24G");                                                                ││                                                                                                               │
+                        │ 26 }                                                                                                          ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+ bar.rs                 │                                                                                                               │╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ (~/src/ranma/src) -    │                                                                                                               │╭─ journalctl -f ───────────────────────────────────────────────────────────────────────────────────────────────╮
+ NVIM                   │                                                                                                               ││Dec 14 10:44:51 vps sshd[812]: Accepted publickey for me                                                       │
+                        │                                                                                                               ││Dec 14 10:44:58 vps caddy[401]: GET /kumiko 200 4ms                                                            │
+                        │                                                                                                               ││Dec 14 10:45:02 vps caddy[401]: GET /api/boards 200 11ms                                                       │
+                        │                                                                                                               ││Dec 14 10:45:07 vps kumiko[977]: sync: 3 cards                                                                 │
+                        │                                                                                                               ││Dec 14 10:45:09 vps caddy[401]: GET /kumiko/c/481 200 6ms                                                      │
+                        │                                                                                                               ││Dec 14 10:45:11 vps kumiko[977]: backup: failed (disk 91%)                                                     │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+                        │                                                                                                               ││                                                                                                               │
+ ↓ 1.2M  ↑ 40K          │                                                                                                               ││                                                                                                               │
+ disk 61%   main +2     │                                                                                                               ││                                                                                                               │
+  cpu 12%   mem 24.1G │ NORMAL  bar.rs                                                                         rust  13:19            ││                                                                                                               │
+ Mon 14 Dec       10:45 ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────╯╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+Lines
+Session, a blank line, a line per workspace (mark, number, icon, name), the title in the middle, the modules at the bottom.
+Modules read as in today's bar: their own text, the icon before it when they have one.
+Two share a line when both fit with two cells between them; the second starts at the half (column 11 of 22) or after the first. disk 61% and main +2 share; ↓ 1.2M  ↑ 40K and the date take their own.
+A group keeps its modules together: its lines are its own, its modules packed by the same rule, bar.group_separator between two on a line.
+The title wraps at spaces onto up to three lines (side_title_lines), the last cut with ….
+A long name is cut with … at the line's end; a module never wraps.
+Right side
+Mirrored: gutter, edge and stripe on the pane side; tooltips and flags open to the left with the tick ├; arrows point left.
+Not mirrored: text still starts at the left of each line. Ragged right-aligned names read worse than a ragged edge against the panes.
+Colour roles
+Ground: bar_bg (here the terminal's own). Gutter column: bar_bg.
+Session work: bar_accent, as today.
+Current workspace: a row across the content in ws_active_bg, number bold in ws_active_fg.
+Occupied: ws_occupied. Urgent: ws_urgent and a bold ! in the first column.
+Holder of a ranma, collapsed: its count ² in bar_dim.
+
+===== SidebarRight.dc.html
+ 4 · SIDEBAR · 250×70 · RIGHT
+The sidebar, on the right
+Twenty-four columns: a margin at the screen edge, 22 of content, a gutter. Names readable, the bar's order kept top to bottom.
+╭─ bar.rs (~/src/ranma/src) - NVIM ─────────────────────────────────────────────────────────────────────────────╮╭─ zsh ─────────────────────────────────────────────────────────────────────────────────────────────────────────╮ work
+│  1 //! The bar: a row of modules on three sides.                                                              ││~/src/ranma main ❯ cargo test bar::                                                                            │
+│  2 use crate::layout::Rect;                                                                                   ││   Compiling ranma v0.6.0 (/home/me/src/ranma)                                                                 │  1  zsh
+│  3                                                                                                            ││    Finished `test` profile in 8.31s                                                                           │  2  nvim
+│  4 /// Where a module stands on a side bar.                                                                   ││     Running unittests src/main.rs                                                                             │ !3 󰈙 logs
+│  5 pub enum Form {                                                                                            ││running 31 tests                                                                                               │  4 󰒋 vps [2]
+│  6     Stack,   // icon over value                                                                            ││test bar::tests::sides_land_where_they_belong ... ok                                                           │
+│  7     Value,                                                                                                 ││test bar::tests::a_cut_pill_keeps_its_closing_cap ... ok                                                       │
+│  8     Icon,                                                                                                  ││test bar::tests::separators_only_between_non_empty_modules ... ok                                              │
+│  9     Hide,                                                                                                  ││test bar::tests::a_rule_never_dangles ... ok                                                                   │
+│ 10 }                                                                                                          ││test bar::tests::right_wins_then_left_then_centre_truncates ... ok                                             │
+│ 11                                                                                                            ││test bar::tests::wide_characters_count_as_two ... ok                                                           │
+│ 12 pub fn rail_rows(m: &Module, w: u16) -> Vec<Row> {                                                         ││test bar::tests::rail_stacks_icon_over_value ... ok                                                            │
+│ 13     let head = m.icon.or(m.label());                                                                       ││test bar::tests::rail_drops_gaps_before_modules ... ok                                                         │
+│ 14     let value = shorten(&m.value, w);                                                                      ││                                                                                                               │
+│ 15     match m.form {                                                                                         ││test result: ok. 31 passed; 0 failed; 0 ignored                                                                │
+│ 16         Form::Stack => vec![head, value],                                                                  ││                                                                                                               │
+│ 17         Form::Value => vec![value],                                                                        ││~/src/ranma main +2 ❯                                                                                          │
+│ 18         Form::Icon => vec![head],                                                                          ││                                                                                                               │
+│ 19         Form::Hide => Vec::new(),                                                                          ││                                                                                                               │
+│ 20     }                                                                                                      ││                                                                                                               │
+│ 21 }                                                                                                          ││                                                                                                               │
+│ 22                                                                                                            ││                                                                                                               │
+│ 23 #[test]                                                                                                    ││                                                                                                               │
+│ 24 fn a_value_wider_than_the_rail_drops_its_fraction() {                                                      ││                                                                                                               │
+│ 25     assert_eq!(shorten("24.1G", 4), "24G");                                                                ││                                                                                                               │
+│ 26 }                                                                                                          ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               │╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ bar.rs
+│                                                                                                               │╭─ journalctl -f ───────────────────────────────────────────────────────────────────────────────────────────────╮ (~/src/ranma/src) -
+│                                                                                                               ││Dec 14 10:44:51 vps sshd[812]: Accepted publickey for me                                                       │ NVIM
+│                                                                                                               ││Dec 14 10:44:58 vps caddy[401]: GET /kumiko 200 4ms                                                            │
+│                                                                                                               ││Dec 14 10:45:02 vps caddy[401]: GET /api/boards 200 11ms                                                       │
+│                                                                                                               ││Dec 14 10:45:07 vps kumiko[977]: sync: 3 cards                                                                 │
+│                                                                                                               ││Dec 14 10:45:09 vps caddy[401]: GET /kumiko/c/481 200 6ms                                                      │
+│                                                                                                               ││Dec 14 10:45:11 vps kumiko[977]: backup: failed (disk 91%)                                                     │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │
+│                                                                                                               ││                                                                                                               │ ↓ 1.2M  ↑ 40K
+│                                                                                                               ││                                                                                                               │ disk 61%   main +2
+│ NORMAL  bar.rs                                                                         rust  13:19            ││                                                                                                               │  cpu 12%   mem 24.1G
+╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────╯╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ Mon 14 Dec       10:45
+Lines
+Session, a blank line, a line per workspace (mark, number, icon, name), the title in the middle, the modules at the bottom.
+Modules read as in today's bar: their own text, the icon before it when they have one.
+Two share a line when both fit with two cells between them; the second starts at the half (column 11 of 22) or after the first. disk 61% and main +2 share; ↓ 1.2M  ↑ 40K and the date take their own.
+A group keeps its modules together: its lines are its own, its modules packed by the same rule, bar.group_separator between two on a line.
+The title wraps at spaces onto up to three lines (side_title_lines), the last cut with ….
+A long name is cut with … at the line's end; a module never wraps.
+Right side
+Mirrored: gutter, edge and stripe on the pane side; tooltips and flags open to the left with the tick ├; arrows point left.
+Not mirrored: text still starts at the left of each line. Ragged right-aligned names read worse than a ragged edge against the panes.
+Colour roles
+Ground: bar_bg (here the terminal's own). Gutter column: bar_bg.
+Session work: bar_accent, as today.
+Current workspace: a row across the content in ws_active_bg, number bold in ws_active_fg.
+Occupied: ws_occupied. Urgent: ws_urgent and a bold ! in the first column.
+Holder of a ranma, collapsed: its count ² in bar_dim.
+
+===== Rail80.dc.html
+ 5a · RAIL · 80×24
+The rail on a small terminal
+Same six columns; 74 left for the panes. Twenty-four rows hold everything but one gap.
+work  ╭───────────────────────────────────╮╭─ zsh ─────────────────────────────╮
+ 1   │  1 //! The bar: a row of modules o││~/src/ranma main ❯ cargo test bar::│
+ 2   │  2 use crate::layout::Rect;       ││   Compiling ranma v0.6.0 (/home/me│
+!3 󰈙  │  3                                ││    Finished `test` profile in 8.31│
+ 4 󰒋² │  4 /// Where a module stands on a ││     Running unittests src/main.rs │
+      │  5 pub enum Form {                ││running 31 tests                   │
+ net  │  6     Stack,   // icon over value││test bar::tests::sides_land_where_t│
+↓1.2M │  7     Value,                     ││test bar::tests::a_cut_pill_keeps_i│
+↑40K  │  8     Icon,                      ││test bar::tests::separators_only_be│
+disk  │  9     Hide,                      ││test bar::tests::a_rule_never_dangl│
+ 61%  │ 10 }                              ││test bar::tests::right_wins_then_le│
+      │ 11                                ││test bar::tests::wide_characters_co│
+ git  │ 12 pub fn rail_rows(m: &Module, w:││test bar::tests::rail_stacks_icon_o│
+main  │ 13     let head = m.icon.or(m.labe││test bar::tests::rail_drops_gaps_be│
+ +2   │ 14     let value = shorten(&m.valu││                                   │
+      │ 15     match m.form {             ││test result: ok. 31 passed; 0 faile│
+     │ 16         Form::Stack => vec![hea││                                   │
+ 12%  │ 17         Form::Value => vec![val││~/src/ranma main +2 ❯              │
+      │ 18         Form::Icon => vec![head││                                   │
+     │ 19         Form::Hide => Vec::new(││                                   │
+24.1G │ 20     }                          ││                                   │
+      │ 21 }                              ││                                   │
+10:45 │ 22                                ││                                   │
+Mo 14 ╰───────────────────────────────────╯╰───────────────────────────────────╯
+What gave way
+Rows: 1 of the gaps. Everything else fits: 5 rows on top, 1 kept for the centre, 14 at the bottom, and 4 of the 5 gaps.
+Columns: nothing; a rail needs 66 (rail_width + side_min_panes).
+Gaps go from the top of the bottom stack down, so the clock keeps its air longest.
+
+===== Sidebar80.dc.html
+ 5b · SIDEBAR · 80×24
+The sidebar on a small terminal
+A sidebar of 24 would leave 56 columns, under side_min_panes (60). It does not go to the bottom yet: it folds into a rail that opens, which loses nothing.
+closed: the sidebar has become a rail
+work  ╭───────────────────────────────────╮╭─ zsh ─────────────────────────────╮
+ 1   │  1 //! The bar: a row of modules o││~/src/ranma main ❯ cargo test bar::│
+ 2   │  2 use crate::layout::Rect;       ││   Compiling ranma v0.6.0 (/home/me│
+!3 󰈙  │  3                                ││    Finished `test` profile in 8.31│
+ 4 󰒋² │  4 /// Where a module stands on a ││     Running unittests src/main.rs │
+      │  5 pub enum Form {                ││running 31 tests                   │
+ net  │  6     Stack,   // icon over value││test bar::tests::sides_land_where_t│
+↓1.2M │  7     Value,                     ││test bar::tests::a_cut_pill_keeps_i│
+↑40K  │  8     Icon,                      ││test bar::tests::separators_only_be│
+disk  │  9     Hide,                      ││test bar::tests::a_rule_never_dangl│
+ 61%  │ 10 }                              ││test bar::tests::right_wins_then_le│
+      │ 11                                ││test bar::tests::wide_characters_co│
+ git  │ 12 pub fn rail_rows(m: &Module, w:││test bar::tests::rail_stacks_icon_o│
+main  │ 13     let head = m.icon.or(m.labe││test bar::tests::rail_drops_gaps_be│
+ +2   │ 14     let value = shorten(&m.valu││                                   │
+      │ 15     match m.form {             ││test result: ok. 31 passed; 0 faile│
+     │ 16         Form::Stack => vec![hea││                                   │
+ 12%  │ 17         Form::Value => vec![val││~/src/ranma main +2 ❯              │
+      │ 18         Form::Icon => vec![head││                                   │
+     │ 19         Form::Hide => Vec::new(││                                   │
+24.1G │ 20     }                          ││                                   │
+      │ 21 }                              ││                                   │
+10:45 │ 22                                ││                                   │
+Mo 14 ╰───────────────────────────────────╯╰───────────────────────────────────╯
+pointer on it: open, over the panes, at its own 24 columns
+ work                  │──────────────────╮╭─ zsh ─────────────────────────────╮
+                       │a row of modules o││~/src/ranma main ❯ cargo test bar::│
+ 1  zsh               │yout::Rect;       ││   Compiling ranma v0.6.0 (/home/me│
+ 2  nvim              │                  ││    Finished `test` profile in 8.31│
+!3 󰈙 logs              │odule stands on a ││     Running unittests src/main.rs │
+ 4 󰒋 vps [2]           │ {                ││running 31 tests                   │
+                       │// icon over value││test bar::tests::sides_land_where_t│
+                       │                  ││test bar::tests::a_cut_pill_keeps_i│
+                       │                  ││test bar::tests::separators_only_be│
+                       │                  ││test bar::tests::a_rule_never_dangl│
+                       │                  ││test bar::tests::right_wins_then_le│
+ bar.rs                │                  ││test bar::tests::wide_characters_co│
+ (~/src/ranma/src) -   │ows(m: &Module, w:││test bar::tests::rail_stacks_icon_o│
+ NVIM                  │= m.icon.or(m.labe││test bar::tests::rail_drops_gaps_be│
+                       │ = shorten(&m.valu││                                   │
+                       │orm {             ││test result: ok. 31 passed; 0 faile│
+                       │:Stack => vec![hea││                                   │
+                       │:Value => vec![val││~/src/ranma main +2 ❯              │
+                       │:Icon => vec![head││                                   │
+                       │:Hide => Vec::new(││                                   │
+ ↓ 1.2M  ↑ 40K         │                  ││                                   │
+ disk 61%   main +2    │                  ││                                   │
+  cpu 12%   mem 24.1G│                  ││                                   │
+ Mon 14 Dec       10:45│──────────────────╯╰───────────────────────────────────╯
+What gave way
+Width: the sidebar's 24 columns, while closed. It opens to all of them on a rest of the pointer, or shift+b in WM mode.
+Rows, in the open sidebar: none needed at 24. cpu and mem share a line, as they do at any height.
+Below 66 columns the rail itself cannot stay, and the bar goes back to the bottom as one row, as the brief decided.
+With mouse = "off" the folded sidebar is a plain rail with shift+b to peek.
+
+===== RailRows.dc.html
+ 5c · RAIL · ROWS RUNNING OUT
+What gives way, in order
+The same rail at 35, 24, 18, 15, 12 and 10 rows. Priorities as configured here: git 30, net 20, disk 10; cpu, mem and the clock have none.
+35 rows
+work  ╭─
+ 1   │
+ 2   │
+!3 󰈙  │
+ 4 󰒋² │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+ net  │
+↓1.2M │
+↑40K  │
+      │
+disk  │
+ 61%  │
+      │
+ git  │
+main  │
+ +2   │
+      │
+     │
+ 12%  │
+      │
+     │
+24.1G │
+      │
+10:45 │
+Mo 14 ╰──
+everything fits
+24 rows
+work  ╭─
+ 1   │
+ 2   │
+!3 󰈙  │
+ 4 󰒋² │
+      │
+ net  │
+↓1.2M │
+↑40K  │
+disk  │
+ 61%  │
+      │
+ git  │
+main  │
+ +2   │
+      │
+     │
+ 12%  │
+      │
+     │
+24.1G │
+      │
+10:45 │
+Mo 14 ╰──
+then: 1 of the gaps
+18 rows
+work  ╭─
+ 1   │
+ 2   │
+!3 󰈙  │
+ 4 󰒋² │
+      │
+ net  │
+↓1.2M │
+disk  │
+ 61%  │
+ git  │
+main  │
+ +2   │
+     │
+ 12%  │
+     │
+24.1G │
+10:45 ╰──
+then: the gaps, the date, net's second value
+15 rows
+work  ╭─
+ 1   │
+ 2   │
+!3 󰈙  │
+ 4 󰒋² │
+      │
+ net  │
+↓1.2M │
+ git  │
+main  │
+     │
+ 12%  │
+     │
+24.1G │
+10:45 ╰──
+then: git's second value, disk (priority 10)
+12 rows
+work  ╭─
+ 1   │
+ 2   │
+!3 󰈙  │
+ 4 󰒋² │
+      │
+      │
+     │
+ 12%  │
+     │
+24.1G │
+10:45 ╰──
+then: net (priority 20), git (priority 30)
+10 rows
+work  ╭─
+ 1   │
+ 2   │
+!3 󰈙  │
+ 4 󰒋² │
+      │
+12%  │
+     │
+24.1G │
+10:45 ╰──
+then: cpu to one row
+The rail, rows running out
+1. Gaps between modules, one at a time, from the top of the bottom stack down.
+2. The date (into the clock's tooltip).
+3. Second values (↑40K, +2), lowest priority first, then modules with none.
+4. Modules with a priority drop whole, lowest first, as today.
+5. A module with no priority is cut: head and value become one row, the head's glyph (or the name's first letter) and the value shortened (24.1G → 24G).
+6. Expanded nested workspaces collapse to their holder, except the one the focus is in.
+7. The session row goes (it is in the workspaces' tooltip).
+8. Still too many: the bottom stack ends in a ⋯ row that opens the sidebar.
+9. Under 10 rows (side_min_rows) the bar goes to the bottom as one row.
+Workspaces and the clock are never dropped. One row is always kept for the centre (the message mark).
+
+===== RailWM.dc.html
+ 6a · RAIL · WM MODE
+The mode, without reading
+Two marks, one for the eye and one for the name: the gutter column turns mode_bg from top to bottom, and  WM  sits as a chip on the first row.
+ WM   ╭─ bar.rs (~/src/ranma/src) - NVIM ─────────────────────╮╭─ zsh ─────────────────────────────────────────────────╮
+work  │  1 //! The bar: a row of modules on three sides.      ││~/src/ranma main ❯ cargo test bar::                    │
+ 1   │  2 use crate::layout::Rect;                           ││   Compiling ranma v0.6.0 (/home/me/src/ranma)         │
+ 2   │  3                                                    ││    Finished `test` profile in 8.31s                   │
+!3 󰈙  │  4 /// Where a module stands on a side bar.           ││     Running unittests src/main.rs                     │
+ 4 󰒋² │  5 pub enum Form {                                    ││running 31 tests                                       │
+      │  6     Stack,   // icon over value                    ││test bar::tests::sides_land_where_they_belong ... ok   │
+      │  7     Value,                                         ││test bar::tests::a_cut_pill_keeps_its_closing_cap ... o│
+      │  8     Icon,                                          ││test bar::tests::separators_only_between_non_empty_modu│
+      │  9     Hide,                                          ││test bar::tests::a_rule_never_dangles ... ok           │
+      │ 10 }                                                  ││test bar::tests::right_wins_then_left_then_centre_trunc│
+      │ 11                                                    ││test bar::tests::wide_characters_count_as_two ... ok   │
+      │ 12 pub fn rail_rows(m: &Module, w: u16) -> Vec<Row> { ││test bar::tests::rail_stacks_icon_over_value ... ok    │
+      │ 13     let head = m.icon.or(m.label());               ││test bar::tests::rail_drops_gaps_before_modules ... ok │
+      │ 14     let value = shorten(&m.value, w);              ││                                                       │
+      │ 15     match m.form {                                 ││test result: ok. 31 passed; 0 failed; 0 ignored        │
+ net  │ 16         Form::Stack => vec![head, value],          ││                                                       │
+↓1.2M │ 17         Form::Value => vec![value],                ││~/src/ranma main +2 ❯                                  │
+↑40K  │ 18         Form::Icon => vec![head],                  ││                                                       │
+      │ 19         Form::Hide => Vec::new(),                  ││                                                       │
+disk  │ 20     }                                              ││                                                       │
+ 61%  │ 21 }                                                  ││                                                       │
+      │ 22                                                    ││                                                       │
+ git  │ 23 #[test]                                            ││                                                       │
+main  │ 24 fn a_value_wider_than_the_rail_drops_its_fraction()││                                                       │
+ +2   │ 25     assert_eq!(shorten("24.1G", 4), "24G");        ││                                                       │
+      │ 26 }                                                  ││                                                       │
+     │                                                       ││                                                       │
+ 12%  │                                                       ││                                                       │
+      │                                                       ││                                                       │
+     │                                                       ││                                                       │
+24.1G │                                                       ││                                                       │
+      │                                                       ││                                                       │
+10:45 │                                                       ││                                                       │
+Mo 14 ╰───────────────────────────────────────────────────────╯╰───────────────────────────────────────────────────────╯
+The mode
+Stripe: the gutter, full height, in mode_bg. It runs straight into the focused border, which is mode_bg in WM mode already, so the two read as one frame.
+Chip: the first row, mode_bg with mode_fg, bold (styles.mode). The word is cut to the content: WM, COPY, SRCH (SEARCH), LINK; a user mode's label to its first five.
+The which-key hint hangs beside the rail from the chip's row instead of standing on the bar (see Rules).
+Latched modifiers ( CTRL ) take the same chip and stripe, as they take the mode slot today.
+On the sidebar: the same stripe, and  WM  before the session on the first line.
+
+===== RailMessage.dc.html
+ 6b · RAIL · A MESSAGE
+A message on a rail: a flag
+A message cannot fit in five columns, so the rail flies it: the tooltip's box, beside the rail at the centre row, for as long as the message is up.
+work  ╭─ bar.rs (~/src/ranma/src) - NVIM ─────────────────────╮╭─ zsh ─────────────────────────────────────────────────╮
+ 1   │  1 //! The bar: a row of modules on three sides.      ││~/src/ranma main ❯ cargo test bar::                    │
+ 2   │  2 use crate::layout::Rect;                           ││   Compiling ranma v0.6.0 (/home/me/src/ranma)         │
+!3 󰈙  │  3                                                    ││    Finished `test` profile in 8.31s                   │
+ 4 󰒋² │  4 /// Where a module stands on a side bar.           ││     Running unittests src/main.rs                     │
+      │  5 pub enum Form {                                    ││running 31 tests                                       │
+      │  6     Stack,   // icon over value                    ││test bar::tests::sides_land_where_they_belong ... ok   │
+      │  7     Value,                                         ││test bar::tests::a_cut_pill_keeps_its_closing_cap ... o│
+      │  8     Icon,                                          ││test bar::tests::separators_only_between_non_empty_modu│
+      ╭───────────────────────────────────────────╮           ││test bar::tests::a_rule_never_dangles ... ok           │
+  󰀨   ┤ 󰀨  init.lua:42: no module "disc"          │           ││test bar::tests::right_wins_then_left_then_centre_trunc│
+      │    ranma.bar right = { "net", "disc", … } │           ││test bar::tests::wide_characters_count_as_two ... ok   │
+      ╰───────────────────────────────────────────╯Vec<Row> { ││test bar::tests::rail_stacks_icon_over_value ... ok    │
+      │ 13     let head = m.icon.or(m.label());               ││test bar::tests::rail_drops_gaps_before_modules ... ok │
+      │ 14     let value = shorten(&m.value, w);              ││                                                       │
+      │ 15     match m.form {                                 ││test result: ok. 31 passed; 0 failed; 0 ignored        │
+ net  │ 16         Form::Stack => vec![head, value],          ││                                                       │
+↓1.2M │ 17         Form::Value => vec![value],                ││~/src/ranma main +2 ❯                                  │
+↑40K  │ 18         Form::Icon => vec![head],                  ││                                                       │
+      │ 19         Form::Hide => Vec::new(),                  ││                                                       │
+disk  │ 20     }                                              ││                                                       │
+ 61%  │ 21 }                                                  ││                                                       │
+      │ 22                                                    ││                                                       │
+ git  │ 23 #[test]                                            ││                                                       │
+main  │ 24 fn a_value_wider_than_the_rail_drops_its_fraction()││                                                       │
+ +2   │ 25     assert_eq!(shorten("24.1G", 4), "24G");        ││                                                       │
+      │ 26 }                                                  ││                                                       │
+     │                                                       ││                                                       │
+ 12%  │                                                       ││                                                       │
+      │                                                       ││                                                       │
+     │                                                       ││                                                       │
+24.1G │                                                       ││                                                       │
+      │                                                       ││                                                       │
+10:45 │ NORMAL  bar.rs                         rust  13:19    ││                                                       │
+Mo 14 ╰───────────────────────────────────────────────────────╯╰───────────────────────────────────────────────────────╯
+Messages
+Where: beside the rail, level with the centre row (the middle of the free rows), its tick on a mark in the rail: the info icon in bar_accent, or the alert in bar_urgent.
+Look: the tooltip's box. Border in bar_accent, or bar_urgent for an error (as a toast's border); toast_bg ground, toast_fg text; detail lines in bar_dim.
+How long: as long as the message is up today. A click takes it down; the pointer on it keeps it.
+Not a toast: toasts stack top right and come from ranma notify; bar messages (ranma.notify, ranma's own) stay by the bar.
+A message module listed on a side puts the mark in that place instead of the centre.
+While the rail is open, or in a sidebar, the message takes the centre lines as text, the title's place, as today.
+
+===== Workspaces.dc.html
+ 10 · WORKSPACES
+Workspace states on a rail and a sidebar
+Number and program glyph on the rail; number, glyph and name on the sidebar.
+rail     sidebar                    state
+ 2       2  nvim                  current
+ 1       1  zsh                   occupied
+ 5        5                         empty (show = "all")
+!3 󰈙     !3 󰈙 logs                  urgent
+•6      •6  btop                  printed while hidden
+ 1       1  zsh                   under the pointer
+ 4 󰒋²     4 󰒋 vps [2]               holds a ranma, collapsed
+ 4 󰒋      4 󰒋 vps                   holds a ranma, expanded
+├1         ├ 1  nvim
+╰2 󰈙!       ╰ 2 󰈙 logs !
+ S        S   scratchpad            scratchpad
+Read without the name
+Every state has a mark that is not a colour, for themes where colours sit close and for no colour at all:
+current: a filled row (ws_active_bg), bold number.
+urgent: ! in the mark column, bold, ws_urgent.
+printed while hidden: • in the mark column, ws_activity.
+empty: the number alone in ws_empty, no glyph.
+holder: the server glyph (⧉ without a Nerd Font) and its count ² in bar_dim; expanded, its workspaces below on a tree ├ ╰ in separator, the inner current in bold bar_accent (its session's accent), an urgent one with its ! at the row's end.
+scratchpad: S, in its occupied colour, after the numbers, as today.
+hover: ws_hover_bg / ws_hover_fg over the state.
+The program glyph comes from [icons], as {icon} in the workspace formats does.
+
+===== Shapes.dc.html
+ 7 · SHAPES
+Pills, powerline and plain, stacked
+Rail on the left three, sidebar on the right three; 35 rows, against the edge of a pane.
+plain
+work  ╭─
+ 1   │
+ 2   │
+!3 󰈙  │
+ 4 󰒋² │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+ net  │
+↓1.2M │
+↑40K  │
+      │
+disk  │
+ 61%  │
+      │
+ git  │
+main  │
+ +2   │
+      │
+     │
+ 12%  │
+      │
+     │
+24.1G │
+      │
+10:45 │
+Mo 14 ╰───
+pills
+work  ╭─
+ 1   │
+ 2   │
+!3 󰈙  │
+ 4 󰒋² │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+ net ▖│
+↓1.2M▌│
+↑40K ▘│
+      │
+disk ▖│
+ 61% ▘│
+      │
+ git ▖│
+main ▌│
+ +2  ▘│
+      │
+    ▖│
+ 12% ▘│
+      │
+    ▖│
+24.1G▘│
+      │
+10:45▖│
+Mo 14▘╰───
+arrows
+work  ╭─
+ 1   │
+ 2   │
+!3 󰈙  │
+ 4 󰒋² │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+ net │
+↓1.2M│
+↑40K │
+disk │
+ 61% │
+ git │
+main │
+ +2  │
+    │
+ 12% │
+    │
+24.1G│
+10:45│
+Mo 14╰───
+plain
+ work                   ╭─
+                        │
+ 1  zsh                │
+ 2  nvim               │
+!3 󰈙 logs               │
+ 4 󰒋 vps [2]            │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+ bar.rs                 │
+ (~/src/ranma/src) -    │
+ NVIM                   │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+ ↓ 1.2M  ↑ 40K          │
+ disk 61%   main +2     │
+  cpu 12%   mem 24.1G │
+ Mon 14 Dec       10:45 ╰───
+pills
+ work                   ╭─
+                        │
+ 1  zsh                │
+ 2  nvim               │
+!3 󰈙 logs               │
+ 4 󰒋 vps [2]            │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+ bar.rs                 │
+ (~/src/ranma/src) -    │
+ NVIM                   │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+ ↓ 1.2M  ↑ 40K        │
+ disk 61%  main +2  │
+  cpu 12%            │
+  mem 24.1G          │
+ Mon 14 Dec  10:45    ╰───
+arrows
+ work                   ╭─
+                        │
+ 1  zsh                │
+ 2  nvim               │
+!3 󰈙 logs               │
+ 4 󰒋 vps [2]            │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+ bar.rs                 │
+ (~/src/ranma/src) -    │
+ NVIM                   │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+ ↓ 1.2M  ↑ 40K         │
+ disk 61%  main +2    │
+  cpu 12%             │
+  mem 24.1G           │
+ Mon 14 Dec  10:45     ╰───
+Pills
+A cap is half a cell across. On its side it would be half a row, and a terminal's only half rows (▀▄) cost a whole row each.
+Rail: a pill is a tab against the screen edge. Its ground fills the content; its pane-side edge is half a cell, ▖ ▌ ▘ in module_bg, the corners cut by the quadrants. A one-row pill keeps its round cap. Pills need their gap rows to stay apart, so these go only after the modules with a priority.
+Sidebar: lines are rows, so each module is today's pill: module_left / module_right around module_fg on module_bg.
+Powerline
+Rail: segments abut, each on its role's ground; the gutter holds the side's arrow on every row, pointing at the panes. Text takes the role's fg, heads included. Same-ground neighbours are told apart by the head row.
+Sidebar: each line is a short powerline bar, its last arrow onto the bar's ground.
+Plain
+The default theme: text on bar_bg, gaps between modules.
+Theme used here
+module_bg = "#313244", caps \ue0b6 \ue0b4; [roles] net, disk (surface greys), git (yellow), sys for cpu+mem (teal), clock (mauve), with fg = "#1e1e2e" on the light ones.
+
+===== NoNerdFont.dc.html
+ 8 · NO NERD FONT
+The rail without a Nerd Font
+Every glyph from the Nerd Font's private area, replaced by what any font draws.
+nerd
+work  ╭─
+ 1   │
+ 2   │
+!3 󰈙  │
+ 4 󰒋² │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+ net  │
+↓1.2M │
+↑40K  │
+      │
+disk  │
+ 61%  │
+      │
+ git  │
+main  │
+ +2   │
+      │
+     │
+ 12%  │
+      │
+     │
+24.1G │
+      │
+10:45 │
+Mo 14 ╰───
+plain
+work  ╭─
+ 1    │
+ 2    │
+!3    │
+ 4 ⧉² │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+ net  │
+↓1.2M │
+↑40K  │
+      │
+disk  │
+ 61%  │
+      │
+ git  │
+main  │
+ +2   │
+      │
+ cpu  │
+ 12%  │
+      │
+ mem  │
+24.1G │
+      │
+10:45 │
+Mo 14 ╰───
+sidebar
+ work                   ╭─
+                        │
+ 1   zsh                │
+ 2   nvim               │
+!3   logs               │
+ 4 ⧉ vps [2]            │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+ bar.rs                 │
+ (~/src/ranma/src) -    │
+ NVIM                   │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+                        │
+ ↓ 1.2M  ↑ 40K          │
+ disk 61%   main +2     │
+ cpu 12%    mem 24.1G   │
+ Mon 14 Dec       10:45 ╰───
+Without a Nerd Font
+bar.glyphs = "plain" (the default, as [icons] is empty by default): a module's head is its name, as plugins' already are. cpu over 12% reads the same.
+Workspaces: the number and the state mark, no program glyph. The marks are plain Unicode every font has: ! urgent, • printed while hidden, the filled row for current.
+A holder of a ranma shows ⧉, the nested sign ranma already draws, and its count.
+Message marks: ! in bar_urgent or bar_accent.
+Box drawing (├ ╰ │ ┤) and quadrants (▖ ▌ ▘) are not Nerd Font: every terminal font has them.
+Arrows and round caps need a Nerd Font in any bar; without one the shapes are the plain one.
+
+===== Widths.dc.html
+ 9 · WIDTHS · THE TIME
+Rail widths, and the time vertically
+The same rail at 4, 5 and 6 columns, and the time three ways.
+4 cols
+wo… ╭─
+ 1 │
+ 2 │
+!3󰈙 │
+ 4󰒋 │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+net │
+↓1M │
+40K │
+    │
+dis │
+61% │
+    │
+git │
+ma… │
++2  │
+    │
+   │
+12% │
+    │
+   │
+24G │
+    │
+10  │
+45  │
+14  ╰──
+5 cols
+work ╭─
+ 1  │
+ 2  │
+!3 󰈙 │
+ 4 󰒋 │
+     │
+     │
+     │
+     │
+     │
+     │
+     │
+     │
+     │
+     │
+net  │
+↓1M  │
+↑40K │
+     │
+disk │
+61%  │
+     │
+git  │
+main │
+ +2  │
+     │
+    │
+12%  │
+     │
+    │
+24G  │
+     │
+ 10  │
+ 45  │
+ 14  ╰──
+6 cols
+work  ╭─
+ 1   │
+ 2   │
+!3 󰈙  │
+ 4 󰒋² │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+ net  │
+↓1.2M │
+↑40K  │
+      │
+disk  │
+ 61%  │
+      │
+ git  │
+main  │
+ +2   │
+      │
+     │
+ 12%  │
+      │
+     │
+24.1G │
+      │
+10:45 │
+Mo 14 ╰──
+the time
+down    two     one
+ 1      10      10:45
+ 0      45      Mo 14
+ :      14
+ 4
+ 5
+Width: 6, not 4
+With an odd content width a one-cell icon sits in the middle; with an even one it leans.
+Five columns hold every value here whole (24.1G, 100%, 1.2M) and the time on one row (10:45). Four must drop fractions (24G); three must drop units too (40K loses its arrow).
+So rail_width = 6: five of content and the gutter, 5% of 120 columns. 4 and 5 stay possible, the values shortening as shown.
+Shortening a value, in order
+Drop the fraction (24.1G → 24G), then a leading arrow (↓1M → 1M), then the unit sign (100% → 100), then cut with ….
+The time
+Down, a character per row: 4 rows (5 with the colon), and digits read downwards are read slowly.
+Two rows, 10 over 45: 2 rows; the form for widths 3 and 4.
+One row, 10:45: from width 5.
+The date goes under the time in bar_dim: Mo 14 (five cells) at width 5, the day 14 below. It is the first thing the clock gives up; the tooltip keeps Mon 14 Dec  10:45.
+
+===== NestedSidebar.dc.html
+ 13 · RANMA INSIDE RANMA · SIDEBAR
+A ranma inside ranma, on the sidebar
+The holder's own number first, then the inner's workspaces under it:  4 [1:nvim 2:logs]  turned on its side.
+ work                   ╭─ init.lua - NVIM ─────────────────────────────────────╮╭─ journalctl -f ─────────────────────╮
+                        │  1 -- ~/.config/ranma/init.lua on vps                 ││Dec 14 10:44:51 vps sshd[812]: Accept│
+ 1  zsh                │  2 ranma.bar {                                        ││Dec 14 10:44:58 vps caddy[401]: GET /│
+ 2  nvim               │  3   left = { "mode", "workspaces" },                 ││Dec 14 10:45:02 vps caddy[401]: GET /│
+!3 󰈙 logs               │  4   right = { "disk", "cpu", "mem" },                ││Dec 14 10:45:07 vps kumiko[977]: sync│
+ 4 󰒋 vps                │  5 }                                                  ││Dec 14 10:45:09 vps caddy[401]: GET /│
+   ├ 1  nvim           │  6 -- its theme: [bar] position = "right"             ││Dec 14 10:45:11 vps kumiko[977]: back│
+   ╰ 2 󰈙 logs           │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+                        │                                                       ││                                     │
+ ↓ 1.2M  ↑ 40K          │                                                       ││                                     │
+ disk 91%   deploy      │                                                       ││                                     │
+  cpu 3%    mem 1.2G  │                                                       ││                                     │
+ Mon 14 Dec       10:45 ╰───────────────────────────────────────────────────────╯╰─────────────────────────────────────╯
+One bar for all of them
+Workspace 4 holds a ranma on vps and the focus is in it: its workspaces hang under the holder as an indented list, a tree in separator, the one it shows in bold bar_accent.
+The inner ranma draws no bar, wherever its own theme puts it (position = "right" on vps): one bar, the outer's, on the outer's side.
+Modules follow the focus by name, as today: disk 91%, git deploy, cpu, mem are vps's; the clock is the desk's (nested = "own").
+With nested_bar = "inner" the outer draws the inner's modules and look in its own side form: the inner's ranma.bar sides become top, middle and bottom here too.
+A ranma two levels deep: on the sidebar each level indents two more columns; on the rail there is no room to indent again, so the deeper holder stays one row, collapsed with its count, its workspaces in its tooltip.
+No title in the middle: the pane holding the ranma shows none (title nested = "hide").
+
+===== NestedRail.dc.html
+ 13 · RANMA INSIDE RANMA · RAIL
+A ranma inside ranma, on the rail
+The holder's own number first, then the inner's workspaces under it:  4 [1:nvim 2:logs]  turned on its side.
+work  ╭─ init.lua - NVIM ────────────────────────────────────────────────╮╭─ journalctl -f ────────────────────────────╮
+ 1   │  1 -- ~/.config/ranma/init.lua on vps                            ││Dec 14 10:44:51 vps sshd[812]: Accepted publ│
+ 2   │  2 ranma.bar {                                                   ││Dec 14 10:44:58 vps caddy[401]: GET /kumiko │
+!3 󰈙  │  3   left = { "mode", "workspaces" },                            ││Dec 14 10:45:02 vps caddy[401]: GET /api/boa│
+ 4 󰒋  │  4   right = { "disk", "cpu", "mem" },                           ││Dec 14 10:45:07 vps kumiko[977]: sync: 3 car│
+├1   │  5 }                                                             ││Dec 14 10:45:09 vps caddy[401]: GET /kumiko/│
+╰2 󰈙  │  6 -- its theme: [bar] position = "right"                        ││Dec 14 10:45:11 vps kumiko[977]: backup: fai│
+      │                                                                  ││                                            │
+      │                                                                  ││                                            │
+      │                                                                  ││                                            │
+      │                                                                  ││                                            │
+      │                                                                  ││                                            │
+      │                                                                  ││                                            │
+      │                                                                  ││                                            │
+      │                                                                  ││                                            │
+      │                                                                  ││                                            │
+      │                                                                  ││                                            │
+ net  │                                                                  ││                                            │
+↓1.2M │                                                                  ││                                            │
+↑40K  │                                                                  ││                                            │
+      │                                                                  ││                                            │
+disk  │                                                                  ││                                            │
+ 91%  │                                                                  ││                                            │
+      │                                                                  ││                                            │
+ git  │                                                                  ││                                            │
+depl… │                                                                  ││                                            │
+      │                                                                  ││                                            │
+     │                                                                  ││                                            │
+ 3%   │                                                                  ││                                            │
+      │                                                                  ││                                            │
+     │                                                                  ││                                            │
+1.2G  │                                                                  ││                                            │
+      │                                                                  ││                                            │
+10:45 │                                                                  ││                                            │
+Mo 14 ╰──────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────╯
+One bar for all of them
+Workspace 4 holds a ranma on vps and the focus is in it: its workspaces hang under the holder as an indented list, a tree in separator, the one it shows in bold bar_accent.
+The inner ranma draws no bar, wherever its own theme puts it (position = "right" on vps): one bar, the outer's, on the outer's side.
+Modules follow the focus by name, as today: disk 91%, git deploy, cpu, mem are vps's; the clock is the desk's (nested = "own").
+With nested_bar = "inner" the outer draws the inner's modules and look in its own side form: the inner's ranma.bar sides become top, middle and bottom here too.
+A ranma two levels deep: on the sidebar each level indents two more columns; on the rail there is no room to indent again, so the deeper holder stays one row, collapsed with its count, its workspaces in its tooltip.
+No title in the middle: the pane holding the ranma shows none (title nested = "hide").
+
+===== NestedLabel.dc.html
+ 13c · RANMA INSIDE RANMA · NOT FOCUSED
+When the focus is beside it
+The rail shows the holder collapsed (4 with ²); the inner's workspaces go on its pane's border, as today.
+work  ╭─ zsh ─────────────────────────────────────────────────╮╭───────────────────────────────────────────────────────╮
+ 1   │~/src/ranma main ❯ cargo test bar::                    ││                                                       │
+ 2   │   Compiling ranma v0.6.0 (/home/me/src/ranma)         ││   1 -- ~/.config/ranma/init.lua on vps                │
+!3 󰈙  │    Finished `test` profile in 8.31s                   ││   2 ranma.bar {                                       │
+ 4 󰒋² │     Running unittests src/main.rs                     ││   3   left = { "mode", "workspaces" },                │
+      │running 31 tests                                       ││   4   right = { "disk", "cpu", "mem" },               │
+      │test bar::tests::sides_land_where_they_belong ... ok   ││   5 }                                                 │
+      │test bar::tests::a_cut_pill_keeps_its_closing_cap ... o││   6 -- its theme: [bar] position = "right"            │
+      │test bar::tests::separators_only_between_non_empty_modu││                                                       │
+      │test bar::tests::a_rule_never_dangles ... ok           ││                                                       │
+      │test bar::tests::right_wins_then_left_then_centre_trunc││                                                       │
+      │test bar::tests::wide_characters_count_as_two ... ok   ││                                                       │
+      │test bar::tests::rail_stacks_icon_over_value ... ok    ││                                                       │
+      │test bar::tests::rail_drops_gaps_before_modules ... ok ││                                                       │
+      │                                                       ││                                                       │
+      │test result: ok. 31 passed; 0 failed; 0 ignored        ││                                                       │
+ net  │                                                       ││                                                       │
+↓1.2M │~/src/ranma main +2 ❯                                  ││                                                       │
+↑40K  │                                                       ││                                                       │
+      │                                                       ││                                                       │
+disk  │                                                       ││                                                       │
+ 61%  │                                                       ││                                                       │
+      │                                                       ││                                                       │
+ git  │                                                       ││                                                       │
+main  │                                                       ││                                                       │
+ +2   │                                                       ││                                                       │
+      │                                                       ││                                                       │
+     │                                                       ││                                                       │
+ 12%  │                                                       ││                                                       │
+      │                                                       ││                                                       │
+     │                                                       ││                                                       │
+24.1G │                                                       ││                                                       │
+      │                                                       ││                                                       │
+10:45 │                                                       ││                                                       │
+Mo 14 ╰───────────────────────────────────────────────────────╯╰─ vps [1:nvim 2:logs] ─────────────────────────────────╯
+The label's edge
+Today the label sits right-aligned "on the edge nearest the bar". A side bar has no horizontal edge nearest it.
+Proposed: the bottom edge, aligned to the bar's side: left-aligned for a left bar, right-aligned for a right bar. The eye that left the rail finds it in the same corner.
+Everything else as today: the current one bold, an urgent one in ws_urgent,  WM  if it was left in WM mode; names give way first as the pane narrows.
+
+===== Roles.dc.html
+ SPEC · ROLES
+The colour role of every part
+Every part rests on a role the theme already has. One new role, bar_edge, defaults to separator, so a theme rendered from the wallpaper styles it without knowing it exists.
+Parts and roles
+Part | Role | Note |
+Rail and sidebar ground; gutter | bar_bg | as the bar's row today |
+Mode chip | mode_bg, mode_fg, styles.mode | first row; cut to the content |
+WM stripe | mode_bg | the gutter, full height |
+Session | bar_accent | as today |
+Current workspace | ws_active_bg, ws_active_fg, styles.ws_active | a row across the content |
+Occupied / empty | ws_occupied / ws_empty |  |
+Urgent | ws_urgent, mark ! bold |  |
+Printed while hidden | ws_activity, mark • | unset: bar_accent |
+Workspace under the pointer | ws_hover_bg, ws_hover_fg | unset: as it is |
+Holder count ² / [2] | bar_dim |  |
+Nested tree ├ ╰ | separator |  |
+Inner current workspace | its session's accent, bold | bar_accent here |
+Module head (icon or name) | bar_dim; on a ground module_dim | new use of existing roles |
+Module value | its style: bar_fg, bar_dim, bar_accent, bar_urgent, or its role | on a ground: module_fg and kin |
+Time / date | bar_fg bold / bar_dim | the bold is the rail form's |
+Title (sidebar) | bar_fg | as today |
+Message mark on the rail | bar_accent; error bar_urgent | centre row |
+Tooltip and message flag | ground toast_bg, text toast_fg, border and tick bar_dim (tooltip), bar_accent (message), bar_urgent (error) | today's tooltip and toast borders |
+Edge, closed rail | nothing; with no pane borders, a rule in bar_edge |  |
+Edge, open bar over panes | rule │ in bar_edge | new role colors.bar_edge, unset: separator |
+Pill on the rail | module_bg ground, module_fg text, ▖ ▌ ▘ in module_bg | or the role's bg |
+Powerline on the rail | the role's bg and fg, arrow in the gutter in the role's bg |  |
+separator module on a side | ─ across the content in separator | │ turned on its side |
+
+===== Keys.dc.html
+
+SPEC · KEYS
+Theme and config keys
+Names, values and defaults. Where a side bar goes and how it looks is the theme's, as bar.position is; timings and binds are init.lua's.
+Theme
+Key | Values | Default | Meaning |
+bar.position | "left", "right" added | "bottom" | a side bar of the bar ranma already has |
+bar.side_form | "rail", "sidebar", "open" | "rail" | "open": a rail that opens into the sidebar under the pointer |
+bar.rail_width | 4-10 | 6 | columns the panes give up, gutter included (5 of content) |
+bar.sidebar_width | 16-48 | 24 | the sidebar, and the open rail |
+bar.side_min_panes | cells | 60 | columns a side bar must leave: a sidebar that cannot becomes an open-on-hover rail; a rail that cannot goes to the bottom row |
+bar.side_min_rows | rows | 10 | under it, the bar goes to the bottom row |
+bar.edge | "auto", "rule", "none" | "auto" | the closed bar's edge: nothing beside bordered panes, a rule otherwise. The open bar always has its rule |
+bar.glyphs | "plain", "nerd" | "plain" | the built-in modules' icons; plain heads are names |
+[bar.icons] | module = glyph | none | a module's icon over its own: git = "\ue725" |
+bar.side_title_lines | 1-5 | 3 | the title's lines in a sidebar |
+bar.side_separator | text | "" | a row between stacked modules; │ in bar.separator is never drawn sideways |
+[bar.rail] pill_edge | three characters | "▖▌▘" | a pill's pane-side edge on the rail (mirrored on the right) |
+colors.bar_edge | colour | separator | the open bar's rule |
+A module: ranma.module(name, { … })
+Option | Values | Default | Meaning |
+icon | one glyph, 1-2 cells | none | its head on a rail and before its text in a sidebar; a plugin sets it, the theme's [bar.icons] wins |
+rail | "stack", "value", "icon", "hide", or a function | "stack" | head over value; value alone; head alone (text in the tooltip); not on a rail. A function gets the width and returns up to three strings |
+rail_format | a format | its fields one per row, else its %s, else its text less a leading own name | the value rows: "{down}\n{up}" |
+tooltip | function → { title, lines, keys } | its bar text | up to two more lines in its tooltip |
+click_hint | text | none | the tooltip's key row: click btop |
+title: rail | "auto" | "auto" | hidden while the focused pane's border shows its title; else its program's glyph, the title in the tooltip |
+Settings, actions, Lua
+Name | Kind | Default | Meaning |
+bar_open_delay | ms | 300 | ranma.set: rest before the rail opens |
+bar_close_delay | ms | 400 | ranma.set: after the pointer leaves the open bar |
+bar_tooltip_delay | ms | 150 | ranma.set: rest before a rail tooltip, the hover hook's |
+bar open / close / toggle | action | shift+b in WM mode | opens the sidebar over the panes until the next key, which still does what it does |
+ranma.tooltip({ bar = "mem" }, …) | anchor |  | a tooltip anchored to a bar module, for plugins |
+A config
+# theme
+[bar]
+position = "left"
+side_form = "open"     # rail, sidebar, open
+glyphs = "nerd"
+[bar.icons]
+git = "\ue725"
+-- init.lua: unchanged sides; left, center, right are top, middle, bottom
+ranma.module("net", { rail_format = "{down}\n{up}" })
+ranma.module("mem", { click_hint = "btop", on_click = function() ranma.action("exec btop") end })
+ranma.set { bar_open_delay = 300, bar_close_delay = 400 }
+
+===== Rules.dc.html
+ SPEC · RULES
+Opening, giving way, and what the brief gets wrong
+The order things give way, how the rail opens, where the rest of ranma's bar-shaped things go, and corrections to the brief.
+Opening and closing
+Opens when the pointer has rested in the rail for bar_open_delay (300 ms): every motion event restarts the count. A pointer crossing to the screen edge, or sliding down the rail, never rests and never opens it.
+Never while a button is held (a drag across the edge, a selection), nor within 300 ms of a key, so typing with the pointer parked on the rail does not open it.
+Closes bar_close_delay (400 ms) after the pointer leaves the open area, so a pointer overshooting by a column does not close it; at once on Esc or a click outside.
+A key opens it too: bar toggle, bound to shift+b in WM mode. Opened by a key it closes on the next key, which still does what it does, as a tooltip does. With mouse = "off" this is how the rail is read in full.
+No animation: closed in one frame, open in the next.
+The rail, as rows run out
+The gaps between modules, from the top of the bottom stack down.
+The date, into the clock's tooltip.
+Second values (↑40K, +2), lowest priority first, then those with none.
+Modules with a priority, whole, lowest first.
+Modules with none are cut: head and value become one row (󰍛12%, d61%).
+Expanded nested workspaces collapse to their holder, except the focus's own.
+The session row.
+A ⋯ row ending the bottom stack, opening the sidebar.
+Under side_min_rows, the bottom row.
+The sidebar, as rows run out
+Blank lines between sections.
+Title lines, three down to one.
+Modules on lines of their own start sharing, cut with … to half the line.
+Modules with a priority, lowest first.
+Names of workspaces, inner ones first, as the nested bar's steps do; numbers stay.
+As columns run out
+A sidebar that would leave fewer than side_min_panes (60) columns becomes a rail that opens: closed it costs 6, open it is the sidebar.
+A rail that would leave fewer goes to the bottom row, size and all.
+Beside the rest of ranma
+Toolbars stay the outermost rows, across the whole width; the side bar runs between them. A beside toolbar has no bar row to sit in, so it goes to the bottom.
+The large bar is for a row: a side bar ignores size = "large", which applies again when it falls back to the bottom row (a phone always does).
+The which-key hint stands on the bar's left end today; beside a side bar it hangs from the mode chip's row, beside the bar.
+The monocle strip folding into the bar under 30 rows (Strip::InBar): with a side bar it never folds; it keeps its own row over the pane.
+pane_strip on a side: one line per pane in a sidebar; on a rail, the count 2/4 as its value.
+max_width = "30%" on a side bar is a share of the sidebar's line, not of the screen; on a rail it has nothing to act on.
+What the brief gets wrong
+A rail of 4. An even width cannot centre a one-cell icon, and four columns cut 24.1G and the time. Six (five of content) holds every value here.
+"Today's plugin tooltips" anchor only to pane cells ({ pane, line, col, span }) and are kept off the bar and the anchor's row. A rail tooltip needs a bar anchor, built in for modules and offered to plugins as { bar = "name" }, and the rule changes: beside the anchor, on its row.
+"On a rail there is nothing to cut." There is: a module's rows. Three rows become two, two become one; that is the rail's ….
+The label of an unfocused nested ranma goes "on the edge nearest the bar". A side bar has no horizontal edge; it needs the rule on board 13c.
+center becomes the middle only for messages: the title, its usual tenant, has nowhere to go on a rail and is already on the focused border, so the middle stays empty there.
+"Opening on hover … while the pointer is on it": once open, "on it" must mean the open area, or the bar closes the moment the pointer moves onto what it opened.
+The which-key hint, a beside toolbar and the monocle strip all assume a bar row; none is in the brief. Rules above.
+Status: finished
+

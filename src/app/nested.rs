@@ -100,6 +100,16 @@ impl OwnBar {
             .and_then(|t| crate::theme::bar_look(&t).map(|l| (l, t)));
         let look = theirs.map(|((mut bar, roles), source)| {
             bar.position = config.theme.bar.position;
+            // Where it is and how much of the screen it takes are this
+            // terminal's: focus going into a pane must never resize it.
+            let mine = &config.theme.bar;
+            bar.side_form = mine.side_form;
+            bar.rail_width = mine.rail_width;
+            bar.sidebar_width = mine.sidebar_width;
+            bar.side_min_panes = mine.side_min_panes;
+            bar.side_min_rows = mine.side_min_rows;
+            bar.edge = mine.edge;
+            bar.glyphs = mine.glyphs;
             let mut merged = config.theme.roles.clone();
             merged.extend(roles);
             (
@@ -768,8 +778,8 @@ impl App {
 
     /// The compact labels of the panes whose ranma reports but is not on the
     /// focus path, so this bar does not show its workspaces: on the edge of
-    /// the pane's border nearest the bar, or, with no border, over the end of
-    /// the pane's own row there. Drawing and clicks both read this.
+    /// the pane's border nearest the bar (the bottom one, with the bar down a
+    /// side), or, with no border, over the end of the pane's own row there. Drawing and clicks both read this.
     pub fn nest_labels(&self, frame: &Frame) -> Vec<NestLabel> {
         let top = self.config.theme.bar.position == crate::theme::BarPosition::Top;
         frame
@@ -792,6 +802,13 @@ impl App {
                     return None;
                 }
                 let (dx, step, pieces) = place(r, &host, rect.w, v.id)?;
+                // At the end nearest the bar: a left one's is the left.
+                let dx = if self.bar_side() == Some(crate::chrome::Side::Left) {
+                    let w = crate::bar::width(&pieces) as u16;
+                    rect.w.saturating_sub(dx + w)
+                } else {
+                    dx
+                };
                 Some(NestLabel {
                     pane: v.id,
                     x: rect.x + dx,

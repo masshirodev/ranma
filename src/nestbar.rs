@@ -899,6 +899,92 @@ fn click_for(path: &[u8]) -> Option<Click> {
     }
 }
 
+/// A workspace of a ranma inside this one, as a line of a tree under its
+/// holder: what brackets are on a bar that is a row (card c525).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeRow {
+    /// 1 for the workspaces of the ranma in a workspace here.
+    pub depth: usize,
+    /// For each level above, whether its line goes on below this one.
+    pub trunk: Vec<bool>,
+    /// The last of its set.
+    pub last: bool,
+    pub label: String,
+    pub name: Option<String>,
+    pub style: Style,
+    pub mark: char,
+    pub click: Option<Click>,
+    /// It holds a ranma whose workspaces are not drawn: how many.
+    pub count: Option<usize>,
+}
+
+/// The workspaces of `r`, the ranma held at `path`, and of the ranmas on the
+/// path inside it, `deepest` levels down. `all` expands those off the path.
+pub fn tree(r: &Report, path: &[u8], on_path: bool, all: bool, deepest: usize) -> Vec<TreeRow> {
+    let mut out = Vec::new();
+    grow(&mut out, r, path, on_path, all, deepest, &[]);
+    out
+}
+
+fn grow(
+    out: &mut Vec<TreeRow>,
+    r: &Report,
+    path: &[u8],
+    on_path: bool,
+    all: bool,
+    deepest: usize,
+    trunk: &[bool],
+) {
+    let depth = trunk.len() + 1;
+    let rows = r.ws.len() + usize::from(r.scratch);
+    for i in 0..rows {
+        // The scratchpad after the workspaces, as everywhere.
+        let w = r.ws.get(i);
+        let n = w.map_or(0, |w| w.n);
+        let cur = w.map_or(r.scratch_shown, |w| w.n == r.current);
+        let nest = match w {
+            Some(w) => w.nest.as_deref(),
+            None => r.scratch_nest.as_deref(),
+        };
+        let here = on_path && cur;
+        let open = nest.filter(|_| depth < deepest && (here || all));
+        let urgent =
+            w.is_some_and(|w| w.urgent) || nest.is_some_and(|n| open.is_none() && n.any_urgent());
+        let activity = w.is_some_and(|w| w.activity);
+        let style = match () {
+            _ if here && open.is_none() => Style::WsInner(r.accent),
+            _ if cur => Style::WsHolder,
+            _ if urgent => Style::WsUrgent,
+            _ if activity => Style::WsActivity,
+            _ if w.is_none_or(|w| w.occ) => Style::WsOccupied,
+            _ => Style::WsEmpty,
+        };
+        let mut at = path.to_vec();
+        at.push(n);
+        let last = i + 1 == rows;
+        out.push(TreeRow {
+            depth,
+            trunk: trunk.to_vec(),
+            last,
+            label: w.map_or("S".into(), |w| w.n.to_string()),
+            name: w.and_then(|w| w.name.clone()),
+            style,
+            mark: match () {
+                _ if urgent && !cur => '!',
+                _ if activity && !cur => '•',
+                _ => ' ',
+            },
+            click: click_for(&at),
+            count: nest.filter(|_| open.is_none()).and_then(in_use),
+        });
+        if let Some(n) = open {
+            let mut below = trunk.to_vec();
+            below.push(!last);
+            grow(out, n, &at, here, all, deepest, &below);
+        }
+    }
+}
+
 /// How many workspaces a ranma has in use, for a collapsed holder to say:
 /// `1:vps[2]` reads as "two in there" without expanding it. Only workspaces
 /// in use: its current empty one, or a `show = "all"` list, would inflate it.
@@ -1223,6 +1309,50 @@ mod tests {
     /// A shown scratchpad is where its ranma is, so its `S` takes the colour
     /// that ranma's current workspace would: the inner accent on the path,
     /// the holder's colour off it, and plain occupied when it is hidden.
+    /// The brackets of a row, as lines: the path open, what is off it
+    /// counted, and a rail's one level.
+    #[test]
+    fn a_tree_is_the_brackets_on_lines() {
+        let mut deep = ws(2, "pc");
+        deep.nest = Some(Box::new(report(1, vec![ws(1, "zsh"), ws(2, "top")])));
+        let mut far = ws(3, "box");
+        far.nest = Some(Box::new(report(1, vec![ws(1, "zsh")])));
+        far.urgent = true;
+        let mut r = report(2, vec![ws(1, "nvim"), deep, far]);
+        r.scratch = true;
+        let draw = |rows: &[TreeRow]| -> Vec<String> {
+            rows.iter()
+                .map(|t| {
+                    format!(
+                        "{}{}{}{}{}",
+                        t.mark,
+                        " |".repeat(t.trunk.len()),
+                        if t.last { "`" } else { "+" },
+                        t.label,
+                        t.count.map_or(String::new(), |k| format!("[{k}]"))
+                    )
+                })
+                .collect()
+        };
+        let t = tree(&r, &[4], true, false, 9);
+        assert_eq!(draw(&t), [" +1", " +2", "  |+1", "  |`2", "!+3[1]", " `S"]);
+        assert_eq!(t[2].style, Style::WsInner(None));
+        assert_eq!(t[1].style, Style::WsHolder);
+        assert_eq!(
+            t[3].click,
+            Some(Click::Nested {
+                holder: 4,
+                depth: 2,
+                path: [2, 2, 0, 0]
+            })
+        );
+        let t = tree(&r, &[4], true, true, 9);
+        assert_eq!(t.len(), 7, "all of them open");
+        let t = tree(&r, &[4], true, true, 1);
+        assert_eq!(draw(&t), [" +1", " +2[2]", "!+3[1]", " `S"]);
+        assert_eq!(t[1].style, Style::WsInner(None), "the end of what shows");
+    }
+
     #[test]
     fn a_shown_inner_scratchpad_looks_current() {
         let s_style = |set: &Report, on_path: bool| {
