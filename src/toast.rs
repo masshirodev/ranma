@@ -37,7 +37,13 @@ pub struct Toast {
     /// in the theme's dim colour.
     pub detail: Option<String>,
     pub level: Level,
+    /// How far along a job it reports is (an upload, a download): drawn as a
+    /// bar under its text.
+    pub progress: Option<Progress>,
     pub expires: Instant,
+    /// How long it was given when it came or last changed: what a nested
+    /// ranma tells the one around it, which times it on its own clock.
+    pub timeout: Duration,
     /// When `expires` was set: a hold that began earlier (see
     /// [`Toasts::hold`]) took none of this toast's time before it.
     timed_at: Instant,
@@ -50,11 +56,21 @@ pub struct Icon {
     pub style: crate::bar::Style,
 }
 
+/// How much of a job is done: bytes, and the whole when it is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Progress {
+    pub done: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
+}
+
 /// Which part of a toast a laid-out line is: its text (the icon starts the
-/// first) or its detail.
+/// first), its progress bar, or its detail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
     Text,
+    /// `█` for what is done, `░` for what is left, then the count.
+    Bar,
     Detail,
 }
 
@@ -68,6 +84,24 @@ pub struct Line {
 /// The most rows a detail takes: where something happened, or what to do
 /// about it (a missing theme role's fix, with an example, takes four).
 const DETAIL_LINES: usize = 4;
+
+/// Everything a toast says, to make one or remake it whole
+/// ([`Toasts::push_spec`], [`Toasts::replace`]): what a nested ranma's toast
+/// brings with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spec {
+    pub source: Option<String>,
+    pub text: String,
+    pub icon: Option<Icon>,
+    pub detail: Option<String>,
+    pub level: Level,
+    pub progress: Option<Progress>,
+}
+
+/// Trimmed, and `None` when that leaves nothing.
+fn clean(s: Option<String>) -> Option<String> {
+    s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
 
 #[derive(Debug, Default)]
 pub struct Toasts {
@@ -114,7 +148,9 @@ impl Toasts {
             icon: None,
             detail: None,
             level,
+            progress: None,
             expires: now + timeout,
+            timeout,
             timed_at: now,
         });
         if self.list.len() > MAX_SHOWN {
@@ -137,9 +173,7 @@ impl Toasts {
         let id = self.push(text, level, timeout, now)?;
         let t = self.list.last_mut().expect("just pushed");
         t.icon = icon.filter(|i| !i.text.trim().is_empty());
-        t.detail = detail
-            .map(|d| d.trim().to_string())
-            .filter(|d| !d.is_empty());
+        t.detail = clean(detail);
         Some(id)
     }
 
@@ -169,8 +203,68 @@ impl Toasts {
         t.text = text.into();
         t.level = level;
         t.expires = now + timeout;
+        t.timeout = timeout;
         t.timed_at = now;
         true
+    }
+
+    /// Put a progress bar on a toast, move it, or take it off (`None`).
+    /// False if the toast is gone.
+    pub fn set_progress(&mut self, id: u64, progress: Option<Progress>) -> bool {
+        let Some(t) = self.list.iter_mut().find(|t| t.id == id) else {
+            return false;
+        };
+        t.progress = progress;
+        true
+    }
+
+    /// Make a toast all over again from `spec`, keeping its place in the
+    /// stack and timing it from now. False if it is gone.
+    pub fn replace(&mut self, id: u64, spec: Spec, timeout: Duration, now: Instant) -> bool {
+        let Some(t) = self.list.iter_mut().find(|t| t.id == id) else {
+            return false;
+        };
+        let Some(text) = clean(Some(spec.text)) else {
+            return false;
+        };
+        t.text = text;
+        t.source = clean(spec.source);
+        t.icon = spec.icon.filter(|i| !i.text.trim().is_empty());
+        t.detail = clean(spec.detail);
+        t.level = spec.level;
+        t.progress = spec.progress;
+        t.expires = now + timeout;
+        t.timeout = timeout;
+        t.timed_at = now;
+        true
+    }
+
+    /// A toast made whole from `spec`: its id, or `None` for blank text.
+    pub fn push_spec(&mut self, spec: Spec, timeout: Duration, now: Instant) -> Option<u64> {
+        let progress = spec.progress;
+        let id = self.push_from(spec.source, spec.text, spec.level, timeout, now)?;
+        let t = self.list.last_mut().expect("just pushed");
+        t.icon = spec.icon.filter(|i| !i.text.trim().is_empty());
+        t.detail = clean(spec.detail);
+        t.progress = progress;
+        Some(id)
+    }
+
+    /// Let a toast go as soon as nothing holds it: now, or when the pointer
+    /// leaves the toasts (its sender is done with it, but the owner may be
+    /// reading it). False if it is gone.
+    pub fn expire_soon(&mut self, id: u64, now: Instant) -> bool {
+        let Some(t) = self.list.iter_mut().find(|t| t.id == id) else {
+            return false;
+        };
+        t.expires = now;
+        t.timed_at = now;
+        true
+    }
+
+    /// Every toast, oldest first.
+    pub fn iter(&self) -> impl Iterator<Item = &Toast> {
+        self.list.iter()
     }
 
     /// The id the last push got.
@@ -287,7 +381,7 @@ impl Toasts {
             } else {
                 y.saturating_sub(top)
             } as usize;
-            let text_rows = lines.iter().filter(|l| l.part == Part::Text).count();
+            let text_rows = lines.iter().filter(|l| l.part != Part::Detail).count();
             if lines.len() + 2 > room && text_rows + 2 <= room {
                 let cut = lines.len() > room - 2;
                 lines.truncate(room - 2);
@@ -364,6 +458,12 @@ fn toast_lines(t: &Toast, cols: usize) -> Vec<Line> {
             part: Part::Text,
         })
         .collect();
+    if let Some(p) = t.progress {
+        out.push(Line {
+            text: bar_line(p, cols),
+            part: Part::Bar,
+        });
+    }
     if let Some(d) = &t.detail {
         out.extend(wrap(d, cols, DETAIL_LINES).into_iter().map(|text| Line {
             text,
@@ -371,6 +471,52 @@ fn toast_lines(t: &Toast, cols: usize) -> Vec<Line> {
         }));
     }
     out
+}
+
+/// A progress bar `cols` wide, the count after it: `██████░░░░ 60% 3.0/5.0 MB`.
+/// With no whole to measure against, only what has come so far. Always the
+/// full width, so a toast whose text changes does not change size.
+pub fn bar_line(p: Progress, cols: usize) -> String {
+    let Some(total) = p.total.filter(|t| *t > 0) else {
+        let label = bytes(p.done);
+        return format!("{label:>cols$}");
+    };
+    let done = p.done.min(total);
+    let pct = done * 100 / total;
+    let label = format!("{pct:>3}% {}/{}", bytes_in(done, total), bytes(total));
+    let label = if width(&label) + 6 <= cols {
+        label
+    } else {
+        format!("{pct:>3}%")
+    };
+    let cells = cols.saturating_sub(width(&label) + 1);
+    let filled = (cells as u64 * done / total) as usize;
+    format!(
+        "{}{} {label}",
+        "█".repeat(filled),
+        "░".repeat(cells - filled)
+    )
+}
+
+const UNITS: [(&str, u64); 3] = [("GB", 1 << 30), ("MB", 1 << 20), ("KB", 1 << 10)];
+
+/// A size as a person reads it: `512 B`, `3.4 KB`, `1.2 MB`.
+pub fn bytes(n: u64) -> String {
+    UNITS
+        .iter()
+        .find(|(_, u)| n >= *u)
+        .map_or(format!("{n} B"), |(name, u)| {
+            format!("{:.1} {name}", n as f64 / *u as f64)
+        })
+}
+
+/// `n` in the unit `total` is shown in, without the unit: the `1.2` of
+/// `1.2/3.0 MB`.
+fn bytes_in(n: u64, total: u64) -> String {
+    match UNITS.iter().find(|(_, u)| total >= *u) {
+        Some((_, u)) => format!("{:.1}", n as f64 / *u as f64),
+        None => n.to_string(),
+    }
 }
 
 /// A toast's lines: `source: text` wrapped to three, if that fits whole;
@@ -708,6 +854,92 @@ mod tests {
         assert_eq!(detail.len(), DETAIL_LINES);
         assert!(detail[DETAIL_LINES - 1].text.ends_with('…'));
         assert_eq!(lines[0].text, "done", "no icon, no indent");
+    }
+
+    #[test]
+    fn a_bar_fills_its_width_and_says_how_much() {
+        let p = |done, total| Progress { done, total };
+        let half = bar_line(p(5 << 20, Some(10 << 20)), 40);
+        assert_eq!(width(&half), 40, "{half}");
+        assert!(half.ends_with(" 50% 5.0/10.0 MB"), "{half}");
+        // The bar, a space, then the count.
+        let cells = 40 - 1 - width(" 50% 5.0/10.0 MB");
+        assert_eq!(half.chars().filter(|c| *c == '█').count(), cells / 2);
+        assert_eq!(
+            half.chars().filter(|c| *c == '░').count(),
+            cells - cells / 2
+        );
+        // Narrow: the percentage alone.
+        let narrow = bar_line(p(1, Some(4)), 12);
+        assert_eq!(width(&narrow), 12);
+        assert!(narrow.ends_with(" 25%"), "{narrow}");
+        // More than the whole (a file that grew) is a full bar, not a panic.
+        assert!(!bar_line(p(9, Some(4)), 20).contains('░'));
+        // No whole to measure against: what came, right-aligned.
+        assert_eq!(bar_line(p(1536, None), 10), "    1.5 KB");
+        assert_eq!(bar_line(p(0, Some(0)), 5), "  0 B");
+    }
+
+    #[test]
+    fn sizes_read_as_a_person_reads_them() {
+        assert_eq!(bytes(512), "512 B");
+        assert_eq!(bytes(3 << 10), "3.0 KB");
+        assert_eq!(bytes(5 << 29), "2.5 GB");
+        assert_eq!(bytes_in(512, 1 << 20), "0.0");
+        assert_eq!(bytes_in(7, 9), "7");
+    }
+
+    /// A toast with a bar lays out text, bar, detail; a remade one keeps its
+    /// place; one let go stays while the pointer holds the toasts.
+    #[test]
+    fn specs_make_remake_and_let_go_of_toasts() {
+        let now = Instant::now();
+        let s = Duration::from_secs;
+        let mut t = Toasts::default();
+        let spec = |text: &str| Spec {
+            source: Some(" vps ".into()),
+            text: text.into(),
+            icon: None,
+            detail: Some("Esc cancels".into()),
+            level: Level::Normal,
+            progress: Some(Progress {
+                done: 1,
+                total: Some(2),
+            }),
+        };
+        let a = t.push_spec(spec("uploading"), s(60), now).unwrap();
+        let b = t.push("other", Level::Normal, s(60), now).unwrap();
+        assert_eq!(t.push_spec(spec("  "), s(1), now), None);
+        let parts: Vec<Part> = t.layout(SCREEN, 0)[1].2.iter().map(|l| l.part).collect();
+        assert_eq!(parts, [Part::Text, Part::Bar, Part::Detail]);
+        assert_eq!(t.layout(SCREEN, 0)[1].0.source.as_deref(), Some("vps"));
+
+        let done = Spec {
+            detail: None,
+            progress: None,
+            level: Level::Urgent,
+            ..spec("uploaded")
+        };
+        assert!(t.replace(a, done.clone(), s(2), now));
+        assert!(
+            !t.replace(a, spec(" "), s(2), now),
+            "blank text changes nothing"
+        );
+        let l = t.layout(SCREEN, 0);
+        assert_eq!((l[1].0.id, l[1].0.text.as_str()), (a, "uploaded"));
+        assert_eq!(l[1].2.len(), 1);
+        assert_eq!(t.next_expiry(), Some(now + s(2)));
+        assert!(!t.replace(99, done, s(2), now));
+        assert!(!t.set_progress(99, None));
+
+        t.hold(true, now);
+        assert!(t.expire_soon(b, now + s(1)));
+        assert!(!t.expire(now + s(5)), "held");
+        t.hold(false, now + s(10));
+        assert!(t.expire(now + s(10)), "let go as the hold ends");
+        assert!(!t.contains(b));
+        assert!(t.contains(a), "its two seconds were held too");
+        assert!(!t.expire_soon(b, now));
     }
 
     #[test]

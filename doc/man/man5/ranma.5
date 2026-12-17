@@ -2381,7 +2381,17 @@ newer ones never calls it. \fBranma.has("toast.on_click")\fR.
 .PP
   \fBranma.has("toast.icon")\fR, \fBranma.has("toast.detail")\fR.
 .IP \(bu 2
-\fBranma:\fR a bell in a pane you cannot see says where it rang.
+\fBranma:\fR a bell in a pane you cannot see says where it rang. An upload or
+a download across ssh keeps a toast up for as long as it runs, with a bar
+under its text (\fB██████░░░░  60% 3.0/5.0 MB\fR) in the toast's edge colour
+and \fBbar_dim\fR; when it ends, the same toast says how it went.
+.PP
+\fBNested ranmas share one stack.\fR A ranma inside another (over ssh, say)
+sends its toasts to the ranma around it, which shows them in its own stack,
+named after the inner's host, whichever pane or workspace the inner is in. A
+click on one runs the inner's \fBon_click\fR. The ranma around must speak nested
+protocol 5 or newer; with an older one, the inner draws its own toasts as it
+always did.
 .PP
 \fBranma action "<action>"\fR runs any action from a pane the same way, e.g.
 \fBranma action "workspace 3"\fR or \fBranma action "exec htop"\fR, which makes ranma

@@ -708,6 +708,7 @@ impl App {
             });
         }
         self.last_report = None;
+        self.last_toasts_sent = None;
         if self.bar_yielded() != was {
             self.relayout();
         }

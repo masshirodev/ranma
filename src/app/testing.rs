@@ -60,3 +60,16 @@ pub(super) fn open_showing(a: &mut App, command: &str, text: &str) -> PaneId {
     );
     id
 }
+
+/// Hand the app the events its panes send until `done` holds; fails after
+/// five seconds.
+pub(super) fn pump(a: &mut App, events: &Receiver<AppEvent>, done: impl Fn(&App) -> bool) {
+    let end = Instant::now() + Duration::from_secs(5);
+    while !done(a) {
+        let left = end.saturating_duration_since(Instant::now());
+        assert!(!left.is_zero(), "timed out");
+        if let Ok(ev) = events.recv_timeout(left.min(Duration::from_millis(50))) {
+            a.handle(ev);
+        }
+    }
+}

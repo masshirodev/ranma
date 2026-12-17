@@ -72,6 +72,9 @@ pub enum Mark {
     /// A ranma in the pane asks this one to download a file of its machine
     /// into Downloads here (`nestbar::download_here_osc`): the path there.
     RanmaDownloadHere(String),
+    /// A ranma in the pane sends every toast it has up (JSON; see
+    /// `nestbar::toasts_osc`), for this one to show in its own stack.
+    RanmaToasts(String),
     /// A kitty graphics command (`ESC _ G ... ESC \`), its body from the
     /// `G` (see `graphics`).
     Graphics(Vec<u8>),
@@ -378,6 +381,8 @@ impl Scanner {
                 r => {
                     if let Some(json) = r.strip_prefix("report;") {
                         out.push(Mark::RanmaReport(json.to_string()));
+                    } else if let Some(json) = r.strip_prefix("toasts;") {
+                        out.push(Mark::RanmaToasts(json.to_string()));
                     } else if let Some(path) = r
                         .strip_prefix("open-here;")
                         .and_then(crate::nestbar::open_here_path)
@@ -619,6 +624,7 @@ mod tests {
         bytes.extend(b"\x1b]51377;open-here;zz\x07");
         bytes.extend(crate::nestbar::download_here_osc("/srv/log 1.txt"));
         bytes.extend(b"\x1b]51377;download-here;\x07");
+        bytes.extend(crate::nestbar::toasts_osc(&[]));
         assert_eq!(
             s.feed(&bytes, t),
             vec![
@@ -627,6 +633,7 @@ mod tests {
                 Mark::RanmaPasteImage,
                 Mark::RanmaOpenHere("/tmp/a;b\x07.png".into()),
                 Mark::RanmaDownloadHere("/srv/log 1.txt".into()),
+                Mark::RanmaToasts("[]".into()),
             ]
         );
     }

@@ -135,14 +135,19 @@ fn runnable(head: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// The far side's half: the file on stdout. A path with a control character
-/// in it is refused rather than quoted, since it would travel inside a
-/// command line.
+/// The far side's half: the file's size on a line of its own, then the
+/// file, on stdout; the size is what the toast's bar measures against
+/// ([`paste::sized_header`]). Run by `sh` whatever the login shell is, the
+/// path as its argument. A path with a control character in it is refused
+/// rather than quoted, since it would travel inside a command line.
 pub fn remote_cat(path: &str) -> Option<String> {
     if !path.starts_with('/') || path.chars().any(char::is_control) {
         return None;
     }
-    Some(format!("cat -- '{}'", path.replace('\'', r"'\''")))
+    Some(format!(
+        "sh -c 'wc -c < \"$1\" && exec cat -- \"$1\"' ranma '{}'",
+        path.replace('\'', r"'\''")
+    ))
 }
 
 /// What the machine at the keyboard does with the file once it is there.
@@ -172,6 +177,8 @@ pub struct Job {
     /// file is here. Otherwise only fetch it, to pass it on up.
     pub last: bool,
     pub cancel: Arc<AtomicBool>,
+    /// Bytes come so far, of the size the far side gave.
+    pub meter: Arc<paste::Meter>,
 }
 
 /// A file that came: where it is here, and, for one to open on the machine
@@ -226,7 +233,7 @@ fn bring(job: &Job, downloads: Option<&Path>) -> Result<Fetched, String> {
             }
         }
         Some(ssh) => {
-            let bytes = download(&job.path, ssh, &job.cancel, deadline)?;
+            let bytes = download(&job.path, ssh, &job.cancel, deadline, &job.meter)?;
             if checked {
                 ask = why_ask(&name, &job.kinds, &bytes);
             }
@@ -311,6 +318,7 @@ fn download(
     ssh: &[String],
     cancel: &AtomicBool,
     deadline: Instant,
+    meter: &Arc<paste::Meter>,
 ) -> Result<Vec<u8>, String> {
     let host = crate::pane::ssh_destination(ssh.iter().skip(1).map(String::as_str))
         .unwrap_or_else(|| "the far side".into());
@@ -320,11 +328,13 @@ fn download(
     let mut tries = 0;
     let bytes = loop {
         tries += 1;
-        match paste::run_raw(
+        meter.rewind(0);
+        match paste::run_metered(
             Command::new(&argv[0]).args(&argv[1..]),
             None,
             cancel,
             deadline,
+            Some((meter.clone(), paste::Count::ReceivedSized)),
         ) {
             Ok(out) => break out,
             // 255 is ssh's own failure: no connection. Once more, as uploads do.
@@ -339,6 +349,9 @@ fn download(
             Err(f) => return Err(f.message(&argv[0])),
         }
     };
+    let (_, start) = paste::sized_header(&bytes)
+        .ok_or_else(|| format!("{host} did not say how big {path} is"))?;
+    let bytes = bytes[start..].to_vec();
     if bytes.len() as u64 > MAX_BYTES {
         return Err(format!("{path} is over {} MB", MAX_BYTES >> 20));
     }
@@ -483,8 +496,21 @@ mod tests {
     fn the_far_command_quotes_the_path_and_refuses_control_characters() {
         assert_eq!(
             remote_cat("/tmp/it's a.png").unwrap(),
-            r"cat -- '/tmp/it'\''s a.png'"
+            r#"sh -c 'wc -c < "$1" && exec cat -- "$1"' ranma '/tmp/it'\''s a.png'"#
         );
+        // Run as a login shell would run it: the size, then the file.
+        let dir = std::env::temp_dir().join(format!("ranma-fetch-cat-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("it's a.png");
+        std::fs::write(&f, b"abc").unwrap();
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg(remote_cat(&f.display().to_string()).unwrap())
+            .output()
+            .unwrap();
+        let (size, start) = paste::sized_header(&out.stdout).unwrap();
+        assert_eq!((size, &out.stdout[start..]), (3, &b"abc"[..]));
+        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(remote_cat("relative.png"), None);
         assert_eq!(remote_cat("/tmp/a\nrm -rf ~.png"), None);
     }
@@ -504,6 +530,7 @@ mod tests {
             kinds: defaults(),
             last,
             cancel: Arc::new(AtomicBool::new(false)),
+            meter: Default::default(),
         };
         let ask = |p: &Path| bring(&job(p, true), None).unwrap().ask.unwrap_or_default();
         let fake_ask = ask(&fake);
@@ -583,6 +610,7 @@ mod tests {
             kinds: Vec::new(),
             last,
             cancel: Arc::new(AtomicBool::new(false)),
+            meter: Default::default(),
         };
         // Not the last machine: only checked, left where it is to pass on.
         assert_eq!(bring(&job(&src, false), None).unwrap().path, src);
@@ -599,6 +627,52 @@ mod tests {
             ..job(&src, true)
         };
         assert!(bring(&open, None).unwrap().ask.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The whole download, with a stand-in for ssh that runs the far
+    /// command here: the size line is read off and counted against, and only
+    /// the file is kept.
+    #[test]
+    fn a_download_over_ssh_counts_its_bytes_and_keeps_only_the_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("ssh");
+        let ssh = dir.join("fake-ssh");
+        std::fs::write(
+            &ssh,
+            "#!/bin/sh\nfor a; do last=$a; done\nexec sh -c \"$last\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let src = dir.join("report 1.pdf");
+        let body = vec![b'x'; 100_000];
+        std::fs::write(&src, &body).unwrap();
+        let job = Job {
+            path: src.display().to_string(),
+            ssh: Some(vec![ssh.display().to_string(), "vps".into()]),
+            want: Want::Download,
+            kinds: Vec::new(),
+            last: true,
+            cancel: Arc::new(AtomicBool::new(false)),
+            meter: Default::default(),
+        };
+        let got = bring(&job, Some(&dir.join("Downloads"))).unwrap();
+        assert_eq!(got.path, dir.join("Downloads/report_1.pdf"), "a safe name");
+        assert_eq!(std::fs::read(&got.path).unwrap(), body);
+        assert_eq!(
+            job.meter.progress(),
+            crate::toast::Progress {
+                done: 100_000,
+                total: Some(100_000)
+            }
+        );
+        // A file the far side does not have: its error, not a size.
+        let gone = Job {
+            path: dir.join("gone.pdf").display().to_string(),
+            ..job
+        };
+        let why = bring(&gone, Some(&dir.join("Downloads"))).unwrap_err();
+        assert!(why.contains("gone.pdf"), "{why}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -21,7 +21,7 @@ use crate::theme::RoleDef;
 /// The protocol this build speaks. A report or an answer from `OLDEST` up
 /// to here is understood; anything else is ignored, and its holder is drawn
 /// as if no report had come.
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 /// The oldest protocol still understood.
 pub const OLDEST: u32 = 1;
 /// From this version an outer ranma labels the border of a pane whose ranma
@@ -35,6 +35,11 @@ pub const OPEN_HERE_SINCE: u32 = 3;
 /// From this version an outer ranma takes `download_here_osc`: it fetches a
 /// file from the pane's machine into its Downloads folder and opens that.
 pub const DOWNLOAD_HERE_SINCE: u32 = 4;
+/// From this version an outer ranma takes `toasts_osc` and shows an inner
+/// one's toasts in its own stack, so an inner one sends them up instead of
+/// drawing them over the outer's (DESIGN.md, "Toasts from a nested ranma go
+/// in the outer's stack").
+pub const TOASTS_SINCE: u32 = 5;
 
 /// Whether this build understands a peer speaking version `v`.
 pub fn speaks(v: u32) -> bool {
@@ -402,6 +407,59 @@ pub fn strip_of<'a>(path: &[&'a Report]) -> Option<&'a [Chip]> {
 pub fn report_osc(r: &Report) -> Vec<u8> {
     let json = serde_json::to_string(r).unwrap_or_default();
     format!("\x1b]{OSC};report;{json}\x07").into_bytes()
+}
+
+/// A toast as it goes to the ranma around this one. `id` is this ranma's:
+/// the outer keeps its own toast per id, remakes it when anything here
+/// changes, and lets it go when the id is no longer sent. `ms` is how long
+/// it was given, timed again on the outer's clock (and held by the pointer
+/// there).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WireToast {
+    pub id: u64,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<WirePiece>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub urgent: bool,
+    pub ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<crate::toast::Progress>,
+}
+
+/// Every toast this ranma has up, oldest first, as it goes out:
+/// `ESC ] 51377 ; toasts ; <json> BEL`. Sent whenever the list changes,
+/// the whole list, so a lost one is made good by the next.
+pub fn toasts_osc(list: &[WireToast]) -> Vec<u8> {
+    let json = serde_json::to_string(list).unwrap_or_default();
+    format!("\x1b]{OSC};toasts;{json}\x07").into_bytes()
+}
+
+/// The toasts a `toasts_osc` carries, if it is well formed.
+pub fn toasts_in(json: &str) -> Option<Vec<WireToast>> {
+    serde_json::from_str(json).ok()
+}
+
+const TOAST_WORD: &str = "ranma-toast";
+
+/// What an outer ranma writes into the pane holding an inner one when its
+/// copy of the inner's toast `id` is clicked: a paste, as `click_paste` is,
+/// so the inner runs what a click on it runs there.
+pub fn toast_click_paste(token: &str, id: u64) -> Vec<u8> {
+    format!("\x1b[200~{TOAST_WORD} {token} {id}\x1b[201~").into_bytes()
+}
+
+/// The toast a paste clicks, when it is an outer's click carrying this
+/// ranma's token; `None` for any other paste.
+pub fn toast_click_in_paste(text: &str, token: &str) -> Option<u64> {
+    let mut words = text.split(' ');
+    (words.next()? == TOAST_WORD && !token.is_empty() && words.next()? == token).then_some(())?;
+    let id = words.next()?.parse().ok()?;
+    words.next().is_none().then_some(id)
 }
 
 /// What a client asks its terminal at start: is a ranma drawing around me?
@@ -1237,6 +1295,69 @@ pub fn in_row(r: &Report, host: &str, w: u16, pane: PaneId) -> Option<(u16, usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toasts_travel_whole_and_come_back_as_they_went() {
+        let list = vec![
+            WireToast {
+                id: 3,
+                text: "uploading to vps".into(),
+                source: None,
+                icon: Some(WirePiece {
+                    text: "✓".into(),
+                    style: "accent".into(),
+                }),
+                detail: Some("Esc cancels".into()),
+                urgent: false,
+                ms: 5000,
+                progress: Some(crate::toast::Progress {
+                    done: 10,
+                    total: Some(40),
+                }),
+            },
+            WireToast {
+                id: 4,
+                text: "a \x07 bell".into(),
+                source: Some("me@vps:~".into()),
+                icon: None,
+                detail: None,
+                urgent: true,
+                ms: 1,
+                progress: None,
+            },
+        ];
+        let osc = String::from_utf8(toasts_osc(&list)).unwrap();
+        let body = osc
+            .strip_prefix("\x1b]51377;toasts;")
+            .and_then(|b| b.strip_suffix('\x07'))
+            .unwrap();
+        assert!(
+            !body.contains('\x07'),
+            "a bell in a toast cannot end the OSC"
+        );
+        assert_eq!(toasts_in(body), Some(list));
+        assert_eq!(toasts_in("[]"), Some(vec![]));
+        assert_eq!(toasts_in("{"), None);
+        // A newer inner's fields are read past.
+        assert_eq!(
+            toasts_in(r#"[{"id":1,"text":"x","ms":5,"later":true}]"#).map(|l| l.len()),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn a_toast_click_needs_the_token() {
+        let p = String::from_utf8(toast_click_paste("t0k", 12)).unwrap();
+        let text = p
+            .strip_prefix("\x1b[200~")
+            .and_then(|t| t.strip_suffix("\x1b[201~"))
+            .unwrap();
+        assert_eq!(toast_click_in_paste(text, "t0k"), Some(12));
+        assert_eq!(toast_click_in_paste(text, "other"), None);
+        assert_eq!(toast_click_in_paste(text, ""), None);
+        assert_eq!(toast_click_in_paste("ranma-toast t0k twelve", "t0k"), None);
+        assert_eq!(toast_click_in_paste("ranma-toast t0k 1 2", "t0k"), None);
+    }
 
     fn ws(n: u8, name: &str) -> Ws {
         Ws {

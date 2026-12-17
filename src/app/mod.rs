@@ -33,6 +33,7 @@ mod display;
 mod drag;
 mod export;
 mod hints;
+mod inner_toasts;
 mod layouts;
 mod nested;
 mod open_here;
@@ -58,6 +59,7 @@ mod testing;
 mod themes;
 mod titlepieces;
 mod touch;
+mod transfer;
 mod updating;
 mod watch;
 mod workspaces;
@@ -559,6 +561,8 @@ pub struct App {
     /// `open_here`).
     pending_open: Option<open_here::PendingOpen>,
     open_seq: u64,
+    /// When the bars of the transfers running move next (see `transfer`).
+    transfer_due: Option<Instant>,
     /// The pane a key or a click was last passed to a ranma in, and when: a
     /// ranma there asking for `paste_image`, `open_here` or `download_here`
     /// is only heard just after (see `paste`, `open_here`).
@@ -581,6 +585,11 @@ pub struct App {
     host_focused: bool,
     /// The report last sent outward, so only a change is sent.
     last_report: Option<crate::nestbar::Report>,
+    /// The toasts last sent to the ranma around this one (see
+    /// `inner_toasts`), so they go again only when they change.
+    last_toasts_sent: Option<Vec<crate::nestbar::WireToast>>,
+    /// The toasts each pane's ranma sent, each with this ranma's copy.
+    inner_toasts: HashMap<PaneId, Vec<(crate::nestbar::WireToast, u64)>>,
     /// The secret an outer ranma's click carries (`nestbar::click_paste`):
     /// only the ranma this one reports to has it, so a paste cannot fake one.
     click_token: String,
@@ -803,6 +812,7 @@ impl App {
             pending_paste: None,
             paste_seq: 0,
             pending_open: None,
+            transfer_due: None,
             open_seq: 0,
             passed_key: None,
             hint_on: false,
@@ -813,6 +823,8 @@ impl App {
             outer_v: 0,
             host_focused: true,
             last_report: None,
+            last_toasts_sent: None,
+            inner_toasts: HashMap::new(),
             click_token: crate::nestbar::new_click_token(),
             toolbar_here: false,
             outer_colors: None,
@@ -2314,6 +2326,7 @@ impl App {
             crate::osc::Mark::RanmaPasteImage => self.paste_image_asked(id),
             crate::osc::Mark::RanmaOpenHere(path) => self.open_here_asked(id, path),
             crate::osc::Mark::RanmaDownloadHere(path) => self.download_here_asked(id, path),
+            crate::osc::Mark::RanmaToasts(json) => self.inner_toasts_came(id, &json),
             // The reader puts tags into the output itself; none reach here.
             crate::osc::Mark::Tag { .. } => {}
             crate::osc::Mark::Graphics(body) => {
@@ -2397,6 +2410,13 @@ impl App {
         {
             let name = name.to_string();
             self.click_module(&name);
+            return;
+        }
+        // An outer ranma's click on its copy of one of this one's toasts.
+        if let Event::Paste(text) = &ev
+            && let Some(id) = crate::nestbar::toast_click_in_paste(text, &self.click_token)
+        {
+            self.click_toast(id);
             return;
         }
         // An outer ranma's toolbar button, for this one: run only what a
@@ -2736,14 +2756,9 @@ impl App {
                 .find(|(_, r, _)| r.contains(m.column, m.row))
                 .map(|(t, _, _)| t.id)
         {
-            self.update_toast_clicked(id);
-            self.toasts.dismiss(id);
+            self.click_toast(id);
             // The pointer may be on the toast that moved up, or on none now.
             self.hold_toasts_at(m.column, m.row, Instant::now());
-            self.dirty = true;
-            if let Some(key) = self.toast_clicks.remove(&id) {
-                self.call_lua(|lua| lua.registry_value::<Function>(&key)?.call::<()>(()));
-            }
             return;
         }
         if matches!(m.kind, MouseEventKind::Down(_)) && self.press_flag(m.column, m.row) {
@@ -4992,6 +5007,7 @@ impl App {
             .chain(self.programs_due)
             .chain(self.snapshot_due)
             .chain(self.toasts.next_expiry())
+            .chain(self.transfer_due)
             .chain(self.status_seen.as_ref().map(|(_, at)| *at + STATUS_FOR))
             .chain(self.hint_due)
             .chain(self.press_due())
@@ -5255,6 +5271,10 @@ impl App {
 
     pub fn toast_layout(&self) -> Vec<(&crate::toast::Toast, Rect, Vec<crate::toast::Line>)> {
         use crate::chrome::Side;
+        // The ranma around this one shows them, in its own stack.
+        if self.toasts_forwarded() {
+            return Vec::new();
+        }
         let (top, bottom) = match self.bar_side() {
             Some(Side::Top) => (self.screen.y + 1, self.screen.bottom()),
             Some(Side::Bottom) => (self.screen.y, self.screen.bottom().saturating_sub(1)),
@@ -5323,6 +5343,9 @@ impl App {
         }
         if self.programs_due.is_some_and(|t| t <= now) {
             self.read_programs(now);
+        }
+        if self.transfer_due.is_some_and(|t| t <= now) {
+            self.transfer_tick(now);
         }
         if self.snapshot_due.is_some_and(|t| t <= now) {
             self.write_snapshot();
@@ -9143,6 +9166,9 @@ mod tests {
             fallback: "/home/me/a.png".into(),
             held: Vec::new(),
             cancel: cancel.clone(),
+            meter: Default::default(),
+            toast: None,
+            host: None,
         });
         cancel
     }
@@ -9536,6 +9562,8 @@ mod tests {
             forward: false,
             from: None,
             cancel: Default::default(),
+            meter: Default::default(),
+            toast: None,
         });
         a.handle(AppEvent::Fetched {
             id: 2,
@@ -9572,6 +9600,8 @@ mod tests {
             forward: false,
             from: Some("vps".into()),
             cancel: Default::default(),
+            meter: Default::default(),
+            toast: None,
         });
         a.handle(AppEvent::Fetched {
             id: 1,

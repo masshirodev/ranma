@@ -807,6 +807,7 @@ fn event_loop(
         app.follow_inner_colors();
         app.follow_inner_bar();
         app.report_outward();
+        app.toasts_outward();
         if !app.host_out.is_empty() {
             let out = term.backend_mut();
             for bytes in app.host_out.drain(..) {

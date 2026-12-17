@@ -7,7 +7,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 pub const MAX_BYTES: u64 = 50 * 1024 * 1024;
@@ -408,6 +408,52 @@ pub fn private_dir(prefix: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// How far a transfer has got, counted on its thread and read by the window
+/// manager for the toast's bar (DESIGN.md, "A transfer shows how far it
+/// has got").
+#[derive(Debug, Default)]
+pub struct Meter {
+    done: AtomicU64,
+    /// 0 while the size is not known.
+    total: AtomicU64,
+}
+
+impl Meter {
+    pub fn progress(&self) -> crate::toast::Progress {
+        crate::toast::Progress {
+            done: self.done.load(Ordering::Relaxed),
+            total: Some(self.total.load(Ordering::Relaxed)).filter(|t| *t > 0),
+        }
+    }
+
+    pub(crate) fn add(&self, n: u64) {
+        self.done.fetch_add(n, Ordering::Relaxed);
+    }
+
+    fn done(&self) -> u64 {
+        self.done.load(Ordering::Relaxed)
+    }
+
+    /// Back to `n` done: a try that failed and goes again counts afresh.
+    pub(crate) fn rewind(&self, n: u64) {
+        self.done.store(n, Ordering::Relaxed);
+    }
+
+    pub(crate) fn set_total(&self, n: u64) {
+        self.total.store(n, Ordering::Relaxed);
+    }
+}
+
+/// Which way a metered command's bytes are counted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Count {
+    /// What it reads from its stdin (an upload).
+    Sent,
+    /// What it prints, whose first line is the size of what follows (a
+    /// download: `wc -c` before `cat`).
+    ReceivedSized,
+}
+
 /// Where the files come from.
 #[derive(Debug, Clone)]
 pub enum Source {
@@ -422,6 +468,8 @@ pub struct Job {
     /// paths.
     pub ssh: Option<Vec<String>>,
     pub cancel: Arc<AtomicBool>,
+    /// Bytes sent so far, of all the files' sizes together.
+    pub meter: Arc<Meter>,
 }
 
 /// What to type, or why there is nothing.
@@ -460,9 +508,16 @@ pub fn work(job: &Job) -> Result<String, String> {
     };
     let host = crate::pane::ssh_destination(ssh.iter().skip(1).map(String::as_str))
         .unwrap_or_else(|| "the far side".into());
+    job.meter.set_total(
+        files
+            .iter()
+            .filter_map(|p| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+            .sum(),
+    );
     let mut far = Vec::with_capacity(files.len());
     for p in &files {
-        far.push(upload(p, ssh, &host, &job.cancel, deadline)?);
+        far.push(upload(p, ssh, &host, &job.cancel, deadline, &job.meter)?);
     }
     Ok(typed(&far))
 }
@@ -474,6 +529,7 @@ fn upload(
     host: &str,
     cancel: &AtomicBool,
     deadline: Instant,
+    meter: &Arc<Meter>,
 ) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let name = path
@@ -483,14 +539,17 @@ fn upload(
     let argv = upload_argv(ssh, &remote_command(&hash_of(&bytes), &name))
         .ok_or("cannot tell where the ssh in this pane goes")?;
     let mut tries = 0;
+    let before = meter.done();
     let out = loop {
         tries += 1;
+        meter.rewind(before);
         let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        match run_raw(
+        match run_metered(
             Command::new(&argv[0]).args(&argv[1..]),
             Some(file),
             cancel,
             deadline,
+            Some((meter.clone(), Count::Sent)),
         ) {
             Ok(out) => break out,
             // 255 is ssh's own failure, not the command's: no connection. A
@@ -761,6 +820,21 @@ impl Failed {
     }
 }
 
+/// How much a metered copy moves at a time.
+const CHUNK: usize = 64 * 1024;
+
+/// The most a size line may take before the bytes it sizes.
+pub(crate) const HEADER_MAX: usize = 32;
+
+/// The size a download's first line gives, and where the file starts after
+/// it: `wc -c` prints `1234` (`    1234` on a BSD) and a newline. `None`
+/// while the line has not all come, or when it is not a size.
+pub(crate) fn sized_header(b: &[u8]) -> Option<(u64, usize)> {
+    let end = b.iter().take(HEADER_MAX).position(|&c| c == b'\n')?;
+    let size = std::str::from_utf8(&b[..end]).ok()?.trim().parse().ok()?;
+    Some((size, end + 1))
+}
+
 /// Run a command to its end, its stdout collected (up to [`MAX_BYTES`]), unless
 /// it is cancelled or the deadline passes, which kill it.
 fn run(
@@ -779,7 +853,29 @@ pub(crate) fn run_raw(
     cancel: &AtomicBool,
     deadline: Instant,
 ) -> Result<Vec<u8>, Failed> {
-    cmd.stdin(stdin.map_or(Stdio::null(), Stdio::from))
+    run_metered(cmd, stdin, cancel, deadline, None)
+}
+
+/// [`run_raw`], its bytes counted on `meter` the way `Count` says as they
+/// go. An upload's stdin then goes through a pipe this side fills, so what
+/// ssh has taken is what is counted: ssh takes no more than its window
+/// ahead of what the far side has, so the count keeps up with the network.
+pub(crate) fn run_metered(
+    cmd: &mut Command,
+    stdin: Option<std::fs::File>,
+    cancel: &AtomicBool,
+    deadline: Instant,
+    meter: Option<(Arc<Meter>, Count)>,
+) -> Result<Vec<u8>, Failed> {
+    let sent = meter
+        .as_ref()
+        .filter(|(_, c)| *c == Count::Sent)
+        .map(|(m, _)| m.clone());
+    let (stdin, feed) = match (stdin, sent) {
+        (Some(file), Some(m)) => (Stdio::piped(), Some((file, m))),
+        (stdin, _) => (stdin.map_or(Stdio::null(), Stdio::from), None),
+    };
+    cmd.stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     // A program written a moment ago can be "busy" while a child forked
@@ -797,9 +893,47 @@ pub(crate) fn run_raw(
     };
     let mut out = child.stdout.take().expect("piped");
     let mut err = child.stderr.take().expect("piped");
+    // Fed and closed on a thread of its own: the child may print before it
+    // has read all of it. A child that stops reading (killed, or gone) ends
+    // the copy with a broken pipe.
+    let feeder = feed.and_then(|(mut file, m)| {
+        let mut to = child.stdin.take()?;
+        Some(std::thread::spawn(move || {
+            use std::io::Write;
+            let mut chunk = vec![0; CHUNK];
+            while let Ok(n @ 1..) = file.read(&mut chunk) {
+                if to.write_all(&chunk[..n]).is_err() {
+                    break;
+                }
+                m.add(n as u64);
+            }
+        }))
+    });
+    let received = meter
+        .filter(|(_, c)| *c == Count::ReceivedSized)
+        .map(|(m, _)| m);
     let reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
-        let _ = (&mut out).take(MAX_BYTES + 1).read_to_end(&mut buf);
+        let limit = MAX_BYTES + 1 + HEADER_MAX as u64;
+        let Some(m) = received else {
+            let _ = (&mut out).take(limit).read_to_end(&mut buf);
+            return buf;
+        };
+        let mut chunk = vec![0; CHUNK];
+        let mut sized = false;
+        while (buf.len() as u64) < limit {
+            let Ok(n @ 1..) = out.read(&mut chunk) else {
+                break;
+            };
+            buf.extend_from_slice(&chunk[..n]);
+            if !sized && let Some((size, header)) = sized_header(&buf) {
+                sized = true;
+                m.set_total(size);
+                m.add((buf.len() - header) as u64);
+            } else if sized {
+                m.add(n as u64);
+            }
+        }
         buf
     });
     let err_reader = std::thread::spawn(move || {
@@ -825,6 +959,9 @@ pub(crate) fn run_raw(
     };
     let out = reader.join().unwrap_or_default();
     let err = err_reader.join().unwrap_or_default();
+    if let Some(f) = feeder {
+        let _ = f.join();
+    }
     if !status.success() {
         return Err(Failed::Exit(status.code(), err));
     }
@@ -1089,6 +1226,7 @@ mod tests {
             source: Source::Files(vec![Named::Local(img)]),
             ssh: Some(vec![ssh.display().to_string(), "work".into()]),
             cancel: Arc::new(AtomicBool::new(false)),
+            meter: Default::default(),
         };
         let err = work(&job).unwrap_err();
         assert_eq!(
@@ -1135,6 +1273,7 @@ mod tests {
             source: Source::Clipboard(Clipboard::Shell(cmd)),
             ssh: None,
             cancel: Arc::new(AtomicBool::new(false)),
+            meter: Default::default(),
         };
         let typed_path = work(&job(format!("printf 'files\\n%s\\n' '{}'", pdf.display()))).unwrap();
         assert_eq!(typed_path, typed(&[pdf.display().to_string()]));
@@ -1150,6 +1289,57 @@ mod tests {
         assert_eq!(hash_of(b"abc"), hash_of(b"abc"));
         assert_ne!(hash_of(b"abc"), hash_of(b"abd"));
         assert_eq!(hash_of(b"abc").len(), 16);
+    }
+
+    #[test]
+    fn a_size_line_is_read_off_the_front() {
+        assert_eq!(sized_header(b"1234\nbody"), Some((1234, 5)));
+        assert_eq!(sized_header(b"    1234\nbody"), Some((1234, 9)), "a BSD wc");
+        assert_eq!(sized_header(b"12"), None, "not all here yet");
+        assert_eq!(sized_header(b"cat: x: No such file\n"), None);
+        assert_eq!(sized_header(&[b'1'; 40]), None, "too long to be a size");
+    }
+
+    /// What a download prints is counted as it comes, against the size its
+    /// first line gives; an upload's stdin as the command takes it.
+    #[test]
+    fn a_metered_command_counts_both_ways() {
+        let never = AtomicBool::new(false);
+        let soon = Instant::now() + TIMEOUT;
+        let m = Arc::new(Meter::default());
+        let out = run_metered(
+            Command::new("sh").args(["-c", "printf '5\nhello'"]),
+            None,
+            &never,
+            soon,
+            Some((m.clone(), Count::ReceivedSized)),
+        )
+        .unwrap();
+        assert_eq!(out, b"5\nhello");
+        assert_eq!(
+            m.progress(),
+            crate::toast::Progress {
+                done: 5,
+                total: Some(5)
+            }
+        );
+        let dir = std::env::temp_dir().join(format!("ranma-meter-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("in");
+        std::fs::write(&src, vec![7u8; 200_000]).unwrap();
+        let m = Arc::new(Meter::default());
+        let out = run_metered(
+            Command::new("sh").args(["-c", "wc -c"]),
+            Some(std::fs::File::open(&src).unwrap()),
+            &never,
+            soon,
+            Some((m.clone(), Count::Sent)),
+        )
+        .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out).trim(), "200000");
+        assert_eq!(m.progress().done, 200_000);
+        assert_eq!(m.progress().total, None, "the caller says the size");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The whole upload, with a stand-in for ssh that runs the remote command
@@ -1183,6 +1373,7 @@ mod tests {
             source: Source::Files(vec![Named::Local(zip), Named::Local(html)]),
             ssh: Some(vec![ssh.display().to_string(), "-t".into(), "vps".into()]),
             cancel: Arc::new(AtomicBool::new(false)),
+            meter: Default::default(),
         };
         let typed = work(&job).unwrap();
         let far: Vec<&str> = typed.split(' ').collect();
@@ -1198,12 +1389,22 @@ mod tests {
         );
         assert_eq!(std::fs::read(far[0]).unwrap(), b"PK not really");
         assert_eq!(std::fs::read(far[1]).unwrap(), b"<p>hi</p>");
+        // Both files counted as they went, against both files' sizes.
+        let all = (b"PK not really".len() + b"<p>hi</p>".len()) as u64;
+        assert_eq!(
+            job.meter.progress(),
+            crate::toast::Progress {
+                done: all,
+                total: Some(all)
+            }
+        );
 
         // A folder is refused before anything is sent.
         let job = Job {
             source: Source::Files(vec![Named::Local(dir.clone())]),
             ssh: Some(vec![ssh.display().to_string(), "vps".into()]),
             cancel: Arc::new(AtomicBool::new(false)),
+            meter: Default::default(),
         };
         assert!(work(&job).unwrap_err().contains("is a folder"));
         let _ = std::fs::remove_dir_all(&dir);

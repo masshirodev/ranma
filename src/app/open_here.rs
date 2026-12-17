@@ -30,6 +30,11 @@ pub(super) struct PendingOpen {
     /// not in `open_here_kinds` opens.
     pub from: Option<String>,
     pub cancel: Arc<AtomicBool>,
+    /// How far the fetch has got, for the toast's bar.
+    pub meter: Arc<crate::paste::Meter>,
+    /// The toast saying it is on its way, while it is: only a file from
+    /// across ssh has one, since a file here is here at once.
+    pub toast: Option<u64>,
 }
 
 impl App {
@@ -123,23 +128,25 @@ impl App {
     }
 
     fn start_open(&mut self, path: String, ssh: Option<Vec<String>>, forward: bool, want: Want) {
-        if let Some(p) = &self.pending_open {
+        if let Some(p) = self.pending_open.take() {
             p.cancel.store(true, Ordering::Relaxed);
+            self.drop_transfer_toast(p.toast);
         }
         let name = path.rsplit('/').next().unwrap_or(&path).to_string();
         let from = ssh
             .as_ref()
             .and_then(|a| crate::pane::ssh_destination(a.iter().skip(1).map(String::as_str)));
-        if let Some(host) = &from {
-            self.toast(
-                format!("fetching {name} from {host}…"),
-                Level::Normal,
-                Some(Duration::from_secs(3)),
-            );
-        }
+        let doing = match want {
+            Want::Open => "fetching",
+            Want::Download => "downloading",
+        };
+        let toast = from
+            .as_ref()
+            .map(|host| self.transfer_toast(format!("{doing} {name} from {host}"), None));
         self.open_seq += 1;
         let id = self.open_seq;
         let cancel = Arc::new(AtomicBool::new(false));
+        let meter = Arc::new(crate::paste::Meter::default());
         let job = Job {
             path,
             ssh,
@@ -147,6 +154,7 @@ impl App {
             kinds: self.config.settings.open_here_kinds.clone(),
             last: !forward,
             cancel: cancel.clone(),
+            meter: meter.clone(),
         };
         self.pending_open = Some(PendingOpen {
             id,
@@ -154,6 +162,8 @@ impl App {
             forward,
             from,
             cancel,
+            meter,
+            toast,
         });
         let tx = self.tx.clone();
         let _ = std::thread::Builder::new()
@@ -174,24 +184,36 @@ impl App {
             return;
         };
         match result {
-            Err(why) => self.toast(format!("{}: {why}", verb(p.want)), Level::Urgent, None),
+            Err(why) => self.end_transfer_toast(
+                p.toast,
+                format!("{}: {why}", verb(p.want)),
+                Level::Urgent,
+                None,
+                true,
+            ),
             Ok(f) if p.forward => {
+                // The ranma further out says how its own leg goes.
+                self.drop_transfer_toast(p.toast);
                 if self.bar_yielded() {
                     self.ask_outer(&f.path.to_string_lossy(), p.want);
                 }
             }
-            Ok(f) if p.want == Want::Download => {
-                self.toast(
-                    format!("downloaded to {}", home_short(&f.path)),
-                    Level::Normal,
-                    None,
-                );
-            }
+            Ok(f) if p.want == Want::Download => self.end_transfer_toast(
+                p.toast,
+                format!("downloaded to {}", home_short(&f.path)),
+                Level::Normal,
+                None,
+                true,
+            ),
             Ok(fetch::Fetched {
                 path,
                 ask: Some(why),
-            }) => self.confirm_open(path, &why, p.from.as_deref()),
-            Ok(_) => {}
+            }) => {
+                self.drop_transfer_toast(p.toast);
+                self.confirm_open(path, &why, p.from.as_deref());
+            }
+            // The viewer coming up says it came.
+            Ok(_) => self.drop_transfer_toast(p.toast),
         }
         self.dirty = true;
     }

@@ -1762,7 +1762,17 @@ one (a jump to the pane a message is about). They come from three places:
   ```
 
   `ranma.has("toast.icon")`, `ranma.has("toast.detail")`.
-- **ranma:** a bell in a pane you cannot see says where it rang.
+- **ranma:** a bell in a pane you cannot see says where it rang. An upload or
+  a download across ssh keeps a toast up for as long as it runs, with a bar
+  under its text (`██████░░░░  60% 3.0/5.0 MB`) in the toast's edge colour
+  and `bar_dim`; when it ends, the same toast says how it went.
+
+**Nested ranmas share one stack.** A ranma inside another (over ssh, say)
+sends its toasts to the ranma around it, which shows them in its own stack,
+named after the inner's host, whichever pane or workspace the inner is in. A
+click on one runs the inner's `on_click`. The ranma around must speak nested
+protocol 5 or newer; with an older one, the inner draws its own toasts as it
+always did.
 
 `ranma action "<action>"` runs any action from a pane the same way, e.g.
 `ranma action "workspace 3"` or `ranma action "exec htop"`, which makes ranma

@@ -32,6 +32,13 @@ pub(super) struct PendingPaste {
     pub fallback: String,
     pub held: Vec<Event>,
     pub cancel: Arc<AtomicBool>,
+    /// How far the upload has got, for the toast's bar.
+    pub meter: Arc<paste::Meter>,
+    /// The toast saying it uploads, while it does: only an upload across
+    /// ssh has one, since a local paste is over at once.
+    pub toast: Option<u64>,
+    /// Where it goes, for the toast that says it went.
+    pub host: Option<String>,
 }
 
 impl App {
@@ -108,23 +115,21 @@ impl App {
             self.status = Some("a paste is still uploading (Esc cancels it)".into());
             return;
         }
-        if let Some(host) = ssh
+        let host = ssh
             .as_ref()
-            .and_then(|a| crate::pane::ssh_destination(a.iter().skip(1).map(String::as_str)))
-        {
-            self.toast(
-                format!("uploading to {host}…  Esc cancels"),
-                crate::toast::Level::Normal,
-                Some(std::time::Duration::from_secs(3)),
-            );
-        }
+            .and_then(|a| crate::pane::ssh_destination(a.iter().skip(1).map(String::as_str)));
+        let toast = host.as_ref().map(|host| {
+            self.transfer_toast(format!("uploading to {host}"), Some("Esc cancels".into()))
+        });
         self.paste_seq += 1;
         let id = self.paste_seq;
         let cancel = Arc::new(AtomicBool::new(false));
+        let meter = Arc::new(paste::Meter::default());
         let job = Job {
             source,
             ssh,
             cancel: cancel.clone(),
+            meter: meter.clone(),
         };
         self.pending_paste = Some(PendingPaste {
             id,
@@ -132,6 +137,9 @@ impl App {
             fallback,
             held: Vec::new(),
             cancel,
+            meter,
+            toast,
+            host,
         });
         let tx = self.tx.clone();
         let _ = std::thread::Builder::new()
@@ -180,9 +188,25 @@ impl App {
             return;
         };
         let text = match result {
-            Ok(path) => path,
+            Ok(path) => {
+                let host = p.host.as_deref().unwrap_or("the far side");
+                self.end_transfer_toast(
+                    p.toast,
+                    format!("uploaded to {host}"),
+                    crate::toast::Level::Normal,
+                    Some(super::transfer::DONE_FOR),
+                    false,
+                );
+                path
+            }
             Err(why) => {
-                self.toast(format!("paste: {why}"), crate::toast::Level::Urgent, None);
+                self.end_transfer_toast(
+                    p.toast,
+                    format!("paste: {why}"),
+                    crate::toast::Level::Urgent,
+                    None,
+                    true,
+                );
                 p.fallback
             }
         };

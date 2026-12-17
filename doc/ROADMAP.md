@@ -412,6 +412,8 @@ fixed in the code and is a setting or a bind now.
 - [x] `mouse_wheel_lines` (c429)
 - [x] Toasts: their corner and default timeout (c430)
 - [x] `toasts.pause_on_hover`: the pointer on a toast keeps it (c509)
+- [x] A transfer's toast stays while it runs, with a progress bar
+- [x] A nested ranma's toasts in the outer's stack (nested protocol 5)
 - [x] `buffers_kept` (c431)
 - [x] One double-click window, and a setting for it (c432)
 - [x] Picker size from the theme (c433)

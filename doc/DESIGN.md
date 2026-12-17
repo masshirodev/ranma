@@ -3892,11 +3892,11 @@ Where it departs from the handoff, and why:
 - Modes other than WM (copy, search, link) show as the outer bar spells them
   after `⧉`; the mock draws only WM.
 
-What it does not do yet: a message from the inner (a toast) is not shown
-anywhere while its pane is unfocused, and if it expires first it is never
-seen. A server one version behind its client (between `install.sh` and the
-server's upgrade) refuses the outer's answer `2`, so that one attach shows
-the bars of before nesting.
+A message from the inner (a toast) used not to be shown anywhere while its
+pane was unfocused; since protocol 5 the outer shows it (below, "Toasts from
+a nested ranma go in the outer's stack"). A server one version behind its
+client (between `install.sh` and the server's upgrade) refuses the outer's
+answer `2`, so that one attach shows the bars of before nesting.
 
 **Resizes are read off SIGWINCH, not from crossterm** (2026-10-01). A
 nested ranma over SSH garbled whenever the outer opened its scratchpad over
@@ -4234,7 +4234,8 @@ the last one is only "Connection closed by UNKNOWN port 65535", with the
 reason on the line before it.
 
 **Never blocking.** The upload runs on its own thread, never on the render or
-PTY path, with a toast while it runs (`uploading to vps…`). Keys typed into
+PTY path, with a toast and a progress bar for as long as it runs (`uploading
+to vps`; "A transfer shows how far it has got"). Keys typed into
 that pane meanwhile are held and sent after the path, so they cannot land
 before it. Esc cancels; 30 seconds times out. Either way, and on any failure,
 the original paste text is typed (nothing, for `paste_image`) and a toast
@@ -4877,8 +4878,75 @@ in the outer's version, so an older outer keeps its bar.
   bytes under the same name are the copy already there, so downloading
   twice does not leave two.
 - **The same 50 MB and 30 seconds as opening**, since the fetch is the same
-  one, held in memory. A larger file wants streaming to disk and a progress
-  toast; until something asks for that, the limit says so in its toast.
+  one, held in memory. A larger file wants streaming to disk; until something
+  asks for that, the limit says so in its toast. How far a fetch has got is
+  shown (below, "A transfer shows how far it has got").
+
+### A transfer shows how far it has got
+
+**Decided 2026-12-17.** An upload (a paste into a pane that runs ssh) and a
+fetch from across ssh (`open_here`, `download_here`) each put up a toast
+that lasted three seconds, whatever the transfer took. A 40 MB upload over
+a slow link left nothing on the screen for most of its 30 seconds, with the
+keys typed into that pane held and no sign why.
+
+- **One toast per transfer, for as long as it runs.** It comes up when the
+  transfer starts (`uploading to vps`, with `Esc cancels` under it;
+  `downloading report.pdf from vps`), stays until the transfer ends, and is
+  then rewritten in place into what happened: `uploaded to vps` for two
+  seconds, `downloaded to ~/Downloads/report.pdf`, or the failure, urgent.
+  The same toast, so the stack does not jump. An open's toast just goes,
+  since the viewer coming up says the file came. Dismissed meanwhile, a
+  toast is not brought back for a success, but is for a failure.
+- **A bar under the text.** `██████░░░░  60% 3.0/5.0 MB`: done in the
+  toast's edge colour, what is left in `bar_dim`, the count in the text's
+  colour. It takes the toast's whole width, so the toast does not change size
+  as the count moves. With no size known yet, only the count shows.
+- **Counted where the bytes move.** The upload's stdin goes through a pipe
+  ranma fills in 64 KB pieces, counting what ssh takes. ssh takes no more
+  than its window ahead of the far side, so the count keeps up with the
+  network rather than racing to 100% at once. A download's far command is
+  `sh -c 'wc -c < "$1" && exec cat -- "$1"'`: the size on a line of its own,
+  then the file, read off the front (`paste::sized_header`, which reads
+  BSD's padded `wc` too). `sh` runs it whatever the login shell is, and the
+  path goes as its argument, never inside the script. A retry starts its
+  count again.
+- **Moved five times a second**, from the event loop's own timers
+  (`transfer_due`), never from the transfer's thread: the thread only bumps
+  two atomics (`paste::Meter`), and the drawing stays on the loop. The tick
+  stops when no transfer runs.
+
+### Toasts from a nested ranma go in the outer's stack
+
+**Decided 2026-12-17.** Each ranma stacked its toasts in its own corner. A
+ranma inside a pane that fills the screen has the same corner as the one
+around it, so its toasts were drawn on top of the outer's, two boxes in one
+place. An inner ranma's toast was also never seen while its pane was
+unfocused or on another workspace (the gap "Nested bars" left open).
+
+- **The inner sends, the outer draws.** Under an outer of nested protocol 5
+  (`TOASTS_SINCE`), a ranma draws no toasts of its own. Whenever its list
+  changes it sends the whole list up (`toasts;<json>` over the nested OSC:
+  id, text, source, icon, detail, urgency, timeout, progress). The whole
+  list, so one that is lost is made good by the next. The outer keeps a
+  toast of its own per inner one, in its one stack, named after the inner's
+  host when the inner gave no source. Under an older outer the inner draws
+  its own, as before.
+- **The inner owns the content; the outer owns the time.** A changed toast
+  is remade in place. One the inner no longer sends goes, though only once
+  the pointer leaves the toasts (`Toasts::expire_soon`), since the owner may
+  be reading it. The timeout is timed again on the outer's clock, which is
+  the one the pointer holds. A toast dismissed in the outer is not brought
+  back when only its bar moves, but is when what it says changes (a transfer
+  ending, a job failing).
+- **A click goes back down.** Clicking the outer's copy dismisses it and
+  writes `ranma-toast <token> <id>` into the pane, as a module's click goes
+  (`click_paste`), so the inner runs what a click on it runs: a Lua toast's
+  `on_click`, a failed update's log. Only a pane that runs a ranma is heard,
+  and a ranma that ends, or whose pane closes, takes its copies with it: an
+  inner that quit mid-upload would otherwise leave its toast for a day.
+- **Chains work by themselves.** A ranma in the middle shows its inner's
+  toasts in its own list, and that list goes up like the rest.
 
 ### A plugin screen that outlives a reload, and folds
 

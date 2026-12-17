@@ -2327,10 +2327,24 @@ fn draw_toasts(f: &mut Frame, app: &App) {
         for (i, line) in lines.iter().enumerate() {
             let (x, y) = (r.x + 2, r.y + 1 + i as u16);
             let style = match line.part {
-                crate::toast::Part::Text => text,
+                crate::toast::Part::Text | crate::toast::Part::Bar => text,
                 crate::toast::Part::Detail => detail,
             };
             buf.set_stringn(x, y, &line.text, cols, style);
+            // What is done in the toast's edge colour, what is left dim, the
+            // count after them in the text's.
+            if line.part == crate::toast::Part::Bar {
+                let done = body.fg(color(edge));
+                let left = body.fg(color(c.bar_dim));
+                for (j, ch) in line.text.chars().take(cols).enumerate() {
+                    let st = match ch {
+                        '█' => done,
+                        '░' => left,
+                        _ => continue,
+                    };
+                    buf[(x + j as u16, y)].set_style(st);
+                }
+            }
             // The icon starts the first row, in its own style over the toast's
             // ground (a role with a ground of its own keeps it).
             if i == 0
@@ -2887,6 +2901,44 @@ mod tests {
                     .collect::<String>()
             })
             .collect()
+    }
+
+    /// A toast's bar: what is done in its edge's colour, what is left dim,
+    /// the count in the text's own.
+    #[test]
+    fn a_toast_bar_is_drawn_done_in_the_edge_colour_and_left_dim() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let (mut app, dir) = themed_app_with(
+            "toastbar",
+            "[colors]\ntoast_fg = \"#ffffff\"\ntoast_bg = \"#101010\"\nbar_dim = \"#777777\"\n\
+             bar_accent = \"#00aaff\"\n",
+            "",
+        );
+        let _ = std::fs::remove_dir_all(dir);
+        let id = app
+            .toasts
+            .push_sticky("uploading", std::time::Instant::now());
+        app.toasts.set_progress(
+            id,
+            Some(crate::toast::Progress {
+                done: 1,
+                total: Some(2),
+            }),
+        );
+        let mut t = Terminal::new(TestBackend::new(40, 10)).unwrap();
+        t.draw(|f| draw_toasts(f, &app)).unwrap();
+        let buf = t.backend().buffer();
+        let r = app.toast_layout()[0].1;
+        let row = r.y + 2;
+        let cells: Vec<_> = (r.x + 2..r.right() - 2).map(|x| &buf[(x, row)]).collect();
+        let first = cells[0];
+        assert_eq!(first.symbol(), "█");
+        assert_eq!(first.fg, Color::Rgb(0, 170, 255));
+        let left = cells.iter().find(|c| c.symbol() == "░").unwrap();
+        assert_eq!(left.fg, Color::Rgb(119, 119, 119));
+        let pct = cells.iter().find(|c| c.symbol() == "%").unwrap();
+        assert_eq!(pct.fg, Color::Rgb(255, 255, 255));
+        assert!(cells.iter().all(|c| c.bg == Color::Rgb(16, 16, 16)));
     }
 
     /// A toast's icon takes its role's colour on the toast's ground, its
