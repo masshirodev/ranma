@@ -3250,6 +3250,45 @@ With it (2026-10-13): `layout_change`, `pane_resize` (once per settled size,
 only panes whose size changed), `float_change` and `workspace_rename` (not
 when the name stays).
 
+### A closed pane is remembered, not kept (2026-12-17)
+
+The owner closed the wrong pane and could not tell which one it had been.
+Two ways to give one back were weighed. **Holding it**: `close_pane` hides
+the pane and its process for a grace period, and reopening brings back the
+same process, scrollback and all. **Remembering it**: the pane closes as
+before, and what it was is written down. The owner chose remembering, with
+enough of the pane kept that one which cannot be started again as it was (a
+conversation with an agent, a REPL) still says what it was about. Holding
+would have made every close lie for a while: a pane closed to stop a dev
+server would leave it serving until the grace ran out.
+
+So `close_pane`, once `before_close` lets it, first asks the pane what it
+is while its process can still answer: its name, its title, its foreground
+program, its directory and command (as a saved layout asks), and its last
+1000 lines. `$XDG_STATE_HOME/ranma/closed/` keeps an index of the last 50,
+newest first, and a text file each, which starts with a header saying the
+same in words, so the file means something opened on its own.
+
+- **Only a close you asked for.** A program that ends on its own is not
+  remembered: its directory is no longer there to ask, and the floats that
+  close when their command ends (`logs`, a picker's pager) would bury the
+  pane you meant among them.
+- **One index for every server**, so a pane closed in one terminal is
+  reopened from another, where you went looking for it. Two servers
+  closing at the same moment can lose one of the two records; the write is
+  whole (a temp file renamed) and never corrupt.
+- **Reopening is a new shell with the command run**, the restore offer's
+  `Enter`: in its directory (home when gone), as a tile in the workspace
+  you are in, since the one it left may be gone or full. Its name comes
+  back; its title is its program's to set.
+- **A reopened pane stays listed**, marked, so its text can still be read;
+  `reopen_pane` goes past it, so pressing it again walks back through what
+  was closed, as a browser's reopened tabs do.
+- **No setting yet** for how many are kept or how much text: 50 and 1000
+  lines are about 5 MB at most, and nobody has asked to change them.
+- Not in the core: knowing how a particular program resumes (an agent's
+  `--continue`). The text is what ranma can keep for any program.
+
 ### A line editor seen from Lua: `pane:cursor()`, `pane:alt_screen()`, a mode's cursor (2026-10-26)
 
 vi.ranma (the vi.lua above, made a plugin) puts a vi NORMAL over shells and

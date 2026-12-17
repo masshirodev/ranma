@@ -230,6 +230,12 @@ pub enum Action {
     /// Run a pane's command again, where it started, once it has ended and
     /// stayed (`remain_on_exit`).
     RespawnPane,
+    /// Open again the pane closed last that is not reopened yet: a shell in
+    /// its directory running its command (`closed`).
+    ReopenPane,
+    /// The panes closed by hand, newest first: Enter reopens one, Ctrl+O
+    /// shows what it last showed.
+    ClosedPanes,
     /// Enter a `ranma.mode`: WM mode with that mode's keys.
     Mode(String),
     /// Number the panes on screen; typing a number focuses that pane (tmux's
@@ -542,6 +548,8 @@ pub const CATALOGUE: &[(&str, &str)] = &[
     ("bar", "<open|close|toggle>"),
     ("mode", "<name>"),
     ("respawn_pane", ""),
+    ("reopen_pane", ""),
+    ("closed_panes", ""),
     ("choose_buffer", ""),
     ("pipe_pane", "[off|command line]"),
     ("paste_buffer", "[n]"),
@@ -1143,6 +1151,8 @@ impl FromStr for Action {
                 }),
             },
             "respawn_pane" => no_arg(Action::RespawnPane),
+            "reopen_pane" => no_arg(Action::ReopenPane),
+            "closed_panes" => no_arg(Action::ClosedPanes),
             "choose_buffer" => no_arg(Action::ChooseBuffer),
             "pipe_pane" => Ok(Action::PipePane(rest.map(|r| match r {
                 "off" => PipeTarget::Off,
@@ -1469,6 +1479,8 @@ impl fmt::Display for Action {
             Action::Bar(BarAction::Toggle) => f.write_str("bar toggle"),
             Action::Mode(n) => write!(f, "mode {n}"),
             Action::RespawnPane => f.write_str("respawn_pane"),
+            Action::ReopenPane => f.write_str("reopen_pane"),
+            Action::ClosedPanes => f.write_str("closed_panes"),
             Action::ChooseBuffer => f.write_str("choose_buffer"),
             Action::PipePane(None) => f.write_str("pipe_pane"),
             Action::PipePane(Some(PipeTarget::Off)) => f.write_str("pipe_pane off"),

@@ -320,7 +320,10 @@ ranma.bind("c", "center_column")
 -- The focused pane's rarer tools are in the x folder: snapping a float (above),
 -- synchronized input, r to restart its program (tmux's respawn-pane), l to
 -- log it (pipe_pane, below), s to watch it for silence (a toast when a build
--- goes quiet), m for its menu.
+-- goes quiet), m for its menu, u to reopen the pane closed last and U to list
+-- the panes closed by hand. A closed pane's process is gone: reopening starts
+-- a shell in its directory and runs its command again; the list keeps the end
+-- of what each one showed (Ctrl+O), for what cannot be started again as it was.
 ranma.bind("x", { folder = "pane", group = "panes" })
 for dir, side in pairs { left = "left", down = "bottom", up = "top", right = "right" } do
   ranma.bind("x " .. dir, "snap " .. side)
@@ -336,6 +339,8 @@ ranma.bind("x r", "respawn_pane")
 ranma.bind("x l", "pipe_pane")
 ranma.bind("x s", "monitor_silence")
 ranma.bind("x m", "pane_menu")
+ranma.bind("x u", "reopen_pane", { group = "closed" })
+ranma.bind("x shift+u", "closed_panes", { group = "closed" })
 
 -- Groups (tabbed containers)
 ranma.bind("g", "toggle_group")

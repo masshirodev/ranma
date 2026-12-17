@@ -27,6 +27,7 @@ use crate::theme::BarPosition;
 use crate::workspace::Workspace;
 
 mod buffers;
+mod closed;
 mod copy;
 mod display;
 mod drag;
@@ -306,6 +307,9 @@ pub struct App {
     /// user's real log.
     #[cfg(test)]
     logs_opened: usize,
+    /// The texts `show_closed` would have opened, in tests.
+    #[cfg(test)]
+    closed_shown: Vec<std::path::PathBuf>,
     /// The message `run_timers` last saw and when: a new one starts the
     /// clock, wherever it was set from.
     status_seen: Option<(String, Instant)>,
@@ -597,6 +601,9 @@ pub struct App {
     frameless_was: Option<PaneId>,
     /// Where `save_layout` writes and `load_layout` reads (see `layouts`).
     layouts_dir: Option<std::path::PathBuf>,
+    /// Where panes closed by hand are remembered (`closed`); `None` in
+    /// tests unless one sets it, so they never write the user's.
+    closed_dir: Option<std::path::PathBuf>,
     /// The config directory the keyboard reads and writes: the themes the
     /// picker and the settings panel list, and the `settings.toml` they and
     /// `export_settings` write. `config::config_dir()` at start; tests point
@@ -658,6 +665,8 @@ impl App {
             error_status: None,
             #[cfg(test)]
             logs_opened: 0,
+            #[cfg(test)]
+            closed_shown: Vec::new(),
             status_seen: None,
             screen: Rect::new(0, 0, cols, rows),
             next_id: 1,
@@ -740,6 +749,11 @@ impl App {
             placement_shapes: HashMap::new(),
             placement_state: HashMap::new(),
             layouts_dir: crate::layouts::dir(),
+            closed_dir: if cfg!(test) {
+                None
+            } else {
+                crate::closed::dir()
+            },
             config_dir: config::config_dir(),
             snapshots: None,
             snapshot_due: None,
@@ -3581,9 +3595,12 @@ impl App {
                 if let Some(id) = focused
                     && self.close_allowed(id)
                 {
+                    self.remember_closed(id);
                     self.close_pane(id);
                 }
             }
+            Action::ReopenPane => self.reopen_closed(None),
+            Action::ClosedPanes => self.open_closed_picker(),
             Action::FocusCycle { forward } => self.focus_cycle(forward),
             Action::FocusLast => {
                 let ws = self.active();

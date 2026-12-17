@@ -739,6 +739,12 @@ Paste the last copy into the focused pane, or the \fBn\fRth newest (tmux's \fBpa
 \fBrespawn_pane\fR
 In a pane that stayed after its program ended (\fBremain_on_exit\fR), run the same command again where it first started. A pane still running is left alone (\fBleader x r\fR).
 .TP
+\fBreopen_pane\fR
+Open again the pane closed last with \fBclose_pane\fR (\fBleader x u\fR). Its process went when it closed, so this is a new shell in the directory it was in (home when that is gone), its command run again when something other than the shell was in its foreground, and its name put back, as a tile in the current workspace. Each one runs back a step: the second reopens the pane closed before that. A pane that ended on its own (its program exited) is not remembered.
+.TP
+\fBclosed_panes\fR
+The last 50 panes closed with \fBclose_pane\fR, newest first, across every server: each one's name or title, its command, its directory and how long ago (\fBleader x U\fR). Enter reopens one as \fBreopen_pane\fR does; Ctrl+O shows the end of what it showed (its last 1000 lines), in the pager or the editor as \fBlogs_open\fR says. That is the way back to what a pane was about when running its command again does not bring it back: a conversation, a REPL, an ssh session. Kept in \fB~/.local/state/ranma/closed/\fR, an index and a text file per pane. A reopened pane stays listed, marked so.
+.TP
 \fBmonitor_silence [seconds\e|off]\fR
 Watch the focused pane for silence (tmux's \fBmonitor\-silence\fR): once it has printed and then stays quiet for the \fBmonitor_silence\fR setting's seconds (or the number given), a toast says \fBquiet: <title>\fR, and its workspace is marked urgent if it is not shown. Once per burst of output; it keeps watching until toggled off. Bare toggles (\fBleader x s\fR); \fBoff\fR stops. A build or a log you want to hear the end of.
 .TP

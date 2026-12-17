@@ -698,6 +698,10 @@ impl App {
             }
             Outcome::Rename(i) => self.open_rename_prompt(i),
             Outcome::Kill(name) => self.confirm_kill(name),
+            Outcome::Show(i) => {
+                self.close_picker();
+                self.show_closed(i);
+            }
             Outcome::Submit(text) => {
                 self.picker = None;
                 match kind {
@@ -749,6 +753,7 @@ impl App {
                         }
                     }
                     (_, Target::Theme(name)) => self.choose_theme(name),
+                    (_, Target::Closed(i)) => self.reopen_closed(Some(i)),
                     (_, Target::Workspace(n)) => self.run_action(crate::action::Action::Workspace(
                         crate::action::WorkspaceTarget::Index(n),
                     )),

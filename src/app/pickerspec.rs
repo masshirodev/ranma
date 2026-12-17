@@ -308,6 +308,9 @@ impl App {
                     spec.footer = footer(match p.kind {
                         Kind::Sessions => &[("^R", "rename"), ("esc", "")],
                         Kind::Servers => &[("↵", "move here"), ("^X", "kill"), ("esc", "")],
+                        Kind::ClosedPanes => {
+                            &[("↵", "reopen"), ("^O", "what it showed"), ("esc", "")]
+                        }
                         _ => &[],
                     });
                 }

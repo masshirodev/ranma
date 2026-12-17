@@ -69,18 +69,18 @@
 │ alt+1-0 send pane  bksp session list │
 ╰───────────────────────── ? all keys ─╯
 ## 80x24 pane rounded
-╭ ctrl+b › x ──────────────────╮
-│ pane                         │
-│    a sync input              │
-│    A unsync all              │
-│    c centre                  │
-│    l log pane                │
-│    m menu                    │
-│    r respawn                 │
-│    s watch silence           │
-│    z size 80%                │
-│ ←↓↑→ snap half               │
-╰ bksp back ────── ? all keys ─╯
+╭ ctrl+b › x ───────────────────────╮
+│ pane                closed        │
+│    a sync input     u reopen last │
+│    A unsync all     U all closed  │
+│    c centre                       │
+│    l log pane                     │
+│    m menu                         │
+│    r respawn                      │
+│    s watch silence                │
+│    z size 80%                     │
+│ ←↓↑→ snap half                    │
+╰ bksp back ─────────── ? all keys ─╯
 ## 80x24 layouts rounded
 ╭ ctrl+b › y ──────────────────╮
 │ layouts                      │

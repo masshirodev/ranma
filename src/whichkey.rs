@@ -257,12 +257,14 @@ fn kind_of(a: &Action) -> Option<Result<(usize, u8), String>> {
         Action::MonitorSilence(None) => (58, 0),
         Action::PaneMenu => (59, 0),
         Action::WorkspaceLayout(None) => (60, 0),
+        Action::ReopenPane => (61, 0),
+        Action::ClosedPanes => (62, 0),
         other => return Some(Err(other.to_string())),
     };
     Some(Ok((i, member)))
 }
 
-const KINDS: [Kind; 61] = [
+const KINDS: [Kind; 63] = [
     k("layout", "focus", Shape::Dirs),
     k("layout", "resize", Shape::Dirs),
     k("layout", "move", Shape::Dirs),
@@ -324,6 +326,8 @@ const KINDS: [Kind; 61] = [
     k("panes", "watch silence", Shape::Single),
     k("panes", "menu", Shape::Single),
     k("layout", "workspace layout", Shape::Single),
+    k("panes", "reopen last", Shape::Single),
+    k("panes", "all closed", Shape::Single),
 ];
 
 /// The strip's own kinds (`layout = "scrolling"`), shown only in a strip,

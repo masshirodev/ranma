@@ -6880,7 +6880,7 @@ mod tests {
         assert_eq!(cfg.binds[&y].folder().unwrap().binds.len(), 1);
         // Inside a folder too: "x c" rebound as a key drops nothing else.
         let cfg = with_user(r#"ranma.bind("x c", "detach")"#).unwrap();
-        assert_eq!(cfg.binds[&x].folder().unwrap().binds.len(), 12);
+        assert_eq!(cfg.binds[&x].folder().unwrap().binds.len(), 14);
     }
 
     #[test]

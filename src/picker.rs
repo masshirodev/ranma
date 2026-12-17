@@ -45,6 +45,8 @@ pub enum Target {
     Lua(usize),
     /// A theme, by name (`choose_theme`).
     Theme(String),
+    /// A pane closed by hand, by its place in the index (`closed_panes`).
+    Closed(usize),
 }
 
 /// What the palette shows, by the query's first character.
@@ -113,6 +115,9 @@ pub enum Kind {
     ConfirmExportMerge,
     /// After an export: clear what it took from settings.toml?
     ConfirmExportClear,
+    /// The panes closed by hand (`closed_panes`): Enter reopens one, Ctrl+O
+    /// shows its text.
+    ClosedPanes,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,6 +132,8 @@ pub enum Outcome {
     Rename(usize),
     /// Ctrl+X on a server: kill it (after asking).
     Kill(String),
+    /// Ctrl+O on a closed pane: show what it showed.
+    Show(usize),
 }
 
 #[derive(Debug, Clone)]
@@ -505,6 +512,15 @@ impl Picker {
                 }) = self.visible().get(self.selected)
                 {
                     return Outcome::Kill(name.clone());
+                }
+            }
+            KeyCode::Char('o') if ctrl && self.kind == Kind::ClosedPanes => {
+                if let Some(Item {
+                    target: Target::Closed(i),
+                    ..
+                }) = self.visible().get(self.selected)
+                {
+                    return Outcome::Show(*i);
                 }
             }
             KeyCode::Up => self.selected = self.selected.saturating_sub(1),

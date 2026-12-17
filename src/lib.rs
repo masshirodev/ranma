@@ -9,6 +9,7 @@ pub mod art;
 pub mod bar;
 pub mod chrome;
 pub mod client;
+pub mod closed;
 pub mod config;
 pub mod devtools;
 pub mod export;
