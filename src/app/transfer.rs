@@ -48,14 +48,14 @@ impl App {
     /// The meters of the transfers running, with their toasts.
     fn transfers(&self) -> Vec<(u64, Arc<Meter>)> {
         let paste = self
-            .pending_paste
-            .as_ref()
-            .and_then(|p| Some((p.toast?, p.meter.clone())));
+            .pending_pastes
+            .iter()
+            .filter_map(|p| Some((p.toast?, p.meter.clone())));
         let open = self
             .pending_open
             .as_ref()
             .and_then(|p| Some((p.toast?, p.meter.clone())));
-        paste.into_iter().chain(open).collect()
+        paste.chain(open).collect()
     }
 
     /// Move each running transfer's bar to where its meter is, and come
@@ -126,7 +126,7 @@ mod tests {
     fn uploading(a: &mut super::App, meter: &Arc<crate::paste::Meter>) -> u64 {
         let toast = a.transfer_toast("uploading to vps".into(), Some("Esc cancels".into()));
         a.paste_seq = 1;
-        a.pending_paste = Some(paste::PendingPaste {
+        a.pending_pastes.push(paste::PendingPaste {
             id: 1,
             pane: 1,
             fallback: String::new(),

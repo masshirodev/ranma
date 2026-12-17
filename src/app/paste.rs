@@ -111,8 +111,11 @@ impl App {
         ssh: Option<Vec<String>>,
         fallback: String,
     ) {
-        if self.pending_paste.is_some() {
-            self.status = Some("a paste is still uploading (Esc cancels it)".into());
+        // One upload per pane: a second would race the first's path. Its
+        // own keys and pastes are held behind the first anyway; this is a
+        // `paste_image` asked for again there.
+        if self.pending_pastes.iter().any(|p| p.pane == pane) {
+            self.status = Some("this pane's paste is still uploading (Esc cancels it)".into());
             return;
         }
         let host = ssh
@@ -131,7 +134,7 @@ impl App {
             cancel: cancel.clone(),
             meter: meter.clone(),
         };
-        self.pending_paste = Some(PendingPaste {
+        self.pending_pastes.push(PendingPaste {
             id,
             pane,
             fallback,
@@ -150,43 +153,77 @@ impl App {
             });
     }
 
-    /// While a paste uploads, keys and pastes wait for it, and Esc cancels
-    /// it. Returns whether the event was taken.
+    /// While a paste uploads, what would be typed into its pane waits for
+    /// it, so nothing lands before the path, and Esc typed there cancels it.
+    /// Everything else goes on as usual: other panes, other workspaces, the
+    /// leader, WM mode and global binds, so the upload holds up only the
+    /// pane it is for. Returns whether the event was taken.
     pub(super) fn hold_for_paste(&mut self, ev: &Event) -> bool {
-        let Some(p) = self.pending_paste.as_mut() else {
+        let Some(at) = self
+            .pending_pastes
+            .iter()
+            .position(|p| self.types_into(p.pane, ev))
+        else {
             return false;
         };
+        let p = &mut self.pending_pastes[at];
         match ev {
             Event::Key(k) if k.kind == KeyEventKind::Release => true,
             Event::Key(k) if k.code == KeyCode::Esc && k.modifiers == KeyModifiers::NONE => {
                 p.cancel.store(true, Ordering::Relaxed);
-                self.finish_paste(Err("cancelled".into()));
+                let id = p.id;
+                self.finish_paste(id, Err("cancelled".into()));
                 true
             }
-            Event::Key(_) | Event::Paste(_) => {
+            _ => {
                 if p.held.len() < HELD_MAX {
                     p.held.push(ev.clone());
                 }
                 true
             }
-            _ => false,
         }
+    }
+
+    /// Whether `ev` would be typed into pane `id`: a key or a paste with
+    /// the typing there, that ranma does not take for itself (the leaders, a
+    /// global bind, a key in WM mode). A key passed through to a ranma in
+    /// that pane counts: it goes down the same stream the path does.
+    fn types_into(&self, id: PaneId, ev: &Event) -> bool {
+        if self.mode != super::Mode::Normal || !self.typing_targets().contains(&id) {
+            return false;
+        }
+        let key = match ev {
+            Event::Paste(_) => return true,
+            Event::Key(k) => k,
+            _ => return false,
+        };
+        let Some(chord) = input::chord_of(key) else {
+            return true;
+        };
+        let settings = &self.config.settings;
+        if chord == settings.outer_leader {
+            // Down to an engaged ranma inside, or this one's WM mode.
+            return self.passes_through() && self.focused_pane().is_some_and(|p| p.inner_engaged());
+        }
+        if self.passes_through() {
+            return true;
+        }
+        chord != settings.leader && !self.config.global_binds.contains_key(&chord)
     }
 
     /// The thread answered. An answer for a paste that was cancelled is late
     /// and dropped.
     pub(super) fn pasted(&mut self, id: u64, result: Result<String, String>) {
-        if self.pending_paste.as_ref().is_some_and(|p| p.id == id) {
-            self.finish_paste(result);
-        }
+        self.finish_paste(id, result);
     }
 
     /// Type the path (or the paste as it came, saying why), then what was
     /// typed meanwhile.
-    fn finish_paste(&mut self, result: Result<String, String>) {
-        let Some(p) = self.pending_paste.take() else {
+    fn finish_paste(&mut self, id: u64, result: Result<String, String>) {
+        let Some(at) = self.pending_pastes.iter().position(|p| p.id == id) else {
             return;
         };
+        let p = self.pending_pastes.remove(at);
         let text = match result {
             Ok(path) => {
                 let host = p.host.as_deref().unwrap_or("the far side");
@@ -217,17 +254,206 @@ impl App {
             pane.write(input::encode_paste(&text, pane.modes()));
         }
         self.dirty = true;
+        // What was held was on its way to that pane. Where the typing still
+        // goes there, it goes through as usual (a paste of paths uploads,
+        // synced panes get it too); where focus has moved on, it goes
+        // straight to that pane, not to wherever the focus is now.
         for ev in p.held {
-            self.handle_input(ev);
+            if self.typing_targets().contains(&p.pane) {
+                self.handle_input(ev);
+                continue;
+            }
+            let Some(pane) = self.panes.get(&p.pane) else {
+                continue;
+            };
+            let bytes = match &ev {
+                Event::Key(k) => input::encode_key(k, pane.modes()),
+                Event::Paste(t) => Some(input::encode_paste(t, pane.modes())),
+                _ => None,
+            };
+            if let Some(b) = bytes {
+                pane.write(b);
+            }
         }
     }
 
     /// Before an upgrade: an upload is not carried over, so its paste is typed
     /// as it came.
     pub(super) fn abandon_paste(&mut self) {
-        if let Some(p) = &self.pending_paste {
-            p.cancel.store(true, Ordering::Relaxed);
-            self.finish_paste(Err("interrupted by an upgrade".into()));
+        let ids: Vec<u64> = self.pending_pastes.iter().map(|p| p.id).collect();
+        for id in ids {
+            if let Some(p) = self.pending_pastes.iter().find(|p| p.id == id) {
+                p.cancel.store(true, Ordering::Relaxed);
+            }
+            self.finish_paste(id, Err("interrupted by an upgrade".into()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+
+    use super::super::{App, testing};
+    use super::PendingPaste;
+    use crate::layout::PaneId;
+    use crate::pane::AppEvent;
+
+    /// A pane that writes what it is sent, raw, to a file of its own.
+    fn recording(a: &mut App, dir: &Path, name: &str) -> (PaneId, PathBuf) {
+        let file = dir.join(name);
+        std::fs::write(&file, b"").unwrap();
+        let id = testing::open(
+            a,
+            &format!("stty raw -echo; exec cat > '{}'", file.display()),
+        );
+        (id, file)
+    }
+
+    fn got(file: &Path) -> String {
+        std::fs::read_to_string(file).unwrap_or_default()
+    }
+
+    fn uploading(a: &mut App, id: u64, pane: PaneId) -> Arc<AtomicBool> {
+        let cancel = Arc::new(AtomicBool::new(false));
+        a.pending_pastes.push(PendingPaste {
+            id,
+            pane,
+            fallback: String::new(),
+            held: Vec::new(),
+            cancel: cancel.clone(),
+            meter: Default::default(),
+            toast: None,
+            host: None,
+        });
+        cancel
+    }
+
+    fn key(a: &mut App, code: KeyCode, mods: KeyModifiers) {
+        a.handle_input(Event::Key(KeyEvent::new(code, mods)));
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("ranma-app-paste-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// An upload holds up only its own pane: typing into another goes
+    /// through at once, Esc there is that pane's, and moving away and back
+    /// works. The path lands in the pane it was for, and what was typed
+    /// there meanwhile after it, even with the focus elsewhere by then.
+    #[test]
+    fn an_upload_holds_up_only_the_pane_it_is_for() {
+        let dir = scratch("only");
+        let (mut a, _events) = testing::app(None);
+        let (first, first_file) = recording(&mut a, &dir, "first");
+        let (second, second_file) = recording(&mut a, &dir, "second");
+        a.focus(first);
+        let cancel = uploading(&mut a, 1, first);
+
+        key(&mut a, KeyCode::Char('x'), KeyModifiers::NONE);
+        assert_eq!(
+            a.pending_pastes[0].held.len(),
+            1,
+            "typed into its pane: held"
+        );
+
+        a.focus(second);
+        key(&mut a, KeyCode::Char('y'), KeyModifiers::NONE);
+        key(&mut a, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(
+            !cancel.load(Ordering::Relaxed),
+            "Esc in another pane is that pane's"
+        );
+        assert!(
+            testing::eventually(|| got(&second_file) == "y\x1b"),
+            "{:?}",
+            got(&second_file)
+        );
+        assert_eq!(a.pending_pastes[0].held.len(), 1);
+
+        a.handle(AppEvent::Pasted {
+            id: 1,
+            result: Ok("/far/a.png".into()),
+        });
+        assert!(a.pending_pastes.is_empty());
+        assert!(
+            testing::eventually(|| got(&first_file).ends_with("/far/a.pngx")),
+            "the path, then what was held, in the pane it was for: {:?}",
+            got(&first_file)
+        );
+        assert_eq!(
+            got(&second_file),
+            "y\x1b",
+            "nothing of it where the focus is"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ranma's own keys are never held: the leader (and so WM mode, where
+    /// workspaces change) and a global bind still work in the pane that
+    /// waits. Esc typed there cancels it.
+    #[test]
+    fn ranmas_own_keys_are_not_held_and_esc_there_cancels() {
+        let dir = scratch("own");
+        let (mut a, _events) = testing::app(None);
+        let (pane, _) = recording(&mut a, &dir, "p");
+        a.focus(pane);
+        let cancel = uploading(&mut a, 1, pane);
+        key(&mut a, KeyCode::Char('b'), KeyModifiers::CONTROL);
+        assert_eq!(a.mode, super::super::Mode::Wm, "the leader is ranma's");
+        key(&mut a, KeyCode::Char('2'), KeyModifiers::NONE);
+        assert_eq!(a.current_workspace(), 2, "and so is a workspace switch");
+        assert!(a.pending_pastes[0].held.is_empty());
+        a.switch_workspace(1);
+        a.mode = super::super::Mode::Normal;
+        a.focus(pane);
+        key(&mut a, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(cancel.load(Ordering::Relaxed));
+        assert!(a.pending_pastes.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two panes upload at once, each with its own keys held; one pane
+    /// uploads one paste at a time.
+    #[test]
+    fn two_panes_upload_at_once() {
+        let dir = scratch("two");
+        let (mut a, _events) = testing::app(None);
+        let (first, first_file) = recording(&mut a, &dir, "first");
+        let (second, second_file) = recording(&mut a, &dir, "second");
+        uploading(&mut a, 1, first);
+        uploading(&mut a, 2, second);
+        a.focus(first);
+        key(&mut a, KeyCode::Char('a'), KeyModifiers::NONE);
+        a.focus(second);
+        key(&mut a, KeyCode::Char('b'), KeyModifiers::NONE);
+        assert_eq!(
+            a.pending_pastes
+                .iter()
+                .map(|p| p.held.len())
+                .collect::<Vec<_>>(),
+            [1, 1]
+        );
+        a.handle(AppEvent::Pasted {
+            id: 2,
+            result: Ok("/far/2".into()),
+        });
+        a.handle(AppEvent::Pasted {
+            id: 1,
+            result: Ok("/far/1".into()),
+        });
+        assert!(testing::eventually(|| got(&first_file).ends_with("/far/1a")));
+        assert!(testing::eventually(
+            || got(&second_file).ends_with("/far/2b")
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

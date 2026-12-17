@@ -555,7 +555,8 @@ pub struct App {
     /// When the which-key hint shows, if WM mode is still waiting then.
     hint_due: Option<Instant>,
     /// A paste waiting on its upload (see `paste`).
-    pending_paste: Option<paste::PendingPaste>,
+    /// Pastes waiting on their uploads, at most one per pane (see `paste`).
+    pending_pastes: Vec<paste::PendingPaste>,
     paste_seq: u64,
     /// A file `ranma.open_here` or `ranma.download_here` is fetching (see
     /// `open_here`).
@@ -809,7 +810,7 @@ impl App {
             user_mode: None,
             menu_at: None,
             hint_due: None,
-            pending_paste: None,
+            pending_pastes: Vec::new(),
             paste_seq: 0,
             pending_open: None,
             transfer_due: None,
@@ -9160,7 +9161,7 @@ mod tests {
     fn uploading(a: &mut App, id: u64) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         a.paste_seq = id;
-        a.pending_paste = Some(super::paste::PendingPaste {
+        a.pending_pastes.push(super::paste::PendingPaste {
             id,
             pane: 1,
             fallback: "/home/me/a.png".into(),
@@ -9189,20 +9190,20 @@ mod tests {
         uploading(&mut a, 7);
         press(&mut a, crossterm::event::KeyCode::Char('x'));
         a.handle(AppEvent::Input(Event::Paste("more".into())));
-        assert_eq!(a.pending_paste.as_ref().unwrap().held.len(), 2);
+        assert_eq!(a.pending_pastes[0].held.len(), 2);
         a.handle(AppEvent::Pasted {
             id: 6,
             result: Ok("/tmp/old.png".into()),
         });
         assert!(
-            a.pending_paste.is_some(),
+            !a.pending_pastes.is_empty(),
             "a late answer is not this paste's"
         );
         a.handle(AppEvent::Pasted {
             id: 7,
             result: Ok("/tmp/ranma-paste-1000/f.png".into()),
         });
-        assert!(a.pending_paste.is_none());
+        assert!(a.pending_pastes.is_empty());
         assert!(a.toasts.is_empty(), "nothing to say when it worked");
     }
 
@@ -9230,7 +9231,7 @@ mod tests {
         with_pane(&mut a, 1);
         let cancel = uploading(&mut a, 1);
         press(&mut a, crossterm::event::KeyCode::Esc);
-        assert!(a.pending_paste.is_none());
+        assert!(a.pending_pastes.is_empty());
         assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
         assert!(!a.toasts.is_empty());
         // The thread's answer, arriving after, changes nothing.
@@ -9238,7 +9239,7 @@ mod tests {
             id: 1,
             result: Ok("/tmp/x.png".into()),
         });
-        assert!(a.pending_paste.is_none());
+        assert!(a.pending_pastes.is_empty());
     }
 
     /// Under an outer of protocol 1 the unfocused inner draws its bar over its
@@ -9399,7 +9400,7 @@ mod tests {
         a.set_outer(Some(crate::nestbar::PROTOCOL));
         a.host_out.clear();
         a.run_action(Action::PasteImage);
-        assert!(a.pending_paste.is_none(), "nothing read here");
+        assert!(a.pending_pastes.is_empty(), "nothing read here");
         assert_eq!(
             a.host_out,
             vec![crate::nestbar::PASTE_IMAGE.as_bytes().to_vec()]
@@ -9415,13 +9416,13 @@ mod tests {
         ));
         with_pane(&mut a, 1);
         a.paste_image_asked(1);
-        assert!(a.pending_paste.is_none());
+        assert!(a.pending_pastes.is_empty());
         a.passed_key = Some((1, Instant::now() - Duration::from_secs(5)));
         a.paste_image_asked(1);
-        assert!(a.pending_paste.is_none(), "too long after the key");
+        assert!(a.pending_pastes.is_empty(), "too long after the key");
         a.passed_key = Some((2, Instant::now()));
         a.paste_image_asked(1);
-        assert!(a.pending_paste.is_none(), "a key to another pane");
+        assert!(a.pending_pastes.is_empty(), "a key to another pane");
     }
 
     /// Inside another ranma, `ranma.open_here` asks the outer one, which is
@@ -9750,7 +9751,7 @@ mod tests {
         let mut a = app(None);
         with_pane(&mut a, 1);
         a.handle(AppEvent::Input(Event::Paste("/tmp/a.png".into())));
-        assert!(a.pending_paste.is_none());
+        assert!(a.pending_pastes.is_empty());
     }
 
     /// A leader button does what the leader does, and a second tap undoes it:

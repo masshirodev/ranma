@@ -4235,13 +4235,26 @@ reason on the line before it.
 
 **Never blocking.** The upload runs on its own thread, never on the render or
 PTY path, with a toast and a progress bar for as long as it runs (`uploading
-to vps`; "A transfer shows how far it has got"). Keys typed into
-that pane meanwhile are held and sent after the path, so they cannot land
-before it. Esc cancels; 30 seconds times out. Either way, and on any failure,
-the original paste text is typed (nothing, for `paste_image`) and a toast
-says why. A file over 50 MB, or a folder (it would need packing, and the
-far side unpacking), fails the whole paste before anything is sent. An upgrade does not carry an
-upload in flight: the original text is typed before the handover.
+to vps`; "A transfer shows how far it has got"). Esc cancels; 30 seconds
+times out. Either way, and on any failure, the original paste text is typed
+(nothing, for `paste_image`) and a toast says why. A file over 50 MB, or a
+folder (it would need packing, and the far side unpacking), fails the whole
+paste before anything is sent. An upgrade does not carry an upload in
+flight: the original text is typed before the handover.
+
+**An upload holds up only its own pane** (2026-12-17). The path goes into
+the pane the paste or `paste_image` was for, wherever the focus is when it
+arrives. Only what would be typed into that pane meanwhile is held, and is
+sent after the path, so nothing lands before it: keys and pastes with the
+typing there, and keys passed to a ranma running in it, since they go down
+the same stream. Everything else goes on: other panes, other workspaces, the
+leader, WM mode and global binds. Esc cancels only when it is typed into that
+pane; in another it is that pane's (vim's). What was held goes, after the
+path, to the pane it was typed for, even with the focus elsewhere by then.
+Each pane has one upload at a time, so two panes can upload at once, each
+with its own toast and bar. Until then every key and paste waited for the
+upload wherever it was typed, so the screen could not even change
+workspace, and a second paste elsewhere was refused and lost.
 
 The which-key hint lists `v paste image` under history. Its fixtures left it
 out until the defaults were redrawn on 2026-10-09; they include it now.
