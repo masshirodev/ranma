@@ -214,6 +214,7 @@ impl App {
             let (text, keys): (&str, &[(&str, &str)]) = match &p.kind {
                 Kind::ConfirmQuit => (msg, &[("y", "quits"), ("any other key", "stays")]),
                 Kind::ConfirmKill(_) => (msg, &[("y", "kills"), ("any other key", "stays")]),
+                Kind::ConfirmOpen(_) => (msg, &[("y", "opens"), ("any other key", "cancels")]),
                 Kind::ConfirmUpdate => (msg, &[("y", "updates"), ("any other key", "not now")]),
                 Kind::ExportHow => (
                     msg,

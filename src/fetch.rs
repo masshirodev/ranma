@@ -12,9 +12,10 @@ use std::time::Instant;
 
 use crate::paste::{self, Failed, MAX_BYTES, TIMEOUT};
 
-/// The kinds a far machine may have opened here unless `open_here_kinds`
-/// says otherwise, by extension: pictures, documents and media, which a
-/// viewer shows.
+/// The kinds opened here at a far machine's asking without a question,
+/// unless `open_here_kinds` says otherwise, by extension: pictures,
+/// documents and media, which a viewer shows. Any other file is opened only
+/// once the owner says yes ([`why_ask`]).
 pub const DEFAULT_KINDS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "avif", "heic", "pdf", "mp4", "m4v",
     "mov", "mkv", "webm", "mp3", "m4a", "flac", "ogg", "opus", "wav",
@@ -27,13 +28,14 @@ pub const TEXT_KINDS: &[&str] = &["html", "htm", "svg", "txt", "md", "json", "cs
 
 /// Whether `open_here_kinds` may name this extension: one whose bytes
 /// [`looks_like`] can check. Anything else (a script, a `.desktop` entry, an
-/// executable) is never opened at another machine's asking.
+/// executable) is never opened at another machine's asking without a
+/// question.
 pub fn known_kind(ext: &str) -> bool {
     DEFAULT_KINDS.contains(&ext) || TEXT_KINDS.contains(&ext)
 }
 
-/// Whether a file of this name may be opened here at another machine's
-/// asking, given the kinds allowed (`open_here_kinds`).
+/// Whether a file of this name is of a kind opened here without a question
+/// (`open_here_kinds`).
 pub fn openable(name: &str, kinds: &[String]) -> bool {
     extension(name).is_some_and(|e| known_kind(&e) && kinds.contains(&e))
 }
@@ -89,6 +91,50 @@ fn plain_text(b: &[u8]) -> bool {
         && !b.contains(&0x7f)
 }
 
+/// Extensions an opener may run rather than show, whatever their bytes.
+const RUNNABLE: &[&str] = &[
+    "sh", "bash", "zsh", "fish", "desktop", "appimage", "run", "bin", "exe", "bat", "cmd", "ps1",
+    "py", "pl", "rb", "jar", "deb", "rpm",
+];
+
+/// Why a file the owner wanted opened is asked about first, or `None` when
+/// it is of a kind `open_here_kinds` opens unasked and its bytes are that
+/// kind's. `head` is its first bytes (all of it will do). A file that looks
+/// runnable says so, since opening it may run it.
+pub fn why_ask(name: &str, kinds: &[String], head: &[u8]) -> Option<String> {
+    let ext = extension(name);
+    let why = match &ext {
+        None => "it has no extension".to_string(),
+        Some(e) if !openable(name, kinds) => format!("`{e}` is not in open_here_kinds"),
+        Some(_) if !looks_like(name, head) => "it is not what its name says".to_string(),
+        Some(_) => return None,
+    };
+    let runs = runnable(head).or_else(|| {
+        ext.is_some_and(|e| RUNNABLE.contains(&e.as_str()))
+            .then_some("a program or a script")
+    });
+    Some(match runs {
+        Some(what) => format!("{why}, and it looks like {what}: opening it may run it"),
+        None => why,
+    })
+}
+
+/// What the bytes say a file runs as, if anything.
+fn runnable(head: &[u8]) -> Option<&'static str> {
+    let body = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
+    if body.starts_with(b"#!") {
+        Some("a script")
+    } else if body.trim_ascii_start().starts_with(b"[Desktop Entry]") {
+        Some("a .desktop entry")
+    } else if head.starts_with(b"\x7fELF") {
+        Some("a program")
+    } else if head.starts_with(b"MZ") {
+        Some("a Windows program")
+    } else {
+        None
+    }
+}
+
 /// The far side's half: the file on stdout. A path with a control character
 /// in it is refused rather than quoted, since it would travel inside a
 /// command line.
@@ -102,8 +148,9 @@ pub fn remote_cat(path: &str) -> Option<String> {
 /// What the machine at the keyboard does with the file once it is there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Want {
-    /// Open it with the desktop's opener (`ranma.open_here`): pictures,
-    /// documents and media only, since an opener may run what it is given.
+    /// Open it with the desktop's opener (`ranma.open_here`): a kind in
+    /// `open_here_kinds` at once, anything else once the owner says yes,
+    /// since an opener may run what it is given.
     Open,
     /// Keep it in the Downloads folder and open that folder
     /// (`ranma.download_here`): any file, since nothing runs it.
@@ -118,8 +165,8 @@ pub struct Job {
     /// on this machine already (a ranma in a pane here asked).
     pub ssh: Option<Vec<String>>,
     pub want: Want,
-    /// The kinds this ranma opens (`open_here_kinds`), checked when `want`
-    /// is [`Want::Open`].
+    /// The kinds this ranma opens without a question (`open_here_kinds`),
+    /// checked when `want` is [`Want::Open`] and this is the last machine.
     pub kinds: Vec<String>,
     /// This machine is the one at the keyboard: do what `want` says once the
     /// file is here. Otherwise only fetch it, to pass it on up.
@@ -127,42 +174,48 @@ pub struct Job {
     pub cancel: Arc<AtomicBool>,
 }
 
-/// The file's path here, checked and, on the last machine, opened or kept
-/// in Downloads; or why not.
-pub fn work(job: &Job) -> Result<PathBuf, String> {
+/// A file that came: where it is here, and, for one to open on the machine
+/// at the keyboard that is not of a kind opened unasked, why the owner is
+/// asked first ([`why_ask`]). Such a file is not opened yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fetched {
+    pub path: PathBuf,
+    pub ask: Option<String>,
+}
+
+/// The file here and, on the last machine, opened (unless the owner is to
+/// be asked first) or kept in Downloads; or why not.
+pub fn work(job: &Job) -> Result<Fetched, String> {
     let downloads = (job.want == Want::Download && job.last).then(downloads_dir);
-    let here = bring(job, downloads.as_deref())?;
+    let fetched = bring(job, downloads.as_deref())?;
     if job.last {
         match job.want {
-            Want::Open => open(&here)?,
-            Want::Download => open(here.parent().unwrap_or(&here))?,
+            Want::Open if fetched.ask.is_none() => open(&fetched.path)?,
+            Want::Open => {}
+            Want::Download => open(fetched.path.parent().unwrap_or(&fetched.path))?,
         }
     }
-    Ok(here)
+    Ok(fetched)
 }
 
 /// The file here and checked, kept in `downloads` when that is given; all
-/// of [`work`] but the opening, so a test can run it.
-fn bring(job: &Job, downloads: Option<&Path>) -> Result<PathBuf, String> {
+/// of [`work`] but the opening, so a test can run it. Only the machine at
+/// the keyboard judges the kind: one in the middle of a chain passes the
+/// file on whatever it is.
+fn bring(job: &Job, downloads: Option<&Path>) -> Result<Fetched, String> {
     let deadline = Instant::now() + TIMEOUT;
     let name = Path::new(&job.path)
         .file_name()
         .map(|n| paste::safe_name(&n.to_string_lossy()))
         .unwrap_or_else(|| "file".into());
-    let checked = job.want == Want::Open;
-    if checked && !openable(&name, &job.kinds) {
-        let kind = extension(&name).unwrap_or_else(|| "no extension".into());
-        return Err(format!(
-            "{name}: `{kind}` is not in open_here_kinds, so it is not opened from another machine"
-        ));
-    }
-    let wrong = || format!("{name} is not what its name says");
+    let checked = job.want == Want::Open && job.last;
+    let mut ask = None;
     let here = match &job.ssh {
         None => {
             let p = PathBuf::from(&job.path);
             paste::check_file(&p)?;
-            if checked && !looks_like(&name, &read_head(&p)?) {
-                return Err(wrong());
+            if checked {
+                ask = why_ask(&name, &job.kinds, &read_head(&p)?);
             }
             match downloads {
                 Some(dir) => {
@@ -174,8 +227,8 @@ fn bring(job: &Job, downloads: Option<&Path>) -> Result<PathBuf, String> {
         }
         Some(ssh) => {
             let bytes = download(&job.path, ssh, &job.cancel, deadline)?;
-            if checked && !looks_like(&name, &bytes) {
-                return Err(wrong());
+            if checked {
+                ask = why_ask(&name, &job.kinds, &bytes);
             }
             match downloads {
                 Some(dir) => keep(dir, &name, &bytes)?,
@@ -189,7 +242,7 @@ fn bring(job: &Job, downloads: Option<&Path>) -> Result<PathBuf, String> {
             }
         }
     };
-    Ok(here)
+    Ok(Fetched { path: here, ask })
 }
 
 /// The desktop's Downloads folder: `XDG_DOWNLOAD_DIR` from `user-dirs.dirs`
@@ -294,7 +347,7 @@ fn download(
 
 /// The desktop's opener, left running on its own: a viewer (or the file
 /// manager, given a folder) outlives the call.
-fn open(p: &Path) -> Result<(), String> {
+pub fn open(p: &Path) -> Result<(), String> {
     let opener = if cfg!(target_os = "macos") {
         "open"
     } else {
@@ -352,6 +405,49 @@ mod tests {
     }
 
     #[test]
+    fn what_is_not_opened_unasked_says_why() {
+        let kinds = defaults();
+        let png = b"\x89PNG\r\n\x1a\n";
+        assert_eq!(why_ask("a.png", &kinds, png), None);
+        assert_eq!(
+            why_ask("usage.html", &kinds, b"<html>").as_deref(),
+            Some("`html` is not in open_here_kinds")
+        );
+        assert_eq!(
+            why_ask("README", &kinds, b"text").as_deref(),
+            Some("it has no extension")
+        );
+        assert_eq!(
+            why_ask("a.png", &kinds, b"GIF89a").as_deref(),
+            Some("it is not what its name says")
+        );
+        for (name, head, what) in [
+            ("a.png", &b"#!/bin/sh\n"[..], "a script"),
+            ("x.txt", b"\xef\xbb\xbf#!/usr/bin/env python", "a script"),
+            (
+                "app.desktop",
+                b"\n[Desktop Entry]\nExec=x",
+                "a .desktop entry",
+            ),
+            ("tool", b"\x7fELF\x02", "a program"),
+            ("setup.exe", b"MZ\x90\0", "a Windows program"),
+            ("run.sh", b"echo hi\n", "a program or a script"),
+            ("Tool.AppImage", b"\0\0", "a program or a script"),
+        ] {
+            let why = why_ask(name, &kinds, head).unwrap();
+            assert!(
+                why.ends_with(&format!("it looks like {what}: opening it may run it")),
+                "{name}: {why}"
+            );
+        }
+        // An allowed kind with the right bytes is never asked about, and
+        // what the list opens unasked is only what is named in it.
+        let html = vec!["html".to_string()];
+        assert_eq!(why_ask("usage.html", &html, b"<html>"), None);
+        assert!(why_ask("a.png", &html, png).is_some());
+    }
+
+    #[test]
     fn a_text_kind_must_be_plain_text() {
         assert!(looks_like("a.html", b"<!doctype html><p>caf\xc3\xa9</p>\n"));
         assert!(looks_like("a.md", b"\xef\xbb\xbf# Title\r\n\tx\x1b[0m\x0c"));
@@ -401,27 +497,40 @@ mod tests {
         std::fs::write(&fake, b"#!/bin/sh\n").unwrap();
         let script = dir.join("x.sh");
         std::fs::write(&script, b"#!/bin/sh\n").unwrap();
-        let job = |p: &Path| Job {
+        let job = |p: &Path, last: bool| Job {
             path: p.display().to_string(),
             ssh: None,
             want: Want::Open,
             kinds: defaults(),
-            last: false,
+            last,
             cancel: Arc::new(AtomicBool::new(false)),
         };
+        let ask = |p: &Path| bring(&job(p, true), None).unwrap().ask.unwrap_or_default();
+        let fake_ask = ask(&fake);
+        assert!(fake_ask.contains("not what its name says"), "{fake_ask}");
+        assert!(fake_ask.contains("looks like a script"), "{fake_ask}");
+        let script_ask = ask(&script);
         assert!(
-            work(&job(&fake))
-                .unwrap_err()
-                .contains("not what its name says")
+            script_ask.contains("`sh` is not in open_here_kinds"),
+            "{script_ask}"
         );
-        assert!(
-            work(&job(&script))
-                .unwrap_err()
-                .contains("`sh` is not in open_here_kinds")
-        );
+        assert!(script_ask.contains("may run it"), "{script_ask}");
         let real = dir.join("real.png");
         std::fs::write(&real, b"\x89PNG\r\n\x1a\nrest").unwrap();
-        assert_eq!(work(&job(&real)).unwrap(), real);
+        assert_eq!(
+            bring(&job(&real, true), None).unwrap(),
+            Fetched {
+                path: real.clone(),
+                ask: None
+            },
+            "a kind in the list, and its bytes: opened unasked"
+        );
+        // A ranma in the middle of a chain does not judge: the one at the
+        // keyboard asks.
+        assert_eq!(bring(&job(&script, false), None).unwrap().ask, None);
+        // `work` on a middle machine opens nothing, so it can run here.
+        assert_eq!(work(&job(&real, false)).unwrap().path, real);
+        assert!(bring(&job(&dir.join("gone.png"), true), None).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -476,22 +585,20 @@ mod tests {
             cancel: Arc::new(AtomicBool::new(false)),
         };
         // Not the last machine: only checked, left where it is to pass on.
-        assert_eq!(bring(&job(&src, false), None).unwrap(), src);
+        assert_eq!(bring(&job(&src, false), None).unwrap().path, src);
         let folder = bring(&job(&dir, false), None);
         assert!(folder.is_err(), "a folder: {folder:?}");
         let copy = bring(&job(&src, true), Some(&downloads)).unwrap();
+        assert_eq!(copy.ask, None, "a download is never asked about");
+        let copy = copy.path;
         assert_eq!(copy, downloads.join("run.sh"));
         assert_eq!(std::fs::read(&copy).unwrap(), b"#!/bin/sh\n");
-        // An open still refuses the same file.
+        // An open asks about the same file first.
         let open = Job {
             want: Want::Open,
             ..job(&src, true)
         };
-        assert!(
-            bring(&open, None)
-                .unwrap_err()
-                .contains("not in open_here_kinds")
-        );
+        assert!(bring(&open, None).unwrap().ask.is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

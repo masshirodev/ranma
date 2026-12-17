@@ -4816,8 +4816,32 @@ one the guard cannot hold. Allowing HTML or SVG is the owner's trade: a
 browser runs their scripts from `file://`, so a compromised far machine
 could run script in the local browser after a click there. The other two
 checks (a recent key or click into a pane running ranma, the bytes) still
-apply. Each hop of a chain applies its own list, as it always did; with one
-shared `init.lua` they agree.
+apply.
+
+**Any other file asks, rather than failing (2026-12-17, the same day).** A
+refusal left no way to open a file the owner had just clicked on purpose,
+short of editing the list for one file. So a file that is not of a kind
+opened unasked, or whose bytes are not its name's, or that has no
+extension, is fetched all the same and comes up as a question on the
+machine at the keyboard, saying why, and saying louder when the bytes or
+the name look runnable (`#!`, `[Desktop Entry]`, ELF, `MZ`, `.sh`,
+`.exe` and the like). The list's meaning moved from "may open" to "opens
+without asking". What keeps a far machine from opening things on the
+desktop is now the question, on top of the recent key or click:
+
+- **Only `y`, never Enter.** The question arrives on its own when the
+  fetch ends, not at a key, and Enter is the key a shell user is most
+  likely to have in flight.
+- **Its first 0.6 s drop keys** (`picker::CONFIRM_OPEN_ARMS_AFTER`), so a
+  `y` typed in a word just before it showed is not an answer.
+- **Only the ranma at the keyboard judges.** A middle ranma of a chain
+  passes any file on without checking its kind, since it opens nothing and
+  a question there would be asked of nobody; the list that counts is the
+  one at the keyboard. Before this each hop refused with its own list.
+
+The config list still takes only kinds ranma can check the bytes of: a
+kind on it is opened with no question, which is only safe for a kind whose
+content was verified.
 
 A plain `ssh` pane with nothing on the far side is not covered: the click
 is this ranma's, its openpath looks for the path on this machine, and

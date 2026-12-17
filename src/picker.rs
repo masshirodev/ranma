@@ -89,6 +89,10 @@ pub enum Kind {
     ConfirmRestore,
     /// "Kill server NAME?", answered as ConfirmQuit.
     ConfirmKill(String),
+    /// "Open NAME?", for a file `ranma.open_here` fetched that is not of a
+    /// kind opened unasked: only `y` opens, and keys in its first
+    /// [`CONFIRM_OPEN_ARMS_AFTER`] are dropped, since it comes up on its own.
+    ConfirmOpen(std::path::PathBuf),
     /// A pane's right-click menu: entries that run an action on it.
     Menu,
     /// The buttons of a toolbar that did not fit on it (its `⋯`).
@@ -160,7 +164,15 @@ pub struct Picker {
     /// Rows the list shows, for Page Up/Down; the app sets it from the
     /// layout before a key (0: not known, a page is then 10).
     pub page: usize,
+    /// When it opened: a question that comes up on its own drops the keys
+    /// of its first moments, typed before anyone could have read it.
+    pub opened: std::time::Instant,
 }
+
+/// How long `Kind::ConfirmOpen` drops keys after it opens. It comes up when
+/// a fetch ends, not at a key, so a key in flight (Enter, a `y` in a word)
+/// must not answer it.
+pub const CONFIRM_OPEN_ARMS_AFTER: std::time::Duration = std::time::Duration::from_millis(600);
 
 impl Picker {
     pub fn new(kind: Kind, title: impl Into<String>, items: Vec<Item>) -> Picker {
@@ -175,6 +187,7 @@ impl Picker {
             scroll: 0,
             user_commands: Vec::new(),
             page: 0,
+            opened: std::time::Instant::now(),
         }
     }
 
@@ -252,6 +265,7 @@ impl Picker {
                 | Kind::ConfirmRestore
                 | Kind::ConfirmUpdate
                 | Kind::ConfirmKill(_)
+                | Kind::ConfirmOpen(_)
                 | Kind::ExportHow
                 | Kind::ConfirmExportMerge
                 | Kind::ConfirmExportClear
@@ -437,6 +451,17 @@ impl Picker {
             return match key.code {
                 KeyCode::Char('f' | 'F') if !ctrl => Outcome::Submit("files".into()),
                 KeyCode::Char('m' | 'M') if !ctrl => Outcome::Submit("merge".into()),
+                _ => Outcome::Cancel,
+            };
+        }
+        if let Kind::ConfirmOpen(_) = self.kind {
+            if self.opened.elapsed() < CONFIRM_OPEN_ARMS_AFTER {
+                return Outcome::Open;
+            }
+            // Not Enter: a file that may run is opened only by a key typed
+            // for this question.
+            return match key.code {
+                KeyCode::Char('y' | 'Y') if !ctrl => Outcome::Submit("y".into()),
                 _ => Outcome::Cancel,
             };
         }
@@ -768,6 +793,33 @@ mod tests {
 
     fn key(p: &mut Picker, code: KeyCode) -> Outcome {
         p.key(&KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    /// Opening a far file not in `open_here_kinds`: the keys of its first
+    /// moments are dropped, then only `y` opens. Enter, which a shell eats
+    /// all day, cancels.
+    #[test]
+    fn a_far_file_opens_only_on_a_y_typed_for_the_question() {
+        let ask = || {
+            Picker::question(
+                Kind::ConfirmOpen("/tmp/x.html".into()),
+                "open here",
+                "Open x.html?",
+            )
+        };
+        let mut p = ask();
+        assert!(p.is_prompt());
+        assert_eq!(key(&mut p, KeyCode::Char('y')), Outcome::Open, "too soon");
+        assert_eq!(key(&mut p, KeyCode::Enter), Outcome::Open, "too soon");
+        p.opened -= CONFIRM_OPEN_ARMS_AFTER;
+        assert_eq!(key(&mut p, KeyCode::Char('y')), Outcome::Submit("y".into()));
+        assert_eq!(key(&mut p, KeyCode::Char('Y')), Outcome::Submit("y".into()));
+        assert_eq!(key(&mut p, KeyCode::Enter), Outcome::Cancel);
+        assert_eq!(key(&mut p, KeyCode::Char('n')), Outcome::Cancel);
+        assert_eq!(
+            p.key(&KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL)),
+            Outcome::Cancel
+        );
     }
 
     fn palette(mode: PaletteMode) -> Picker {

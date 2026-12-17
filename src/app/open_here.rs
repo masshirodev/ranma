@@ -26,6 +26,9 @@ pub(super) struct PendingOpen {
     pub want: Want,
     /// Ask the ranma around this one to open it, rather than opening it here.
     pub forward: bool,
+    /// The host it is fetched from, for the question asked before a file
+    /// not in `open_here_kinds` opens.
+    pub from: Option<String>,
     pub cancel: Arc<AtomicBool>,
 }
 
@@ -124,10 +127,10 @@ impl App {
             p.cancel.store(true, Ordering::Relaxed);
         }
         let name = path.rsplit('/').next().unwrap_or(&path).to_string();
-        if let Some(host) = ssh
+        let from = ssh
             .as_ref()
-            .and_then(|a| crate::pane::ssh_destination(a.iter().skip(1).map(String::as_str)))
-        {
+            .and_then(|a| crate::pane::ssh_destination(a.iter().skip(1).map(String::as_str)));
+        if let Some(host) = &from {
             self.toast(
                 format!("fetching {name} from {host}…"),
                 Level::Normal,
@@ -149,6 +152,7 @@ impl App {
             id,
             want,
             forward,
+            from,
             cancel,
         });
         let tx = self.tx.clone();
@@ -162,7 +166,7 @@ impl App {
 
     /// The thread answered. An answer for a file another one replaced is
     /// dropped.
-    pub(super) fn fetched(&mut self, id: u64, result: Result<std::path::PathBuf, String>) {
+    pub(super) fn fetched(&mut self, id: u64, result: Result<fetch::Fetched, String>) {
         if !self.pending_open.as_ref().is_some_and(|p| p.id == id) {
             return;
         }
@@ -171,21 +175,59 @@ impl App {
         };
         match result {
             Err(why) => self.toast(format!("{}: {why}", verb(p.want)), Level::Urgent, None),
-            Ok(here) if p.forward => {
+            Ok(f) if p.forward => {
                 if self.bar_yielded() {
-                    self.ask_outer(&here.to_string_lossy(), p.want);
+                    self.ask_outer(&f.path.to_string_lossy(), p.want);
                 }
             }
-            Ok(here) if p.want == Want::Download => {
+            Ok(f) if p.want == Want::Download => {
                 self.toast(
-                    format!("downloaded to {}", home_short(&here)),
+                    format!("downloaded to {}", home_short(&f.path)),
                     Level::Normal,
                     None,
                 );
             }
+            Ok(fetch::Fetched {
+                path,
+                ask: Some(why),
+            }) => self.confirm_open(path, &why, p.from.as_deref()),
             Ok(_) => {}
         }
         self.dirty = true;
+    }
+
+    /// A file to open that is not of a kind opened unasked: the owner says.
+    /// Only `y` opens, and not in the first moments of the question, since it
+    /// comes up on its own while the owner may be typing (`picker`,
+    /// `Kind::ConfirmOpen`).
+    fn confirm_open(&mut self, path: std::path::PathBuf, why: &str, from: Option<&str>) {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        let from = from.map(|h| format!(" from {h}")).unwrap_or_default();
+        self.picker = Some(crate::picker::Picker::question(
+            crate::picker::Kind::ConfirmOpen(path),
+            "open here",
+            format!("Open {name}{from}? {why}.   y opens · any other key cancels"),
+        ));
+        self.dirty = true;
+    }
+
+    /// The owner said yes to a file `confirm_open` asked about.
+    pub(super) fn open_confirmed(&mut self, path: std::path::PathBuf) {
+        let tx = self.tx.clone();
+        let _ = std::thread::Builder::new()
+            .name("open-here".into())
+            .spawn(move || {
+                if let Err(why) = fetch::open(&path) {
+                    let _ = tx.send(AppEvent::Toast {
+                        text: format!("open_here: {why}"),
+                        level: Level::Urgent,
+                        timeout: None,
+                    });
+                }
+            });
     }
 }
 

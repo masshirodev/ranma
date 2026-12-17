@@ -9534,6 +9534,7 @@ mod tests {
             id: 3,
             want: crate::fetch::Want::Open,
             forward: false,
+            from: None,
             cancel: Default::default(),
         });
         a.handle(AppEvent::Fetched {
@@ -9548,6 +9549,69 @@ mod tests {
         });
         assert!(a.pending_open.is_none());
         assert_eq!(a.toasts.len(), 1);
+    }
+
+    fn fetched(path: &str, ask: Option<&str>) -> crate::fetch::Fetched {
+        crate::fetch::Fetched {
+            path: path.into(),
+            ask: ask.map(str::to_string),
+        }
+    }
+
+    /// A fetched file that is not of a kind opened unasked is asked about,
+    /// naming it, where it came from and why; anything but a `y` leaves it
+    /// unopened. A middle ranma passes such a file on, asking nothing.
+    #[test]
+    fn a_file_not_opened_unasked_is_asked_about() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut a = app(None);
+        with_pane(&mut a, 1);
+        a.pending_open = Some(open_here::PendingOpen {
+            id: 1,
+            want: crate::fetch::Want::Open,
+            forward: false,
+            from: Some("vps".into()),
+            cancel: Default::default(),
+        });
+        a.handle(AppEvent::Fetched {
+            id: 1,
+            result: Ok(fetched(
+                "/tmp/ranma-open-1/h/usage.html",
+                Some("`html` is not in open_here_kinds"),
+            )),
+        });
+        let p = a.picker().expect("asked");
+        assert_eq!(
+            p.kind,
+            crate::picker::Kind::ConfirmOpen("/tmp/ranma-open-1/h/usage.html".into())
+        );
+        let msg = p.message.clone().unwrap();
+        assert!(
+            msg.starts_with("Open usage.html from vps? `html` is not in open_here_kinds."),
+            "{msg}"
+        );
+        assert!(a.toasts.is_empty(), "a question, not a failure");
+        a.picker.as_mut().unwrap().opened -= crate::picker::CONFIRM_OPEN_ARMS_AFTER;
+        a.picker_key(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(a.picker().is_none(), "Enter does not open it");
+
+        let (mut a, id) = with_ranma_inside("");
+        a.set_outer(Some(crate::nestbar::PROTOCOL));
+        a.passed_key = Some((id, Instant::now()));
+        a.open_here_asked(id, "/nowhere/usage.html".into());
+        let pid = a.pending_open.as_ref().expect("fetching").id;
+        a.host_out.clear();
+        a.handle(AppEvent::Fetched {
+            id: pid,
+            result: Ok(fetched("/tmp/ranma-open-1/h/usage.html", None)),
+        });
+        assert!(a.picker().is_none(), "the middle one does not ask");
+        assert_eq!(
+            a.host_out,
+            vec![crate::nestbar::open_here_osc(
+                "/tmp/ranma-open-1/h/usage.html"
+            )]
+        );
     }
 
     /// Inside another ranma, `ranma.download_here` asks the outer one, and
@@ -9596,7 +9660,7 @@ mod tests {
         let pid = p.id;
         a.handle(AppEvent::Fetched {
             id: pid,
-            result: Ok("/home/u/Downloads/log.txt".into()),
+            result: Ok(fetched("/home/u/Downloads/log.txt", None)),
         });
         assert!(a.toasts.says("downloaded to"), "says where it went");
 
@@ -9610,7 +9674,7 @@ mod tests {
         a.host_out.clear();
         a.handle(AppEvent::Fetched {
             id: pid,
-            result: Ok("/tmp/ranma-open-1/h/log.txt".into()),
+            result: Ok(fetched("/tmp/ranma-open-1/h/log.txt", None)),
         });
         assert_eq!(
             a.host_out,

@@ -720,6 +720,7 @@ impl App {
                     Some(Kind::ConfirmExportMerge) => self.export_write(),
                     Some(Kind::ConfirmExportClear) => self.export_clear(),
                     Some(Kind::ConfirmKill(name)) => self.kill_server(name),
+                    Some(Kind::ConfirmOpen(path)) => self.open_confirmed(path),
                     Some(Kind::LuaInput) => self.lua_ui_done(Some(LuaChoice::Text(text))),
                     _ => {}
                 }

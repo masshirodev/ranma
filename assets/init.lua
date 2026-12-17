@@ -221,8 +221,9 @@ ranma.set {
   },
 
   -- What ranma.open_here (openpath's ctrl+click on a far file) opens here at
-  -- a far machine's asking, by extension; the file's bytes must be that
-  -- kind's too. These are the pictures, PDFs, audio and video a viewer shows.
+  -- a far machine's asking without a question, by extension; the file's
+  -- bytes must be that kind's too. Any other file is asked about, and only y
+  -- opens it. These are the pictures, PDFs, audio and video a viewer shows.
   -- It may also name html, htm, svg, txt, md, json and csv, checked as plain
   -- text; a browser runs an HTML page's or an SVG's scripts, so add them only
   -- if you trust the machines you ssh to. Nothing else can be named.
