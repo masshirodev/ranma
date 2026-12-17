@@ -360,6 +360,31 @@ fn clone_step(source: &Source) -> String {
 // so the server that comes back from the exec (the same pid, so still the
 // job's parent) picks the toast up again, and no other server does.
 
+/// How long a claimed marker with no pid yet counts as a job starting: a
+/// spawn takes milliseconds, so one older than this is left from a crash.
+const CLAIM_FOR: Duration = Duration::from_secs(30);
+
+/// An update refused because one is already running, started by the server
+/// named (empty when it could not be read).
+#[derive(Debug)]
+pub struct AlreadyRunning(pub String);
+
+impl std::fmt::Display for AlreadyRunning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.0.is_empty() {
+            f.write_str("ranma is already updating")
+        } else {
+            write!(
+                f,
+                "ranma is already updating (server {} started it)",
+                self.0
+            )
+        }
+    }
+}
+
+impl std::error::Error for AlreadyRunning {}
+
 /// The files of a background update, in `dir` (`~/.cache/ranma`).
 #[derive(Debug, Clone)]
 pub struct JobFiles {
@@ -433,12 +458,67 @@ impl JobFiles {
 
     /// Starts the update in the background for the server `server`, and
     /// returns the job's pid. Its output goes to the log, replacing the last.
+    ///
+    /// One job at a time across every server, since they share these files
+    /// and the checkout: while one is on record and running, another is
+    /// refused (`AlreadyRunning`), whichever server asks. The marker is
+    /// claimed with `create_new`, so two servers asking at once cannot both
+    /// start.
     pub fn start(&self, source: &Source, server: &str) -> Result<u32> {
         std::fs::create_dir_all(&self.dir)
             .with_context(|| format!("creating {}", self.dir.display()))?;
+        if let Some(by) = self.running() {
+            return Err(AlreadyRunning(by).into());
+        }
         for f in [self.phase(), self.status(), self.commit(), self.marker()] {
             let _ = std::fs::remove_file(f);
         }
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(self.marker())
+        {
+            Ok(mut f) => {
+                use std::io::Write;
+                let _ = writeln!(f, "{server}");
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let by = self.running().unwrap_or_default();
+                return Err(AlreadyRunning(by).into());
+            }
+            Err(e) => {
+                return Err(e).with_context(|| format!("writing {}", self.marker().display()));
+            }
+        }
+        match self.spawn(source, server) {
+            Ok(pid) => Ok(pid),
+            Err(e) => {
+                let _ = std::fs::remove_file(self.marker());
+                Err(e)
+            }
+        }
+    }
+
+    /// The server whose job is running now, if one is: its marker names a
+    /// live pid, or names none yet and was claimed moments ago (between the
+    /// claim and the spawn). A marker whose job is gone is not a job.
+    pub fn running(&self) -> Option<String> {
+        let path = self.marker();
+        let text = std::fs::read_to_string(&path).ok()?;
+        let mut lines = text.lines();
+        let server = lines.next().unwrap_or("").trim().to_string();
+        match lines.next().and_then(|l| l.trim().parse::<u32>().ok()) {
+            Some(pid) => alive(pid).then_some(server),
+            None => std::fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age < CLAIM_FOR)
+                .then_some(server),
+        }
+    }
+
+    fn spawn(&self, source: &Source, server: &str) -> Result<u32> {
         let log = std::fs::File::create(self.log())
             .with_context(|| format!("creating {}", self.log().display()))?;
         let child = {
@@ -641,6 +721,11 @@ mod tests {
         };
         let pid = files.start(&source, "work").unwrap();
         assert_eq!(files.owned_by("work"), Some(pid));
+        // Not twice at once, from any server.
+        if crate::update::alive(pid) {
+            assert!(files.start(&source, "other").is_err());
+            assert_eq!(files.owned_by("work"), Some(pid));
+        }
         assert_eq!(
             files.owned_by("other"),
             None,
@@ -675,6 +760,48 @@ mod tests {
                 .contains("broke")
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// One update at a time across servers: `leader U` in a second
+    /// terminal while the first one's runs used to wipe its record and
+    /// start another build in the same checkout.
+    #[test]
+    fn a_running_job_refuses_a_second_from_any_server() {
+        let dir = crate::scratch::dir("update-once");
+        let files = JobFiles { dir: dir.clone() };
+        let source = Source::Override(dir.join("nowhere"));
+        assert_eq!(files.running(), None);
+
+        // A live job, this test process standing in for it.
+        std::fs::write(files.marker(), format!("1\n{}\n", std::process::id())).unwrap();
+        assert_eq!(files.running().as_deref(), Some("1"));
+        let err = files.start(&source, "2").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "ranma is already updating (server 1 started it)"
+        );
+        assert!(err.downcast_ref::<AlreadyRunning>().is_some());
+        assert!(files.marker().exists(), "the running job's record is kept");
+
+        // A job whose process is gone is not one.
+        std::fs::write(files.marker(), "1\n999999999\n").unwrap();
+        assert_eq!(files.running(), None);
+
+        // Claimed, no pid yet: starting, unless the claim is old (a crash).
+        std::fs::write(files.marker(), "1\n").unwrap();
+        assert_eq!(files.running().as_deref(), Some("1"));
+        let old = SystemTime::now() - Duration::from_secs(120);
+        std::fs::File::options()
+            .write(true)
+            .open(files.marker())
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        assert_eq!(files.running(), None);
+        assert_eq!(
+            AlreadyRunning(String::new()).to_string(),
+            "ranma is already updating"
+        );
     }
 
     /// Upstream's history rewritten under the managed clone: it is moved to

@@ -4602,7 +4602,16 @@ Rust, for predictable latency without a GC, and for the emulator:
   `update.running` names the server that started it and the job's pid. The
   server that comes back from the exec, the same pid and so still the job's
   parent, finds the job under its name and shows the toast again; no other
-  server does. A failure keeps the log and the toast opens it.
+  server does. A failure keeps the log and the toast opens it. **One job at
+  a time, across servers** (2026-12-17, card c529): the files and the
+  checkout are shared, but each server only refused a second `leader U`
+  while its own job ran, so a press in another terminal (or on a server
+  the upgrade had exec'd, which does not own the job) wiped the record and
+  started a second build in the same checkout. A start now refuses while
+  `update.running` names a live pid, saying which server's it is, and
+  claims the file with `create_new` before it spawns, so two at once
+  cannot both win. A claim with no pid older than 30 seconds, or a dead
+  pid, is left from a crash and does not block.
 - A packaged binary leaves updates to its package (2026-10-11). Release
   builds and the AUR packages set `RANMA_PACKAGED` at build time, and such a
   ranma never checks its source: updating from a clone would install a second

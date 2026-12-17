@@ -52,7 +52,12 @@ impl App {
                 self.update_available = None;
                 self.track_update(pid, files, Instant::now());
             }
-            Err(e) => self.status = Some(format!("update failed: {e:#}")),
+            Err(e) => {
+                self.status = Some(match e.downcast_ref::<crate::update::AlreadyRunning>() {
+                    Some(r) => r.to_string(),
+                    None => format!("update failed: {e:#}"),
+                })
+            }
         }
     }
 
