@@ -299,6 +299,7 @@ DESIGN.md, "More from tmux, in order". Built in this order, one card each.
 - [x] ASCII-art backgrounds behind the panes: the theme's `[background]`
 - [x] Several backgrounds: one per workspace, by number or at random (`background.pick`, `[background.workspaces]`, `background_shuffle`)
 - [x] Reopening a pane closed by hand, and a list of them with what they showed (`reopen_pane`, `closed_panes`)
+- [x] Whole workspaces moved and merged: `swap_workspace`, `merge_workspace`
 - [x] Images in panes: the kitty graphics protocol by Unicode placeholders
 
 ## 13. Niri's strip

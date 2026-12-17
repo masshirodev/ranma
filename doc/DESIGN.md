@@ -3250,6 +3250,35 @@ With it (2026-10-13): `layout_change`, `pane_resize` (once per settled size,
 only panes whose size changed), `float_change` and `workspace_rename` (not
 when the name stays).
 
+### Whole workspaces move as one (2026-12-17)
+
+The owner asked for workspace commands: move a whole workspace to another,
+swap all of one's panes with another's. Moving a pane (`move_to_workspace`)
+and a workspace to another session existed; within a session, nothing moved
+more than a pane at a time.
+
+- **`swap_workspace N` trades the two whole**, panes, name, layout and
+  marks, because a workspace's name and layout describe its panes, and a
+  swap that left them behind would rename both. **The view follows** the
+  current one, as tmux's `swap-window` does: what you were looking at
+  stays on screen under its new number.
+- **A swap with nothing there is a move.** One action, not two: "move
+  workspace 2 to 5" and "swap 2 with 5" differ only in whether 5 had
+  anything, and `next`/`prev` reorder the row with the same action.
+- **`merge_workspace N` takes the panes and leaves the rest**: the name and
+  layout stay with the emptied workspace (which goes unless named), since
+  the workspace merged into keeps its own. Tiles are placed as a pane sent
+  there is, floats keep their rectangles, the focused pane stays focused.
+- **Their keys are in the `y` folder**, under a `workspace` heading. Not at
+  the top: the workspaces group is at its nine rows at 80×24, and a row in
+  sessions pushed ranma off the hint at 120×35, where history has to stack
+  under sessions (see "Every action has a key").
+- **A family given a group of its own still folds.** Until then a key that
+  named a `group` always stood alone, so the ten digits in the `y` folder
+  were ten rows; folding now goes by kind, modifiers and the bind's group,
+  and such a family comes after a built-in group's own rows, as any bind
+  naming a group does.
+
 ### A closed pane is remembered, not kept (2026-12-17)
 
 The owner closed the wrong pane and could not tell which one it had been.

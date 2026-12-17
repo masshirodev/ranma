@@ -305,6 +305,18 @@ ranma.bind("y w", "workspace_layout")
 -- And t: every theme, each shown as the selection reaches it; Enter keeps it
 -- (in settings.toml), Esc puts the old one back.
 ranma.bind("y t", "choose_theme", { desc = "themes" })
+-- Whole workspaces, also in the y folder: a digit swaps this workspace with
+-- that one and follows it (to a number with nothing there, it moves), left
+-- and right move it along the row, alt+digit merges its panes into that one.
+-- Not at the top: the workspaces group is full at 80x24, and sessions taking
+-- a row pushes ranma off the hint at 120x35.
+for i = 1, 10 do
+  local key = tostring(i % 10)
+  ranma.bind("y " .. key, "swap_workspace " .. i, { group = "workspace" })
+  ranma.bind("y alt+" .. key, "merge_workspace " .. i, { group = "workspace" })
+end
+ranma.bind("y left", "swap_workspace prev", { group = "workspace" })
+ranma.bind("y right", "swap_workspace next", { group = "workspace" })
 ranma.bind("alt+return", "fullscreen")
 ranma.bind("shift+m", "swap_master")
 -- Layout "scrolling" only (elsewhere they say so and do nothing): { and }

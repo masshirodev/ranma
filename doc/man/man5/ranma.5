@@ -661,6 +661,12 @@ Rename the current session; without a name, ask for one.
 \fBsession_accent <colour>\fR / \fBsession_accent none\fR
 Colour the current session: its focused border, its current workspace in the bar and its name there (see Sessions\fR). \fBnone\fR goes back to the config's accent for it, else the theme's.
 .TP
+\fBswap_workspace <ws>\fR
+Swap the current workspace, whole (its panes, name, layout and marks), with workspace \fB<ws>\fR, and follow it: what is on screen stays on screen under the new number, and what was at \fB<ws>\fR takes the old one. With nothing at \fB<ws>\fR, the workspace moves there. \fBnext\fR and \fBprev\fR move it one place along the row (1\-10, wrapping, past hidden ones), \fBempty\fR to the first free number, \fBlast\fR to where you were before. \fBleader y 1\-0\fR, \fBleader y ←→\fR. Not from the scratchpad, which has no number.
+.TP
+\fBmerge_workspace <ws>\fR
+Move every pane of the current workspace into workspace \fB<ws>\fR and follow: tiles placed as a pane sent there is (\fBmove_to_workspace\fR), floats where they were, the focused pane still focused. The workspace left goes unless it is named. \fBleader y alt+1\-0\fR.
+.TP
 \fBmove_workspace_to_session [name]\fR / \fB... next\fR / \fB... prev\fR
 Send the current workspace, with every pane in it, to another session and follow it (\fBm\fR). Without a target it asks, like the session switcher; a name no session has creates it, as \fBranma open \-\-session\fR does. The workspace keeps its number unless that session uses it, then takes the lowest free one. A session left without panes ends. The scratchpad belongs to every session and does not move.
 .TP

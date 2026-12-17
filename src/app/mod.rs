@@ -60,6 +60,7 @@ mod titlepieces;
 mod touch;
 mod updating;
 mod watch;
+mod workspaces;
 
 pub use touch::{ButtonState, SheetLayout};
 pub(crate) mod upgrade;
@@ -1778,7 +1779,7 @@ impl App {
         self.focused().and_then(|f| self.panes.get(&f))
     }
 
-    fn switch_workspace(&mut self, target: u8) {
+    pub(super) fn switch_workspace(&mut self, target: u8) {
         self.scratch_shown = false;
         if target == self.current {
             return;
@@ -1812,7 +1813,7 @@ impl App {
         }
     }
 
-    fn resolve(&self, t: &WorkspaceTarget) -> u8 {
+    pub(super) fn resolve(&self, t: &WorkspaceTarget) -> u8 {
         match t {
             WorkspaceTarget::Last => self.last_workspace.unwrap_or(self.current),
             WorkspaceTarget::Index(n) => *n,
@@ -1849,7 +1850,7 @@ impl App {
     }
 
     /// Move a pane of the shown session to workspace `target` (0 is the scratchpad).
-    fn move_pane_to(&mut self, id: PaneId, target: u8, follow: bool) {
+    pub(super) fn move_pane_to(&mut self, id: PaneId, target: u8, follow: bool) {
         if self.locate(id).is_none_or(|from| from == target) {
             return;
         }
@@ -3813,6 +3814,8 @@ impl App {
                 let n = self.resolve(&t);
                 self.move_focused_to(n, false);
             }
+            Action::SwapWorkspace(t) => self.swap_workspace(&t),
+            Action::MergeWorkspace(t) => self.merge_workspace(&t),
             Action::ScratchpadToggle => {
                 if self.scratch_shown {
                     self.scratch_shown = false;

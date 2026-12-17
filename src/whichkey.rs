@@ -259,12 +259,16 @@ fn kind_of(a: &Action) -> Option<Result<(usize, u8), String>> {
         Action::WorkspaceLayout(None) => (60, 0),
         Action::ReopenPane => (61, 0),
         Action::ClosedPanes => (62, 0),
+        Action::SwapWorkspace(WorkspaceTarget::Index(n)) => (63, *n),
+        Action::SwapWorkspace(WorkspaceTarget::Prev) => (64, 0),
+        Action::SwapWorkspace(WorkspaceTarget::Next) => (64, 1),
+        Action::MergeWorkspace(WorkspaceTarget::Index(n)) => (65, *n),
         other => return Some(Err(other.to_string())),
     };
     Some(Ok((i, member)))
 }
 
-const KINDS: [Kind; 63] = [
+const KINDS: [Kind; 66] = [
     k("layout", "focus", Shape::Dirs),
     k("layout", "resize", Shape::Dirs),
     k("layout", "move", Shape::Dirs),
@@ -328,6 +332,9 @@ const KINDS: [Kind; 63] = [
     k("layout", "workspace layout", Shape::Single),
     k("panes", "reopen last", Shape::Single),
     k("panes", "all closed", Shape::Single),
+    k("workspaces", "swap with", Shape::Digits),
+    k("workspaces", "move left/right", Shape::Pair),
+    k("workspaces", "merge into", Shape::Digits),
 ];
 
 /// The strip's own kinds (`layout = "scrolling"`), shown only in a strip,
@@ -351,7 +358,9 @@ fn rank(i: usize) -> (usize, usize) {
 
 /// Binds of one kind under the same modifiers: the kind, the modifiers, and
 /// each member (a direction, a digit, prev or next) with its chord.
-type Family = (usize, Mods, Vec<(u8, Chord)>);
+/// A kind's members on one set of modifiers, in one group (the bind's own,
+/// when it names one): what folds into a row.
+type Family<'a> = (usize, Mods, Option<&'a str>, Vec<(u8, Chord)>);
 
 const ARROWS: [Key; 4] = [Key::Left, Key::Down, Key::Up, Key::Right];
 
@@ -421,13 +430,16 @@ pub fn groups<'a>(
                     continue;
                 }
                 Some(Ok((i, member))) => {
-                    if e.desc.is_none() && e.group.is_none() {
+                    // A group of the bind's own still folds, among the
+                    // binds that name the same one (`y 1-0`, `swap with`).
+                    if e.desc.is_none() {
+                        let grp = e.group;
                         match known
                             .iter_mut()
-                            .find(|(ki, m, _)| *ki == i && *m == e.chord.mods)
+                            .find(|(ki, m, g, _)| *ki == i && *m == e.chord.mods && *g == grp)
                         {
-                            Some((_, _, v)) => v.push((member, e.chord)),
-                            None => known.push((i, e.chord.mods, vec![(member, e.chord)])),
+                            Some((_, _, _, v)) => v.push((member, e.chord)),
+                            None => known.push((i, e.chord.mods, grp, vec![(member, e.chord)])),
                         }
                         continue;
                     }
@@ -444,12 +456,12 @@ pub fn groups<'a>(
     }
     // The bind table is a map: order what came out of it, so the hint is
     // the same every time.
-    known.sort_by_key(|(i, m, _)| (rank(*i), (m.ctrl, m.alt, m.shift, m.super_)));
-    let mut rows: Vec<(usize, Row)> = Vec::new();
-    for (i, _, mut members) in known {
+    known.sort_by_key(|(i, m, _, _)| (rank(*i), (m.ctrl, m.alt, m.shift, m.super_)));
+    let mut rows: Vec<(usize, Option<&str>, Row)> = Vec::new();
+    for (i, _, grp, mut members) in known {
         let kind = &KINDS[i];
         members.sort_by_key(|(m, c)| (*m, short(c)));
-        let row_of = |key: String, name: String| (i, Row::bind(key, name));
+        let row_of = |key: String, name: String| (i, grp, Row::bind(key, name));
         match kind.shape {
             Shape::Dirs => {
                 // Members on their own arrow collapse; any other key stands alone.
@@ -543,9 +555,14 @@ pub fn groups<'a>(
         }
     }
     // Stable: within a kind, the family row first, then its odd members.
-    rows.sort_by_key(|(i, _)| rank(*i));
+    rows.sort_by_key(|(i, _, _)| rank(*i));
     // In a folder every family lands under the folder's name.
-    let family_group = |i: usize| folder.unwrap_or(KINDS[i].group);
+    let family_group = |i: usize, grp: Option<&str>| {
+        grp.map_or_else(
+            || folder.unwrap_or(KINDS[i].group).to_string(),
+            str::to_string,
+        )
+    };
     let names: Vec<String> = match folder {
         Some(f) => std::iter::once(f.to_string())
             .chain(order.iter().filter(|g| g.as_str() != f).cloned())
@@ -567,14 +584,22 @@ pub fn groups<'a>(
     names
         .into_iter()
         .map(|g| {
+            // A family placed with a group of its own comes after the
+            // group's own rows, as any bind naming a group does.
             let own = rows
                 .iter()
-                .filter(|(i, _)| family_group(*i) == g)
-                .map(|(_, r)| r.clone());
-            let mut extra: Vec<Row> = listed
+                .filter(|(i, grp, _)| grp.is_none() && family_group(*i, *grp) == g)
+                .map(|(_, _, r)| r.clone());
+            let mut extra: Vec<Row> = rows
                 .iter()
-                .filter(|(lg, _)| *lg == g)
-                .map(|(_, r)| r.clone())
+                .filter(|(i, grp, _)| grp.is_some() && family_group(*i, *grp) == g)
+                .map(|(_, _, r)| r.clone())
+                .chain(
+                    listed
+                        .iter()
+                        .filter(|(lg, _)| *lg == g)
+                        .map(|(_, r)| r.clone()),
+                )
                 .collect();
             extra.sort_by_key(listed_order);
             let rows: Vec<Row> = if built_in(&g) {
@@ -1301,6 +1326,31 @@ mod tests {
         assert_eq!(s("delete"), "Del");
         assert_eq!(s("ctrl+shift+left"), "ctrl+shift+←");
         assert_eq!(s("shift+down"), "shift+↓");
+    }
+
+    /// Digits given a group of their own still fold into one row, under
+    /// that group: a user's ten `swap_workspace` keys in a group are `1-0`,
+    /// not ten rows.
+    #[test]
+    fn a_family_in_a_group_of_its_own_folds() {
+        let cfg = crate::config::load_from(
+            None,
+            None,
+            Some(
+                r#"
+                for i = 1, 10 do
+                  ranma.bind("ctrl+" .. (i % 10), "swap_workspace " .. i, { group = "shuffle" })
+                end
+                "#,
+            ),
+        )
+        .unwrap();
+        let g = groups_of(&cfg, &[]);
+        let shuffle = &g.iter().find(|g| g.name == "shuffle").unwrap().rows;
+        assert_eq!(
+            shuffle,
+            &vec![Row::bind("ctrl+1-0".into(), "swap with".into())]
+        );
     }
 
     #[test]

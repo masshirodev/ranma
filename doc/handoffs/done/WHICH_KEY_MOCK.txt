@@ -82,10 +82,10 @@
 │ ←↓↑→ snap half                    │
 ╰ bksp back ─────────── ? all keys ─╯
 ## 80x24 layouts rounded
-╭ ctrl+b › y ──────────────────╮
-│ layouts                      │
-│ l load layout                │
-│ s save layout                │
-│ t themes                     │
-│ w workspace layout           │
-╰ bksp back ────── ? all keys ─╯
+╭ ctrl+b › y ─────────────────────────────────╮
+│ layouts             workspace               │
+│ l load layout           1-0 swap with       │
+│ s save layout       alt+1-0 merge into      │
+│ t themes                 ←→ move left/right │
+│ w workspace layout                          │
+╰ bksp back ───────────────────── ? all keys ─╯

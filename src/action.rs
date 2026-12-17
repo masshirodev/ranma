@@ -177,6 +177,12 @@ pub enum Action {
     MoveToWorkspace(WorkspaceTarget),
     /// Move the pane without following it.
     MoveToWorkspaceSilent(WorkspaceTarget),
+    /// Swap the current workspace, whole (its panes, name and layout), with
+    /// another, and follow it there. To a number with nothing there, it
+    /// moves; `next` and `prev` move it along the row.
+    SwapWorkspace(WorkspaceTarget),
+    /// Move every pane of the current workspace into another, and follow.
+    MergeWorkspace(WorkspaceTarget),
     ScratchpadToggle,
     MoveToScratchpad,
     PaneSwitcher,
@@ -522,6 +528,8 @@ pub const CATALOGUE: &[(&str, &str)] = &[
     ("workspace", "<1-99|next|prev|empty|last>"),
     ("move_to_workspace", "<1-99|next|prev|empty|last>"),
     ("move_to_workspace_silent", "<1-99|next|prev|empty|last>"),
+    ("swap_workspace", "<1-99|next|prev|empty|last>"),
+    ("merge_workspace", "<1-99|next|prev|last>"),
     ("scratchpad_toggle", ""),
     ("move_to_scratchpad", ""),
     ("pane_switcher", ""),
@@ -1019,6 +1027,8 @@ impl FromStr for Action {
             "workspace" => Ok(Action::Workspace(parse_ws(name, first)?)),
             "move_to_workspace" => Ok(Action::MoveToWorkspace(parse_ws(name, first)?)),
             "move_to_workspace_silent" => Ok(Action::MoveToWorkspaceSilent(parse_ws(name, first)?)),
+            "swap_workspace" => Ok(Action::SwapWorkspace(parse_ws(name, first)?)),
+            "merge_workspace" => Ok(Action::MergeWorkspace(parse_ws(name, first)?)),
             "scratchpad_toggle" => no_arg(Action::ScratchpadToggle),
             "move_to_scratchpad" => no_arg(Action::MoveToScratchpad),
             "pane_switcher" => no_arg(Action::PaneSwitcher),
@@ -1425,6 +1435,8 @@ impl fmt::Display for Action {
             Action::Workspace(w) => write!(f, "workspace {w}"),
             Action::MoveToWorkspace(w) => write!(f, "move_to_workspace {w}"),
             Action::MoveToWorkspaceSilent(w) => write!(f, "move_to_workspace_silent {w}"),
+            Action::SwapWorkspace(w) => write!(f, "swap_workspace {w}"),
+            Action::MergeWorkspace(w) => write!(f, "merge_workspace {w}"),
             Action::ScratchpadToggle => f.write_str("scratchpad_toggle"),
             Action::MoveToScratchpad => f.write_str("move_to_scratchpad"),
             Action::PaneSwitcher => f.write_str("pane_switcher"),
