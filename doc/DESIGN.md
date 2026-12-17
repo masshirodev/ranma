@@ -4801,6 +4801,24 @@ name has a picture, PDF, audio or video extension; and the bytes start the
 way that kind does, because an opener goes by content as well as by name.
 HTML and SVG are left out on purpose: a browser runs their scripts.
 
+**The kinds are a setting (2026-12-17).** `open_here_kinds` lists the
+extensions opened; out of the box it is the picture, PDF, audio and video
+list above, so nothing changed for anyone who does not set it. It may also
+name `html`, `htm`, `svg`, `txt`, `md`, `json` and `csv`: an HTML report on
+the VPS (a coverage or usage page) was refused with no way to open it but
+copying it over by hand. Those are checked as plain text (UTF-8, no control
+characters but tab, newline, CR, form feed and escape, no `#!`, no
+`[Desktop Entry]`), because without a desktop environment `xdg-open` asks
+`file`, which names a file by its content. The list is an allowlist of kinds
+ranma knows how to check, not a free one: naming `sh`, `desktop` or any
+other extension is a config error, since a kind with no content check is
+one the guard cannot hold. Allowing HTML or SVG is the owner's trade: a
+browser runs their scripts from `file://`, so a compromised far machine
+could run script in the local browser after a click there. The other two
+checks (a recent key or click into a pane running ranma, the bytes) still
+apply. Each hop of a chain applies its own list, as it always did; with one
+shared `init.lua` they agree.
+
 A plain `ssh` pane with nothing on the far side is not covered: the click
 is this ranma's, its openpath looks for the path on this machine, and
 nothing tells it the pane's far directory reliably. A ranma on the far side

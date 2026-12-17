@@ -12,24 +12,39 @@ use std::time::Instant;
 
 use crate::paste::{self, Failed, MAX_BYTES, TIMEOUT};
 
-/// The kinds a far machine may have opened here, by extension: pictures,
-/// documents and media, which a viewer shows. Never a script, a `.desktop`
-/// entry, an HTML page or an SVG, which an opener may run or script.
-const OPENABLE: &[&str] = &[
+/// The kinds a far machine may have opened here unless `open_here_kinds`
+/// says otherwise, by extension: pictures, documents and media, which a
+/// viewer shows.
+pub const DEFAULT_KINDS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "avif", "heic", "pdf", "mp4", "m4v",
     "mov", "mkv", "webm", "mp3", "m4a", "flac", "ogg", "opus", "wav",
 ];
 
+/// Text kinds `open_here_kinds` may add. A browser runs the scripts in an
+/// HTML page or an SVG, so none is open by default; they are checked as
+/// text, never a script or a `.desktop` entry.
+pub const TEXT_KINDS: &[&str] = &["html", "htm", "svg", "txt", "md", "json", "csv"];
+
+/// Whether `open_here_kinds` may name this extension: one whose bytes
+/// [`looks_like`] can check. Anything else (a script, a `.desktop` entry, an
+/// executable) is never opened at another machine's asking.
+pub fn known_kind(ext: &str) -> bool {
+    DEFAULT_KINDS.contains(&ext) || TEXT_KINDS.contains(&ext)
+}
+
 /// Whether a file of this name may be opened here at another machine's
-/// asking.
-pub fn openable(name: &str) -> bool {
-    extension(name).is_some_and(|e| OPENABLE.contains(&e.as_str()))
+/// asking, given the kinds allowed (`open_here_kinds`).
+pub fn openable(name: &str, kinds: &[String]) -> bool {
+    extension(name).is_some_and(|e| known_kind(&e) && kinds.contains(&e))
 }
 
 fn extension(name: &str) -> Option<String> {
     let (stem, ext) = name.rsplit_once('.')?;
     (!stem.is_empty() && !ext.contains('/')).then(|| ext.to_ascii_lowercase())
 }
+
+/// How much of a file [`looks_like`] reads.
+const HEAD: u64 = 4096;
 
 /// Whether the bytes are what the name says. The opener goes by content as
 /// well as by name, so a script named `cat.png` must not reach it.
@@ -50,8 +65,28 @@ pub fn looks_like(name: &str, b: &[u8]) -> bool {
         Some("flac") => at(0, b"fLaC"),
         Some("ogg" | "opus") => at(0, b"OggS"),
         Some("wav") => at(0, b"RIFF") && at(8, b"WAVE"),
+        Some(e) if TEXT_KINDS.contains(&e) => plain_text(&b[..b.len().min(HEAD as usize)]),
         _ => false,
     }
+}
+
+/// Text an opener reads as text: UTF-8 (the head may cut the last
+/// character), no control characters but tab, newline, carriage return, form
+/// feed and escape, and not a script or a `.desktop` entry under another
+/// name, which `file` (what `xdg-open` asks outside a desktop environment)
+/// would name by its content.
+fn plain_text(b: &[u8]) -> bool {
+    let utf8 = match std::str::from_utf8(b) {
+        Ok(_) => true,
+        Err(e) => e.error_len().is_none(),
+    };
+    let body = b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(b);
+    let start = body.trim_ascii_start();
+    utf8 && !body.starts_with(b"#!")
+        && !start.starts_with(b"[Desktop Entry]")
+        && b.iter()
+            .all(|&c| c >= 0x20 || matches!(c, b'\t' | b'\n' | b'\r' | 0x0c | 0x1b))
+        && !b.contains(&0x7f)
 }
 
 /// The far side's half: the file on stdout. A path with a control character
@@ -83,6 +118,9 @@ pub struct Job {
     /// on this machine already (a ranma in a pane here asked).
     pub ssh: Option<Vec<String>>,
     pub want: Want,
+    /// The kinds this ranma opens (`open_here_kinds`), checked when `want`
+    /// is [`Want::Open`].
+    pub kinds: Vec<String>,
     /// This machine is the one at the keyboard: do what `want` says once the
     /// file is here. Otherwise only fetch it, to pass it on up.
     pub last: bool,
@@ -112,9 +150,10 @@ fn bring(job: &Job, downloads: Option<&Path>) -> Result<PathBuf, String> {
         .map(|n| paste::safe_name(&n.to_string_lossy()))
         .unwrap_or_else(|| "file".into());
     let checked = job.want == Want::Open;
-    if checked && !openable(&name) {
+    if checked && !openable(&name, &job.kinds) {
+        let kind = extension(&name).unwrap_or_else(|| "no extension".into());
         return Err(format!(
-            "{name}: only pictures, PDFs, audio and video are opened from another machine"
+            "{name}: `{kind}` is not in open_here_kinds, so it is not opened from another machine"
         ));
     }
     let wrong = || format!("{name} is not what its name says");
@@ -206,9 +245,9 @@ fn numbered(name: &str, n: u32) -> String {
 
 fn read_head(p: &Path) -> Result<Vec<u8>, String> {
     use std::io::Read;
-    let mut head = Vec::with_capacity(16);
+    let mut head = Vec::with_capacity(HEAD as usize);
     std::fs::File::open(p)
-        .and_then(|f| f.take(16).read_to_end(&mut head))
+        .and_then(|f| f.take(HEAD).read_to_end(&mut head))
         .map_err(|e| format!("{}: {e}", p.display()))?;
     Ok(head)
 }
@@ -278,10 +317,15 @@ fn open(p: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    fn defaults() -> Vec<String> {
+        DEFAULT_KINDS.iter().map(|k| k.to_string()).collect()
+    }
+
     #[test]
-    fn only_pictures_documents_and_media_open() {
+    fn only_pictures_documents_and_media_open_by_default() {
+        let kinds = defaults();
         for ok in ["a.png", "Shot.JPG", "doc.pdf", "clip.webm", "x.tar.flac"] {
-            assert!(openable(ok), "{ok}");
+            assert!(openable(ok, &kinds), "{ok}");
         }
         for no in [
             "run.sh",
@@ -292,8 +336,38 @@ mod tests {
             ".png",
             "noext",
         ] {
-            assert!(!openable(no), "{no}");
+            assert!(!openable(no, &kinds), "{no}");
         }
+    }
+
+    #[test]
+    fn the_kinds_allowed_are_the_ones_named() {
+        let kinds = vec!["html".to_string(), "PNG".to_string(), "sh".to_string()];
+        assert!(openable("usage.HTML", &kinds));
+        assert!(!openable("a.png", &kinds), "not named in lowercase");
+        assert!(!openable("a.pdf", &kinds), "not named at all");
+        assert!(!openable("run.sh", &kinds), "never a kind ranma can check");
+        assert!(known_kind("svg") && known_kind("wav"));
+        assert!(!known_kind("sh") && !known_kind("desktop") && !known_kind("HTML"));
+    }
+
+    #[test]
+    fn a_text_kind_must_be_plain_text() {
+        assert!(looks_like("a.html", b"<!doctype html><p>caf\xc3\xa9</p>\n"));
+        assert!(looks_like("a.md", b"\xef\xbb\xbf# Title\r\n\tx\x1b[0m\x0c"));
+        assert!(looks_like("a.txt", b""), "an empty file runs nothing");
+        // The head may cut a character in two.
+        assert!(looks_like("a.txt", b"caf\xc3"));
+        assert!(!looks_like("a.html", b"#!/bin/sh\nrm -rf ~\n"));
+        assert!(!looks_like("a.txt", b"\xef\xbb\xbf#!/usr/bin/env python\n"));
+        assert!(!looks_like("a.html", b"\n [Desktop Entry]\nExec=x"));
+        assert!(!looks_like("a.svg", b"\x7fELF\x02\x01"));
+        assert!(!looks_like("a.json", b"{}\0"));
+        assert!(!looks_like("a.csv", b"a,b\xff\xfe,c"));
+        // Only the head is read: what is past it does not count.
+        let mut long = vec![b'a'; HEAD as usize];
+        long.push(0);
+        assert!(looks_like("a.txt", &long));
     }
 
     #[test]
@@ -331,6 +405,7 @@ mod tests {
             path: p.display().to_string(),
             ssh: None,
             want: Want::Open,
+            kinds: defaults(),
             last: false,
             cancel: Arc::new(AtomicBool::new(false)),
         };
@@ -339,7 +414,11 @@ mod tests {
                 .unwrap_err()
                 .contains("not what its name says")
         );
-        assert!(work(&job(&script)).unwrap_err().contains("only pictures"));
+        assert!(
+            work(&job(&script))
+                .unwrap_err()
+                .contains("`sh` is not in open_here_kinds")
+        );
         let real = dir.join("real.png");
         std::fs::write(&real, b"\x89PNG\r\n\x1a\nrest").unwrap();
         assert_eq!(work(&job(&real)).unwrap(), real);
@@ -392,6 +471,7 @@ mod tests {
             path: p.display().to_string(),
             ssh: None,
             want: Want::Download,
+            kinds: Vec::new(),
             last,
             cancel: Arc::new(AtomicBool::new(false)),
         };
@@ -407,7 +487,11 @@ mod tests {
             want: Want::Open,
             ..job(&src, true)
         };
-        assert!(bring(&open, None).unwrap_err().contains("only pictures"));
+        assert!(
+            bring(&open, None)
+                .unwrap_err()
+                .contains("not in open_here_kinds")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

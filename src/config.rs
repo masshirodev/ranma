@@ -313,6 +313,9 @@ pub struct Settings {
     pub paste_upload: bool,
     /// Writes the clipboard's image as PNG to stdout; `None` is the platform's.
     pub paste_image_command: Option<String>,
+    /// The extensions `ranma.open_here` opens at another machine's asking
+    /// (`fetch::known_kind` ones only).
+    pub open_here_kinds: Vec<String>,
     /// Under WSL, copies also go straight to Windows' clipboard (`winclip`).
     pub windows_clipboard: bool,
     /// Outside WSL, with the terminal on this machine, copies also go straight
@@ -376,6 +379,10 @@ impl Default for Settings {
             restore: RestoreMode::Ask,
             paste_upload: true,
             paste_image_command: None,
+            open_here_kinds: crate::fetch::DEFAULT_KINDS
+                .iter()
+                .map(|k| k.to_string())
+                .collect(),
             windows_clipboard: true,
             system_clipboard: true,
             splash: true,
@@ -426,6 +433,7 @@ struct SettingsPatch {
     theme_colors: Option<ThemeColors>,
     restore: Option<RestoreMode>,
     paste: Option<PastePatch>,
+    open_here_kinds: Option<Vec<String>>,
     toasts: Option<ToastsPatch>,
     windows_clipboard: Option<bool>,
     system_clipboard: Option<bool>,
@@ -2950,6 +2958,16 @@ fn apply_settings(s: &mut Settings, patch: SettingsPatch, who: &str) -> Result<(
             }
             s.paste_image_command = Some(c);
         }
+    }
+    if let Some(kinds) = patch.open_here_kinds {
+        if let Some(k) = kinds.iter().find(|k| !crate::fetch::known_kind(k)) {
+            return Err(format!(
+                "{who}: open_here_kinds: `{k}` is not a kind ranma can check; it takes {} and {}",
+                crate::fetch::DEFAULT_KINDS.join(", "),
+                crate::fetch::TEXT_KINDS.join(", ")
+            ));
+        }
+        s.open_here_kinds = kinds;
     }
     if let Some(k) = patch.outer_leader {
         s.outer_leader = k
@@ -7314,6 +7332,18 @@ mod tests {
         );
         assert!(err.contains("uplaod"), "{err}");
         assert!(with_user(r#"ranma.set { paste = { image_command = " " } }"#).is_err());
+        assert_eq!(
+            d.settings.open_here_kinds,
+            crate::fetch::DEFAULT_KINDS,
+            "init.lua's list is the built-in one"
+        );
+        let c = with_user(r#"ranma.set { open_here_kinds = { "png", "html" } }"#).unwrap();
+        assert_eq!(c.settings.open_here_kinds, ["png", "html"]);
+        for bad in ["sh", "desktop", "HTML", ".png", ""] {
+            let src = format!(r#"ranma.set {{ open_here_kinds = {{ "{bad}" }} }}"#);
+            let e = format!("{:#}", with_user(&src).unwrap_err());
+            assert!(e.contains(&format!("`{bad}` is not a kind")), "{bad}: {e}");
+        }
     }
 
     #[test]

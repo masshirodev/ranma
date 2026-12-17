@@ -206,6 +206,7 @@ Each call changes only the fields it names; call it as often as you like.
 | `toasts.timeout` | `5` | Seconds a toast stays (0.5-3600) unless it says how long (`ranma notify -t`, `ranma.toast`'s `timeout`). |
 | `toasts.pause_on_hover` | `true` | While the pointer is on a toast, no toast goes; moved off, each has the time it had left. Typing, or the window losing focus, lets the time run again too. Needs `mouse` on. |
 | `paste.upload` | `true` | A paste that is nothing but paths of files on this machine (a dragged file, say), into a pane running `ssh`, is uploaded and the far paths typed instead. See [Pasting files over ssh](#pasting-files-over-ssh). |
+| `open_here_kinds` | pictures, PDFs, audio, video | The extensions `ranma.open_here` opens at a far machine's asking; the file's bytes must be that kind's too. It may also name `html`, `htm`, `svg`, `txt`, `md`, `json` and `csv`, checked as plain text; nothing else. The list replaces the default, so name every kind. Not in the settings panel, which edits one value per row. See [Opening a far file here](#opening-a-far-file-here). |
 | `paste.image_command` | unset | What `paste_image` reads off the clipboard with, a shell command: PNG on stdout, or a `files` line and then absolute paths, one a line, for files (a picker, say: see [Picking a file on Android](#picking-a-file-on-android)). It has 5 minutes, then the upload its 30 seconds. Unset: `powershell.exe` under WSL, the pasteboard through `osascript` on macOS (nothing to install), `wl-paste` on Wayland, `xclip` on X11, which read copied files first. |
 | `windows_clipboard` | `true` | Under WSL, every copy is also set on Windows' clipboard with `powershell.exe`, besides going to the terminal as OSC 52: ConPTY (between `wsl.exe` and the terminal) and a Windows clipboard another program holds open can each lose an OSC 52 copy. Not for a terminal attached over ssh, whose clipboard is on another machine. A write that fails says so in a toast. Does nothing outside WSL. |
 | `system_clipboard` | `true` | Outside WSL, with the terminal on this machine, every copy is also set on this machine's clipboard: `wl-copy` on Wayland, `xclip` (else `xsel`) on X11 under the server's `DISPLAY` (Xwayland too, when `wl-copy` is missing), `pbcopy` on macOS. Besides going to the terminal as OSC 52, which some terminals ignore without a word: GNOME Terminal, Ptyxis, Tilix, Terminator and the rest of the VTE family, an xterm without `allowWindowOps`. Not for a terminal attached over ssh, whose clipboard is on another machine. With none of the tools installed the terminal is the only way, and `ranma health` says so on its `copies` line. A write that fails says so in a toast, once until a copy works again (a server that outlived its desktop session fails every copy alike). |
@@ -1560,11 +1561,29 @@ ctrl+click on such a file does this when its ranma has one around it.
   terminal that reached this ranma over SSH with no ranma around it, there is
   nothing on the other side to ask, and a toast says so.
 
-**Only what a viewer shows.** The file's name must end in `png`, `jpg`,
+**Only the kinds you allow.** The file's name must end in one of the
+extensions of the `open_here_kinds` setting, and its first bytes must be
+that kind's. Out of the box that list is what a viewer shows: `png`, `jpg`,
 `jpeg`, `gif`, `webp`, `bmp`, `tif`, `tiff`, `avif`, `heic`, `pdf`, `mp4`,
-`m4v`, `mov`, `mkv`, `webm`, `mp3`, `m4a`, `flac`, `ogg`, `opus` or `wav`, and its
-first bytes must be that kind's. Scripts, `.desktop` entries, HTML and SVG
-never are, since an opener could run them. A request is heard only from a
+`m4v`, `mov`, `mkv`, `webm`, `mp3`, `m4a`, `flac`, `ogg`, `opus` and `wav`.
+It may also name `html`, `htm`, `svg`, `txt`, `md`, `json` and `csv`, which
+are checked as plain text: UTF-8, no control characters but tab, newline,
+carriage return, form feed and escape, and neither a script (`#!`) nor a
+`.desktop` entry under another name. A browser runs the scripts in an HTML
+page or an SVG, so add those only if you trust the machines you ssh to:
+
+```lua
+ranma.set {
+  open_here_kinds = { "png", "jpg", "jpeg", "gif", "webp", "pdf", "mp4", "html" },
+}
+```
+
+The list replaces the one before it, so name every kind you want. Any other
+extension is a config error: a script, a `.desktop` entry or a program never
+opens, since an opener could run it. Each ranma on the way applies its own
+list, the middle ones of a chain too, so a kind must be allowed on every
+machine the file passes through (one `init.lua` shared between them does
+that). A request is heard only from a
 pane that runs a ranma and that a key or a click was passed to in the last 35
 seconds, so a program printing the sequence cannot have files opened on your
 desktop. A file over 50 MB, or 30 seconds, fails it with a toast. The ranma
@@ -1989,7 +2008,7 @@ Inside a bind function, a hook, a module's `render`, a timer, or a
 | `ranma.notify("text")` | Show a message in the bar for five seconds, or until the next key in WM mode. With no bar on screen (`bar.position = "hidden"`, in the theme or a profile), it is a toast instead, as is every bar message, so nothing is said into nowhere. |
 | `ranma.json.decode(text)`, `ranma.json.encode(value)` | JSON both ways, for plugins that read tools' output (`ranma.spawn({ "ai", "peers", "--json" }, ...)`). Works at load too. `null` decodes to `nil`, so `if card.description then` is false for a null one: a key holding null is absent, and an array with nulls has holes (`#` is unreliable; count with the indices you expect). |
 | `ranma.copy(text)` | Put text on the clipboard of the terminal driving ranma, as copy mode's yank does (OSC 52, so over SSH too). |
-| `ranma.open_here(path)` | Open a file of this machine (an absolute path) with the desktop's opener on the machine at the keyboard: here when this ranma is that one, else fetched over the ssh of the ranma around it and opened there. Only pictures, PDFs, audio and video. Runs in the background; a failure is a toast. See [Opening a far file here](#opening-a-far-file-here). `ranma.has("open_here")`. |
+| `ranma.open_here(path)` | Open a file of this machine (an absolute path) with the desktop's opener on the machine at the keyboard: here when this ranma is that one, else fetched over the ssh of the ranma around it and opened there. Only the kinds in `open_here_kinds` (pictures, PDFs, audio and video unless set). Runs in the background; a failure is a toast. See [Opening a far file here](#opening-a-far-file-here). `ranma.has("open_here")`. |
 | `ranma.download_here(path)` | Copy a file of this machine (an absolute path) into the Downloads folder of the machine at the keyboard and open that folder there: fetched over the ssh of the ranma around it, as `open_here` fetches. Any file, not a folder. Runs in the background; a toast says where it went, or why not. See [Downloading a far file here](#downloading-a-far-file-here). `ranma.has("download_here")`. |
 | `ranma.hold_reload(name)`, `ranma.release_reload(name)` | Hold back the reloads a file change sets off while a plugin rewrites its files, and let one go at the release. See [Holding reloads](#holding-reloads). `ranma.has("hold_reload")`. |
 | `ranma.screen_kept(id)` | Whether a screen opened with this `id` and `keep` was kept over the reload and waits to be taken back. See [Kept over a reload](#kept-over-a-reload). `ranma.has("screen.keep")`. |

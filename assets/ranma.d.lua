@@ -44,6 +44,7 @@ ranma.config_dir = nil
 ---@field scrollback_lines? integer Scrollback per pane.
 ---@field wm_mode? { sticky?: boolean, hint?: number|false, hint_at?: ranma.HintAt }
 ---@field paste? { upload?: boolean, image_command?: string }
+---@field open_here_kinds? string[] The extensions ranma.open_here opens at a far machine's asking: pictures, PDFs, audio and video by default; html, htm, svg, txt, md, json and csv may be added.
 ---@field mouse? "click"|"hover"|"off"
 ---@field logs_open? "pager"|"editor" What the logs action opens ranma's log in (the pager by default).
 ---@field nested_bar? "outer"|"inner" Over ssh into a ranma: this bar ("outer") or that ranma's own ("inner").
@@ -407,8 +408,8 @@ function ranma.copy(text) end
 
 ---Open a file of this machine (an absolute path) with the desktop's opener on
 ---the machine at the keyboard: fetched over ssh by the ranma around this one
----when there is one. Pictures, PDFs, audio and video only; a failure is a
----toast. `ranma.has("open_here")`.
+---when there is one. Only the kinds in `open_here_kinds` (pictures, PDFs,
+---audio and video unless set); a failure is a toast. `ranma.has("open_here")`.
 ---@param path string
 function ranma.open_here(path) end
 

@@ -109,10 +109,10 @@ pub const NOT_IN_PANEL: [&str; 14] = [
     "colors.optional",
 ];
 
-/// Settings the panel leaves to init.lua: `scroll_widths` is a list, and
-/// the panel edits one value per row. The registry test checks every other
-/// setting is an option.
-pub const SET_NOT_IN_PANEL: [&str; 1] = ["scroll_widths"];
+/// Settings the panel leaves to init.lua: `scroll_widths` and
+/// `open_here_kinds` are lists, and the panel edits one value per row. The
+/// registry test checks every other setting is an option.
+pub const SET_NOT_IN_PANEL: [&str; 2] = ["scroll_widths", "open_here_kinds"];
 
 /// The colour roles the panel lists: the ones every theme sets.
 pub const COLOR_ROLES: [(&str, &str, &str); 27] = [

@@ -141,6 +141,7 @@ impl App {
             path,
             ssh,
             want,
+            kinds: self.config.settings.open_here_kinds.clone(),
             last: !forward,
             cancel: cancel.clone(),
         };

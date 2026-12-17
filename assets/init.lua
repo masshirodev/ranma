@@ -220,6 +220,18 @@ ranma.set {
     upload = true,
   },
 
+  -- What ranma.open_here (openpath's ctrl+click on a far file) opens here at
+  -- a far machine's asking, by extension; the file's bytes must be that
+  -- kind's too. These are the pictures, PDFs, audio and video a viewer shows.
+  -- It may also name html, htm, svg, txt, md, json and csv, checked as plain
+  -- text; a browser runs an HTML page's or an SVG's scripts, so add them only
+  -- if you trust the machines you ssh to. Nothing else can be named.
+  open_here_kinds = {
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "avif", "heic",
+    "pdf", "mp4", "m4v", "mov", "mkv", "webm", "mp3", "m4a", "flac", "ogg",
+    "opus", "wav",
+  },
+
   -- Under WSL, every copy (copy mode, a mouse selection, hints, a program's
   -- OSC 52, ranma.copy) is also set on Windows' clipboard with powershell.exe,
   -- besides going to the terminal as OSC 52, which ConPTY and a busy Windows
