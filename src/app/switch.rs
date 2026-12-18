@@ -7,7 +7,7 @@ use crossterm::event::{KeyEvent, MouseEvent, MouseEventKind};
 use super::{App, SCRATCHPAD};
 use crate::keys::Chord;
 use crate::layout::Rect;
-use crate::picker::{Item, Kind, Outcome, PaletteMode, Picker, Target};
+use crate::picker::{ArgValue, Item, Kind, Outcome, PaletteMode, Picker, Target};
 
 /// Where the picker is drawn, shared by the renderer and mouse hit-testing.
 #[derive(Debug, Clone, Copy)]
@@ -298,8 +298,130 @@ impl App {
         let completions = self.user_completions();
         let mut p = Picker::palette(items, mode);
         p.user_commands = completions;
+        p.arg_values = self.arg_values();
         self.picker = Some(p);
         self.dirty = true;
+    }
+
+    /// What each built-in action's argument can be now, for the palette to
+    /// offer as it is typed: what ranma has (its profiles, toolbars,
+    /// sessions, workspaces, layouts, modes, modules and servers) first,
+    /// then the words its catalogue hint names (`next`, `none`, `on`).
+    pub(super) fn arg_values(&self) -> Vec<(String, Vec<ArgValue>)> {
+        let named = |names: Vec<String>, current: Option<&str>| -> Vec<ArgValue> {
+            names
+                .into_iter()
+                .map(|n| ArgValue {
+                    current: current == Some(n.as_str()),
+                    ..ArgValue::new(n)
+                })
+                .collect()
+        };
+        let sorted = |mut v: Vec<String>| {
+            v.sort();
+            v
+        };
+        let profiles = named(
+            sorted(self.config.profiles.keys().cloned().collect()),
+            self.config.profile.as_deref(),
+        );
+        let toolbars: Vec<ArgValue> = self
+            .config
+            .toolbars
+            .iter()
+            .map(|(n, _)| ArgValue {
+                detail: if self.config.toolbars_shown.contains(n) {
+                    "shown".into()
+                } else {
+                    String::new()
+                },
+                ..ArgValue::new(n.clone())
+            })
+            .collect();
+        let sessions: Vec<ArgValue> = self
+            .session_list()
+            .into_iter()
+            .map(|(_, name, panes, shown)| ArgValue {
+                text: name,
+                detail: format!("{panes} pane{}", if panes == 1 { "" } else { "s" }),
+                current: shown,
+            })
+            .collect();
+        let workspaces: Vec<ArgValue> = self
+            .workspace_list()
+            .into_iter()
+            .filter(|(n, ..)| *n != SCRATCHPAD)
+            .map(|(n, current, _, _, _, name)| ArgValue {
+                text: n.to_string(),
+                detail: name.unwrap_or_default(),
+                current,
+            })
+            .collect();
+        let layouts = named(self.layout_list(), None);
+        let modes = named(sorted(self.config.modes.keys().cloned().collect()), None);
+        let modules = named(sorted(self.config.modules.keys().cloned().collect()), None);
+        // The servers by their sockets' names: asking each how it is would
+        // wait on every one of them, and the switcher is where that is shown.
+        let here = crate::ipc::socket_path();
+        let here = here.and_then(|p| p.file_stem()).and_then(|s| s.to_str());
+        let servers = named(
+            sorted(
+                std::fs::read_dir(crate::ipc::server_dir())
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter_map(|e| {
+                        let p = e.path();
+                        (p.extension()? == "sock")
+                            .then(|| p.file_stem()?.to_str().map(String::from))
+                            .flatten()
+                    })
+                    .collect(),
+            ),
+            here,
+        );
+        crate::action::CATALOGUE
+            .iter()
+            .filter_map(|(name, hint)| {
+                let mut values: Vec<ArgValue> = match *name {
+                    "profile" => profiles.clone(),
+                    "toolbar" => toolbars.clone(),
+                    "session" | "move_workspace_to_session" => sessions.clone(),
+                    "workspace"
+                    | "move_to_workspace"
+                    | "move_to_workspace_silent"
+                    | "swap_workspace"
+                    | "merge_workspace"
+                    | "unname_workspace"
+                    | "hide_workspace"
+                    | "show_workspace" => workspaces.clone(),
+                    "load_layout" => layouts.clone(),
+                    "mode" => modes.clone(),
+                    "module_click" => modules.clone(),
+                    "attach" => servers.clone(),
+                    _ => Vec::new(),
+                };
+                let groups = crate::action::hint_choices(hint);
+                // A second argument's words go after each first one: `toolbar
+                // touch on`, under `toolbar touch`.
+                if let Some(second) = groups.get(1).filter(|g| !g.is_empty()) {
+                    values = values
+                        .into_iter()
+                        .flat_map(|v| {
+                            let more: Vec<ArgValue> = second
+                                .iter()
+                                .map(|w| ArgValue::new(format!("{} {w}", v.text)))
+                                .collect();
+                            std::iter::once(v).chain(more)
+                        })
+                        .collect();
+                }
+                if let Some(first) = groups.first() {
+                    values.extend(first.iter().map(|w| ArgValue::new(*w)));
+                }
+                (!values.is_empty()).then(|| (name.to_string(), values))
+            })
+            .collect()
     }
 
     /// Each user command's name with what its `complete` offers now: a list
@@ -969,6 +1091,50 @@ mod tests {
             sessions: vec!["main".into(), "ai".into()],
             last_active: 1000,
             build: build.into(),
+        }
+    }
+
+    fn values<'a>(all: &'a [(String, Vec<ArgValue>)], action: &str) -> Vec<&'a str> {
+        all.iter()
+            .find(|(n, _)| n == action)
+            .map(|(_, v)| v.iter().map(|v| v.text.as_str()).collect())
+            .unwrap_or_default()
+    }
+
+    /// The palette offers what ranma has for an action's argument, then the
+    /// words its hint names, and every one of them runs as offered.
+    #[test]
+    fn the_palette_offers_what_each_action_can_take() {
+        let (mut a, _events) = crate::app::testing::app(Some(
+            r#"ranma.profile("zen", { set = { layout = "monocle" } })
+               ranma.profile("phone", { set = { layout = "monocle" } })
+               ranma.toolbar("touch", { buttons = { { "+", "new_pane" } } })
+               ranma.mode("vi", { binds = { h = "send left" } })
+               ranma.module("feed", { render = function() return "x" end })"#,
+        ));
+        a.use_profile(Some("zen"));
+        let all = a.arg_values();
+        assert_eq!(values(&all, "profile"), ["phone", "zen", "none"]);
+        let zen = &all.iter().find(|(n, _)| n == "profile").unwrap().1[1];
+        assert!(zen.current);
+        assert_eq!(
+            values(&all, "toolbar"),
+            ["touch", "touch on", "touch off", "touch toggle"]
+        );
+        assert_eq!(values(&all, "mode"), ["vi"]);
+        assert!(values(&all, "module_click").contains(&"feed"));
+        assert_eq!(values(&all, "session"), ["main", "next", "prev"]);
+        assert_eq!(values(&all, "workspace")[0], "1");
+        assert!(values(&all, "workspace").ends_with(&["next", "prev", "empty", "last"]));
+        assert_eq!(values(&all, "focus").len(), 7);
+        // Nothing to offer, nothing listed: a free argument, or none.
+        assert!(values(&all, "exec").is_empty());
+        assert!(values(&all, "close_pane").is_empty());
+        for (name, vals) in &all {
+            for v in vals {
+                let line = format!("{name} {}", v.text);
+                assert!(line.parse::<crate::action::Action>().is_ok(), "{line}");
+            }
         }
     }
 

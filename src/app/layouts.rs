@@ -30,6 +30,11 @@ impl App {
         }
     }
 
+    /// Every layout's name, declared and saved: what `load_layout` takes.
+    pub(super) fn layout_list(&self) -> Vec<String> {
+        self.layout_names().into_iter().map(|(n, _)| n).collect()
+    }
+
     /// Every layout by name, declared and saved, for the picker.
     fn layout_names(&self) -> Vec<(String, Source)> {
         let mut out: Vec<(String, Source)> = self

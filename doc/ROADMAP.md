@@ -63,6 +63,9 @@ scrollback otherwise. That last part was milestone 3's.
   on and mark where you are
 - [x] Command palette (`leader :`): help and every action in one picker, the
   mode by prefix (`?`, `:`/`>`), typed command lines parsed before they run
+- [x] The palette offers an action's argument as it is typed: profiles,
+  toolbars, sessions, workspaces, layouts, modes, modules, servers and the
+  words the action names (c546)
 - [x] Unnamed workspaces named after the program in their focused pane
   (` 3:nvim `); the title names the host you are on over SSH (`⧉ ranma@vps`),
   one host however deep the nesting

@@ -49,6 +49,28 @@ pub enum Target {
     Closed(usize),
 }
 
+/// One value a built-in action's argument can take, offered in the palette
+/// as the argument is typed: `mobile` for `profile`, `3` for `workspace`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArgValue {
+    /// The argument as typed (a word, or more: `touch on` for `toolbar`).
+    pub text: String,
+    /// Said beside it: a workspace's name, a session's panes.
+    pub detail: String,
+    /// The one in use now (the profile, the session, the workspace).
+    pub current: bool,
+}
+
+impl ArgValue {
+    pub fn new(text: impl Into<String>) -> ArgValue {
+        ArgValue {
+            text: text.into(),
+            detail: String::new(),
+            current: false,
+        }
+    }
+}
+
 /// What the palette shows, by the query's first character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteMode {
@@ -161,6 +183,9 @@ pub struct Picker {
     /// its `complete` offers: a typed line naming one is run, not parsed as
     /// an action.
     pub user_commands: Vec<(String, Vec<String>)>,
+    /// The values each built-in action's argument can take, by its name,
+    /// gathered as the palette opens: typing filters them and calls nothing.
+    pub arg_values: Vec<(String, Vec<ArgValue>)>,
     /// Rows the list shows, for Page Up/Down; the app sets it from the
     /// layout before a key (0: not known, a page is then 10).
     pub page: usize,
@@ -186,6 +211,7 @@ impl Picker {
             touched: false,
             scroll: 0,
             user_commands: Vec::new(),
+            arg_values: Vec::new(),
             page: 0,
             opened: std::time::Instant::now(),
         }
@@ -381,8 +407,8 @@ impl Picker {
                 front.extend(out);
                 return front;
             }
-            if line.contains(char::is_whitespace) {
-                let item = match line.parse::<crate::action::Action>() {
+            let typed = if line.contains(char::is_whitespace) {
+                Some(match line.parse::<crate::action::Action>() {
                     Ok(_) => Item {
                         label: format!("run: {line}"),
                         detail: String::new(),
@@ -395,7 +421,43 @@ impl Picker {
                         target: Target::Invalid,
                         current: false,
                     },
-                };
+                })
+            } else {
+                None
+            };
+            // A built-in action's argument: the values that start with what
+            // is typed. They head the list, above the line as typed, unless
+            // the argument is one of them already: then Enter runs that, and
+            // not a longer value starting the same (`mobile_nested`).
+            if let Some((_, values)) = self.arg_values.iter().find(|(n, _)| n == first)
+                && let Some(arg) = words.next()
+            {
+                let arg = arg.trim_start();
+                let exact = values.iter().any(|v| v.text == arg.trim());
+                let offered: Vec<Item> = values
+                    .iter()
+                    .filter(|v| v.text.starts_with(arg) && v.text != arg.trim())
+                    .map(|v| Item {
+                        label: format!("{first} {}", v.text),
+                        detail: v.detail.clone(),
+                        target: Target::Run(format!("{first} {}", v.text)),
+                        current: v.current,
+                    })
+                    .collect();
+                if !offered.is_empty() {
+                    let mut front = Vec::new();
+                    if exact {
+                        front.extend(typed);
+                        front.extend(offered);
+                    } else {
+                        front.extend(offered);
+                        front.extend(typed);
+                    }
+                    front.extend(out);
+                    return front;
+                }
+            }
+            if let Some(item) = typed {
                 out.insert(0, item);
             }
         }
@@ -513,12 +575,19 @@ impl Picker {
                 };
             }
             KeyCode::Tab if matches!(self.palette_mode(), Some((PaletteMode::Command, _))) => {
-                if let Some(Target::Action { name, .. }) = self
+                match self
                     .visible()
                     .get(self.selected)
                     .map(|it| it.target.clone())
                 {
-                    self.complete(&name);
+                    Some(Target::Action { name, .. }) => self.complete(&name),
+                    // An argument offered: into the line, to run or go on from.
+                    Some(Target::Run(line)) => {
+                        let prefix = self.query.chars().next().unwrap_or(':');
+                        self.query.set(format!("{prefix}{line}"));
+                        self.selected = 0;
+                    }
+                    _ => {}
                 }
             }
             KeyCode::Char('r') if ctrl && self.kind == Kind::Sessions => {
@@ -1001,5 +1070,86 @@ mod tests {
         let mut p = palette(PaletteMode::Command);
         typed(&mut p, "fcous left");
         assert!(p.visible()[0].label.contains("unknown action `fcous`"));
+    }
+
+    fn with_profiles(p: &mut Picker) {
+        p.arg_values = vec![(
+            "profile".into(),
+            vec![
+                ArgValue::new("main"),
+                ArgValue {
+                    current: true,
+                    ..ArgValue::new("mobile")
+                },
+                ArgValue::new("mobile_nested"),
+                ArgValue::new("none"),
+            ],
+        )];
+    }
+
+    #[test]
+    fn an_actions_argument_is_offered_as_it_is_typed() {
+        // A space after the name lists every value, the one in use marked.
+        let mut p = palette(PaletteMode::Command);
+        with_profiles(&mut p);
+        typed(&mut p, "profile ");
+        let v = p.visible();
+        let labels: Vec<&str> = v.iter().take(4).map(|it| it.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "profile main",
+                "profile mobile",
+                "profile mobile_nested",
+                "profile none"
+            ]
+        );
+        assert!(v[1].current && !v[0].current);
+        // Typing narrows them, above the line as typed.
+        typed(&mut p, "mo");
+        let v = p.visible();
+        assert_eq!(v[0].target, Target::Run("profile mobile".into()));
+        assert_eq!(v[1].target, Target::Run("profile mobile_nested".into()));
+        assert_eq!(v[2].target, Target::Run("profile mo".into()));
+        assert_eq!(
+            key(&mut p, KeyCode::Enter),
+            Outcome::Accept(Target::Run("profile mobile".into()))
+        );
+    }
+
+    #[test]
+    fn a_value_typed_whole_runs_before_a_longer_one() {
+        let mut p = palette(PaletteMode::Command);
+        with_profiles(&mut p);
+        typed(&mut p, "profile mobile");
+        let v = p.visible();
+        assert_eq!(v[0].target, Target::Run("profile mobile".into()));
+        assert_eq!(v[1].target, Target::Run("profile mobile_nested".into()));
+        // Nothing left to offer: the line as typed, as before.
+        let mut p = palette(PaletteMode::Command);
+        with_profiles(&mut p);
+        typed(&mut p, "profile zen");
+        assert_eq!(p.visible()[0].target, Target::Run("profile zen".into()));
+        // An action without values is untouched by them.
+        let mut p = palette(PaletteMode::Command);
+        with_profiles(&mut p);
+        typed(&mut p, "workspace 0");
+        assert_eq!(p.visible()[0].target, Target::Invalid);
+    }
+
+    #[test]
+    fn tab_puts_an_offered_value_in_the_line() {
+        let mut p = palette(PaletteMode::Command);
+        with_profiles(&mut p);
+        typed(&mut p, "profile ma");
+        key(&mut p, KeyCode::Tab);
+        assert_eq!(p.query, ":profile main");
+        assert_eq!(p.selected, 0);
+        // The `>` prefix is kept.
+        let mut p = palette(PaletteMode::Command);
+        with_profiles(&mut p);
+        p.query.set(">profile n");
+        key(&mut p, KeyCode::Tab);
+        assert_eq!(p.query, ">profile none");
     }
 }

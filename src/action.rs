@@ -648,6 +648,27 @@ pub fn needs_arg(hint: &str) -> bool {
     hint.starts_with('<')
 }
 
+/// The words a catalogue hint offers as they are, by argument: `<a|b>` and
+/// `[a|b]` are one argument each, and a placeholder (`name`, `cells`,
+/// `1-99`, `width%`) is left out, since what it stands for is not a word to
+/// type. `toolbar`'s `<name> [on|off|toggle]` is `[[], [on, off, toggle]]`.
+pub fn hint_choices(hint: &str) -> Vec<Vec<&str>> {
+    const PLACEHOLDERS: &[&str] = &[
+        "name", "cells", "n", "seconds", "server", "module", "colour", "1-99",
+    ];
+    hint.split(['<', '['])
+        .filter_map(|g| g.split_once(['>', ']']).map(|(inside, _)| inside))
+        .map(|inside| {
+            inside
+                .split('|')
+                .filter(|w| {
+                    !w.is_empty() && !w.contains([' ', '%', '#']) && !PLACEHOLDERS.contains(w)
+                })
+                .collect()
+        })
+        .collect()
+}
+
 const DIR: &str = "a direction (left, right, up, down)";
 const WS: &str = "a workspace (1-99, next, prev, empty, last)";
 
@@ -1549,6 +1570,42 @@ impl fmt::Display for Action {
 
 #[cfg(test)]
 mod tests {
+
+    /// What the palette offers from a hint is typed as offered, so each one
+    /// must parse: a word in a hint the parser does not take would be a
+    /// suggestion that fails.
+    #[test]
+    fn every_word_a_hint_offers_parses() {
+        assert_eq!(
+            hint_choices("<name> [on|off|toggle]"),
+            vec![vec![], vec!["on", "off", "toggle"]]
+        );
+        assert_eq!(
+            hint_choices("<width%> [height%]"),
+            vec![Vec::<&str>::new(); 2]
+        );
+        assert_eq!(hint_choices(""), Vec::<Vec<&str>>::new());
+        let mut offered = 0;
+        for (name, hint) in CATALOGUE {
+            let groups = hint_choices(hint);
+            let Some(first) = groups.first() else {
+                continue;
+            };
+            for w in first {
+                let line = format!("{name} {w}");
+                assert!(line.parse::<Action>().is_ok(), "{line}");
+                offered += 1;
+            }
+            // A later argument after a first that is a placeholder, with a
+            // stand-in for it (`toolbar x on`).
+            for w in groups.iter().skip(1).flatten() {
+                let line = format!("{name} x {w}");
+                assert!(line.parse::<Action>().is_ok(), "{line}");
+                offered += 1;
+            }
+        }
+        assert!(offered > 50, "{offered}");
+    }
 
     #[test]
     fn what_a_toolbar_sends_in_is_named_in_the_catalogue() {

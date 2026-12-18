@@ -1679,6 +1679,24 @@ rather than running bare into an error. The actions listed come from
 binds. Servers are not a palette mode but a switcher of their own (below):
 a palette prefix lists things to run, and a server is a place to go.
 
+**An action's argument is offered as it is typed** (2026-12-18, c546), as a
+user command's `complete` values already were. The owner asked for it: a
+palette that knows `profile` takes a profile name and still makes you
+remember which ones you have is half a palette. Two kinds of value, gathered
+once as the palette opens so typing never asks anything: **what ranma has**
+(profiles, toolbars, sessions, workspaces with their names, layouts, user
+modes, modules, and servers by their sockets' names, not asked how they are,
+which would wait on every one), and **the words the catalogue hint names**
+(`<left|right|...>`, `[on|off|toggle]`), read from the hint so a new action
+gets them by writing its hint, and held by a test to parse as offered. They
+head the list, above the line as typed, because a value is usually what
+Enter should run, **except when the argument typed is a value already**:
+then the line runs first, so `:profile mobile` cannot run `mobile_nested`
+because it starts the same. When nothing matches the line heads the list as
+before, so a typo still says what is wrong before Enter. Tab puts a value in
+the line rather than running it, which is how a two-word argument is built
+(`toolbar touch`, then `off`).
+
 A switcher
 **opens on where you are**, marked `●` and bold: the session switcher selects the
 shown session so the arrows move from it, and the pane switcher marks the focused
