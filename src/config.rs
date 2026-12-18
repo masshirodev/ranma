@@ -3029,6 +3029,7 @@ pub const CAPABILITIES: &[&str] = &[
     "hook.profile_change",
     "hook.screen_change",
     "hook.workspace_rename",
+    "latch.tap",
     "mode.cursor",
     "mode.pass",
     "module.fields",
@@ -6355,6 +6356,7 @@ mod tests {
             r#"
             assert(ranma.has("module.nested"))
             assert(ranma.has("hook.before_close"))
+            assert(ranma.has("latch.tap"))
             assert(ranma.has("nope") == false)
             "#,
         )

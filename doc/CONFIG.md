@@ -1608,7 +1608,15 @@ a build. **`ranma.download_here(path)`** fetches the file the way
 `ssh`), and the ranma at the keyboard copies it into its Downloads folder
 and opens that folder with `xdg-open` (`open` on macOS). A toast says where
 it landed. openpath offers it in its ctrl+right-click list as "download to
-this desktop".
+this desktop"; on a touch screen, tap mobile.ranma's ⇣ (a latched Ctrl) and
+then the path.
+
+**On Android** there is no folder to open: Termux's `xdg-open` is
+`termux-open`, which opens files and does nothing with a folder. So the
+phone's ranma announces the file to Android's media store with
+`termux-media-scan` (the `termux-api` package), which puts it in Files'
+recent list and, for a picture, the gallery, and the toast names where it
+is. Without that command the file is still saved, only not announced.
 
 **Which folder.** On Linux (Termux too) it is the `XDG_DOWNLOAD_DIR` line of
 `$XDG_CONFIG_HOME/user-dirs.dirs` (`~/.config/user-dirs.dirs`, the file
@@ -2029,7 +2037,7 @@ Inside a bind function, a hook, a module's `render`, a timer, or a
 | `ranma.json.decode(text)`, `ranma.json.encode(value)` | JSON both ways, for plugins that read tools' output (`ranma.spawn({ "ai", "peers", "--json" }, ...)`). Works at load too. `null` decodes to `nil`, so `if card.description then` is false for a null one: a key holding null is absent, and an array with nulls has holes (`#` is unreliable; count with the indices you expect). |
 | `ranma.copy(text)` | Put text on the clipboard of the terminal driving ranma, as copy mode's yank does (OSC 52, so over SSH too). |
 | `ranma.open_here(path)` | Open a file of this machine (an absolute path) with the desktop's opener on the machine at the keyboard: here when this ranma is that one, else fetched over the ssh of the ranma around it and opened there. A file of a kind not in `open_here_kinds` (pictures, PDFs, audio and video unless set) is asked about first, and only `y` opens it. Runs in the background; a failure is a toast. See [Opening a far file here](#opening-a-far-file-here). `ranma.has("open_here")`. |
-| `ranma.download_here(path)` | Copy a file of this machine (an absolute path) into the Downloads folder of the machine at the keyboard and open that folder there: fetched over the ssh of the ranma around it, as `open_here` fetches. Any file, not a folder. Runs in the background; a toast says where it went, or why not. See [Downloading a far file here](#downloading-a-far-file-here). `ranma.has("download_here")`. |
+| `ranma.download_here(path)` | Copy a file of this machine (an absolute path) into the Downloads folder of the machine at the keyboard and open that folder there (on Android, announce the file to the media store instead): fetched over the ssh of the ranma around it, as `open_here` fetches. Any file, not a folder. Runs in the background; a toast says where it went, or why not. See [Downloading a far file here](#downloading-a-far-file-here). `ranma.has("download_here")`. |
 | `ranma.hold_reload(name)`, `ranma.release_reload(name)` | Hold back the reloads a file change sets off while a plugin rewrites its files, and let one go at the release. See [Holding reloads](#holding-reloads). `ranma.has("hold_reload")`. |
 | `ranma.screen_kept(id)` | Whether a screen opened with this `id` and `keep` was kept over the reload and waits to be taken back. See [Kept over a reload](#kept-over-a-reload). `ranma.has("screen.keep")`. |
 | `ranma.refresh_module(name)` | Run a bar module again now, so data a plugin fetched in the background (a `ranma.spawn`'s `on_exit`) shows at once rather than at the next interval. |
@@ -2829,6 +2837,14 @@ border takes the mode colour, as in WM mode. A button that runs anything else
 lets go of what was latched for one key. A latch is the terminal's that set
 it: another terminal driving the screen clears it.
 
+A latch also goes with the next **tap in a pane's text**, since a touch
+screen cannot make a ctrl+click any other way: `latch ctrl`, then a tap on a
+path, is openpath's ctrl+click (or the program's, or the inner ranma's, for
+a pane that runs one). It is let go of after that one tap, as after one key.
+A tap on a toolbar button, the bar or a border leaves it held, and the
+drags and release of the latched press carry the same modifiers. WM mode's
+taps take nothing.
+
 **Pickers become sheets.** While the bar or a shown toolbar is large, every
 picker (the pane menu, the switchers, the palette, `⋯`) is drawn as a sheet
 rising from the toolbar across the whole width: its entries are three-row
@@ -3205,6 +3221,7 @@ the spelling against this table:
 | `badge_owner` | `ranma.badge_owner`, and `badge:<owner>` pieces in `ranma.titlebar` |
 | `border.gradient` | `colors.border_*_gradient` and `border.gradient_angle` |
 | `download_here` | `ranma.download_here`, which downloads a file of this machine into the Downloads folder of the machine at the keyboard |
+| `latch.tap` | a latched modifier goes with the next tap in a pane's text too (a touch screen's ctrl+click) |
 | `hold_reload` | `ranma.hold_reload` and `ranma.release_reload` |
 | `hook.before_close` | the `before_close` event, whose handler can keep a pane |
 | `hook.float_change` | the `float_change` event |

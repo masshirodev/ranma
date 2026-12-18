@@ -363,6 +363,9 @@ macOS, not native Windows" records what differs.
   (`toolbar_target`, c369)
 - [x] Release binaries for Termux (`aarch64-linux-android`): cross-built with
   the NDK (`packaging/android.sh`), installed by `install.sh` into `$PREFIX`
+- [x] Download and upload by touch: a latch goes with the next tap (so
+  ctrl+tap reaches openpath's list), and a download on Android is announced
+  with `termux-media-scan` instead of opening a folder (c532)
 
 ## 17. Looks you build, not looks you pick
 

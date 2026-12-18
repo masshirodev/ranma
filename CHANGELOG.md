@@ -26,6 +26,8 @@ commit log has the detail.
 
 - An upload (a paste into a pane running ssh) or a download across ssh (`open_here`, `download_here`) keeps its toast up for as long as it runs, with a progress bar and the count (`██████░░░░  60% 3.0/5.0 MB`). It used to say so for three seconds, however long it took. When it ends, the same toast says it went (`uploaded to vps`, `downloaded to ~/Downloads/a.pdf`) or why not.
 - An upload no longer holds up the whole screen. Only what you type into the pane it is for waits for its path; other panes, other workspaces, the leader and global binds work meanwhile, and the path still lands in that pane wherever you have gone. Esc cancels it only when typed there. Two panes can upload at once.
+- A latched modifier (`latch ctrl`, a touch toolbar's ⌃) also goes with the next tap in a pane's text, so a phone can ctrl+click: openpath's ctrl+tap, and its list for downloading a far file. Taps on the toolbar, the bar or a border leave it held. (c532)
+- On Android, `download_here` no longer tries to open the Downloads folder, which Termux's opener ignores: it announces the file with `termux-media-scan` (Files' recent list, the gallery), and the toast says where it is. (c532)
 - A ranma inside another sends its toasts to the one around it, which shows them in its own stack. They used to be drawn in the same corner as the outer's, on top of them, and were never seen while the inner's pane was not focused. A click on one runs the inner's `on_click`. Nested protocol 5; under an older outer, the inner draws its own as before.
 
 ### Changed

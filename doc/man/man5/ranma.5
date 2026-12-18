@@ -2214,7 +2214,15 @@ a build. \fB\fBranma.download_here(path)\fB\fR fetches the file the way
 \fBssh\fR), and the ranma at the keyboard copies it into its Downloads folder
 and opens that folder with \fBxdg\-open\fR (\fBopen\fR on macOS). A toast says where
 it landed. openpath offers it in its ctrl+right\-click list as "download to
-this desktop".
+this desktop"; on a touch screen, tap mobile.ranma's ⇣ (a latched Ctrl) and
+then the path.
+.PP
+\fBOn Android\fR there is no folder to open: Termux's \fBxdg\-open\fR is
+\fBtermux\-open\fR, which opens files and does nothing with a folder. So the
+phone's ranma announces the file to Android's media store with
+\fBtermux\-media\-scan\fR (the \fBtermux\-api\fR package), which puts it in Files'
+recent list and, for a picture, the gallery, and the toast names where it
+is. Without that command the file is still saved, only not announced.
 .PP
 \fBWhich folder.\fR On Linux (Termux too) it is the \fBXDG_DOWNLOAD_DIR\fR line of
 \fB$XDG_CONFIG_HOME/user\-dirs.dirs\fR (\fB~/.config/user\-dirs.dirs\fR, the file
@@ -2701,7 +2709,7 @@ Put text on the clipboard of the terminal driving ranma, as copy mode's yank doe
 Open a file of this machine (an absolute path) with the desktop's opener on the machine at the keyboard: here when this ranma is that one, else fetched over the ssh of the ranma around it and opened there. A file of a kind not in \fBopen_here_kinds\fR (pictures, PDFs, audio and video unless set) is asked about first, and only \fBy\fR opens it. Runs in the background; a failure is a toast. See Opening a far file here\fR. \fBranma.has("open_here")\fR.
 .TP
 \fBranma.download_here(path)\fR
-Copy a file of this machine (an absolute path) into the Downloads folder of the machine at the keyboard and open that folder there: fetched over the ssh of the ranma around it, as \fBopen_here\fR fetches. Any file, not a folder. Runs in the background; a toast says where it went, or why not. See Downloading a far file here\fR. \fBranma.has("download_here")\fR.
+Copy a file of this machine (an absolute path) into the Downloads folder of the machine at the keyboard and open that folder there (on Android, announce the file to the media store instead): fetched over the ssh of the ranma around it, as \fBopen_here\fR fetches. Any file, not a folder. Runs in the background; a toast says where it went, or why not. See Downloading a far file here\fR. \fBranma.has("download_here")\fR.
 .TP
 \fBranma.hold_reload(name)\fR, \fBranma.release_reload(name)\fR
 Hold back the reloads a file change sets off while a plugin rewrites its files, and let one go at the release. See Holding reloads\fR. \fBranma.has("hold_reload")\fR.
@@ -3684,6 +3692,14 @@ border takes the mode colour, as in WM mode. A button that runs anything else
 lets go of what was latched for one key. A latch is the terminal's that set
 it: another terminal driving the screen clears it.
 .PP
+A latch also goes with the next \fBtap in a pane's text\fR, since a touch
+screen cannot make a ctrl+click any other way: \fBlatch ctrl\fR, then a tap on a
+path, is openpath's ctrl+click (or the program's, or the inner ranma's, for
+a pane that runs one). It is let go of after that one tap, as after one key.
+A tap on a toolbar button, the bar or a border leaves it held, and the
+drags and release of the latched press carry the same modifiers. WM mode's
+taps take nothing.
+.PP
 \fBPickers become sheets.\fR While the bar or a shown toolbar is large, every
 picker (the pane menu, the switchers, the palette, \fB⋯\fR) is drawn as a sheet
 rising from the toolbar across the whole width: its entries are three\-row
@@ -4142,6 +4158,9 @@ the \fBunname_workspace\fR action
 .TP
 \fBdownload_here\fR
 \fBranma.download_here\fR, which downloads a file of this machine into the Downloads folder of the machine at the keyboard
+.TP
+\fBlatch.tap\fR
+a latched modifier goes with the next tap in a pane's text too (a touch screen's ctrl+click)
 .TP
 \fBhold_reload\fR
 \fBranma.hold_reload\fR and \fBranma.release_reload\fR

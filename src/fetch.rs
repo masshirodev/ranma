@@ -157,8 +157,9 @@ pub enum Want {
     /// `open_here_kinds` at once, anything else once the owner says yes,
     /// since an opener may run what it is given.
     Open,
-    /// Keep it in the Downloads folder and open that folder
-    /// (`ranma.download_here`): any file, since nothing runs it.
+    /// Keep it in the Downloads folder and open that folder, or on Android
+    /// announce it to the media store (`ranma.download_here`): any file,
+    /// since nothing runs it.
     Download,
 }
 
@@ -199,7 +200,7 @@ pub fn work(job: &Job) -> Result<Fetched, String> {
         match job.want {
             Want::Open if fetched.ask.is_none() => open(&fetched.path)?,
             Want::Open => {}
-            Want::Download => open(fetched.path.parent().unwrap_or(&fetched.path))?,
+            Want::Download => show_download(&fetched.path)?,
         }
     }
     Ok(fetched)
@@ -356,6 +357,31 @@ fn download(
         return Err(format!("{path} is over {} MB", MAX_BYTES >> 20));
     }
     Ok(bytes)
+}
+
+/// Make a downloaded file seen. On a desktop, its folder opens in the file
+/// manager. Android has no folder to open: Termux's opener (`termux-open`,
+/// which `xdg-open` is there) takes files only and does nothing with a
+/// folder, so the file is announced to the media store instead
+/// (`termux-media-scan`, from the `termux-api` package), which puts it in
+/// Files' recent list and, for a picture, the gallery. Without that command
+/// the file is still in the shared Download folder, and the toast says where.
+pub fn show_download(p: &Path) -> Result<(), String> {
+    if cfg!(target_os = "android") {
+        if let Ok(mut child) = Command::new("termux-media-scan")
+            .arg(p)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        return Ok(());
+    }
+    open(p.parent().unwrap_or(p))
 }
 
 /// The desktop's opener, left running on its own: a viewer (or the file

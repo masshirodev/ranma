@@ -119,6 +119,23 @@ impl Latches {
         key
     }
 
+    /// What is held, as a mouse press's modifiers, letting go of what was
+    /// held for one press, as a key lets go of it.
+    pub fn take_mods(&mut self) -> KeyModifiers {
+        let mut mods = KeyModifiers::NONE;
+        for (l, m) in [
+            (Latch::Ctrl, KeyModifiers::CONTROL),
+            (Latch::Alt, KeyModifiers::ALT),
+            (Latch::Shift, KeyModifiers::SHIFT),
+        ] {
+            if self.get(l) != Hold::Off {
+                mods |= m;
+            }
+        }
+        self.release(false);
+        mods
+    }
+
     /// The bar's mode slot: ` CTRL `, ` CTRL LOCK `, ` CTRL ALT `.
     pub fn label(&self) -> Option<String> {
         let mut parts = Vec::new();
@@ -461,6 +478,39 @@ impl App {
         }
         self.dirty = true;
         self.latches.apply(key)
+    }
+
+    /// A tap in a pane's text with what is latched added, so `latch ctrl` and
+    /// a tap is a ctrl+click (openpath's, or the program's): a touch screen
+    /// has no other way to make one. Only a press in a pane's text takes
+    /// the latch, outside WM mode, so a tap on a toolbar button, the bar or
+    /// a border leaves it held; the drags and the release that follow carry
+    /// what the press took.
+    pub(super) fn latched_press(&mut self, mut m: MouseEvent) -> MouseEvent {
+        match m.kind {
+            MouseEventKind::Down(_) => {
+                self.press_latched = KeyModifiers::NONE;
+                if self.mode != Mode::Normal || !self.latches.any() {
+                    return m;
+                }
+                let frame = self.frame();
+                let in_text = self
+                    .pane_at(&frame, m.column, m.row)
+                    .is_some_and(|v| v.inner.contains(m.column, m.row));
+                if in_text {
+                    self.press_latched = self.latches.take_mods();
+                    self.dirty = true;
+                }
+            }
+            MouseEventKind::Drag(_) => {}
+            MouseEventKind::Up(_) => {
+                m.modifiers |= std::mem::replace(&mut self.press_latched, KeyModifiers::NONE);
+                return m;
+            }
+            _ => return m,
+        }
+        m.modifiers |= self.press_latched;
+        m
     }
 
     /// `send`: type the chord into the focused pane, with what is latched, as

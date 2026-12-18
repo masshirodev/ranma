@@ -4361,6 +4361,19 @@ SSH; the plugin then reads `ranma.client().outer` (below).
   send the leader to the program, because a toolbar face that cannot undo
   itself is a trap on a touch screen. `send_leader` still sends it. `latch
   ctrl` stays an action, for a terminal without Termux's row.
+- **A latch goes with the next tap too** (2026-12-18, c532). Latches were
+  for keys only, so a phone could make no ctrl+click, and openpath's
+  ctrl+right-click list, the one way to `download_here`, was out of reach.
+  Now a held latch is added to the next press in a pane's text, and let go
+  of after it, as after a key. Only a press in a pane's text takes it: the
+  tap on the toolbar's next button, the bar or a border must not spend a
+  latch meant for the pane. The press's drags and release carry what it
+  took, so a program sees one ctrl+click rather than a ctrl press and a
+  plain release. Outside WM mode only, like the latches' keys. Chosen over
+  a `right_click` latch or a touch-only gesture: ctrl+click is what
+  openpath, programs and a ranma inside already understand, and the
+  outer ranma's SGR encoding carries the modifier to the inner one for
+  free.
 - **A `keyboard` action** (2026-10-13): a button that opens the phone's
   keyboard, in the default touch toolbar's slot that was `send esc` (Termux's
   extra-keys row has Esc, as it has Ctrl). Termux shows its keyboard for a tap
@@ -4885,6 +4898,16 @@ in the outer's version, so an older outer keeps its bar.
   right for a viewer, wrong for a file asked to be kept. Only the last ranma
   writes there; one in the middle of a chain keeps its copy in its temp
   folder just long enough to pass it on.
+- **On Android, announce the file, do not open the folder** (2026-12-18,
+  c532). Termux's `xdg-open` is `termux-open`, which hands Android a file
+  and ignores a folder, so a phone's download landed silently. The folder
+  has no opener on Android at all; what makes a file found there is the
+  media store, so the last ranma runs `termux-media-scan` on it (Files'
+  recent list, the gallery for a picture) and its toast names the path.
+  Decided by `target_os`, not the environment, since the Termux build is
+  the Android target and a server's environment can be scrubbed. A
+  missing `termux-media-scan` is not an error: the file is saved, which is
+  the point.
 - **Never overwrite.** A taken name is numbered as browsers number one
   (`a (2).pdf`), and the file is created with `create_new`, so a name taken
   between the look and the write is skipped rather than replaced. The same

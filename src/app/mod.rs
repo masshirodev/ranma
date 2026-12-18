@@ -479,6 +479,10 @@ pub struct App {
     /// The pane a mouse press went to: its drags and its release follow it there,
     /// and nowhere else gets them (see `handle_mouse_normal`).
     mouse_capture: Option<PaneId>,
+    /// What a latch added to the press in a pane's text that is still held
+    /// down: its drags and its release carry the same modifiers (see
+    /// `latched_press`).
+    press_latched: crossterm::event::KeyModifiers,
     /// The title last given to the host terminal (see `announce`).
     host_title: String,
     /// The detach action ran; the event loop sends the client away.
@@ -777,6 +781,7 @@ impl App {
             slot_sel: None,
             last_click: None,
             mouse_capture: None,
+            press_latched: crossterm::event::KeyModifiers::NONE,
             host_title: String::new(),
             detach_requested: false,
             switch_requested: None,
@@ -2776,6 +2781,7 @@ impl App {
             }
             return;
         }
+        let m = self.latched_press(m);
         // A mouse bind of the user's comes before ranma's own handling, in
         // every mode (see `mouse_bind`).
         if self.mouse_bind(&m) {
@@ -12851,6 +12857,74 @@ mod tests {
         assert_eq!(a.status, None);
         click(&mut a, KeyModifiers::CONTROL);
         assert_eq!(a.status.as_deref(), Some("left 2 4 true"));
+    }
+
+    /// A touch screen makes no ctrl+click: a latched Ctrl goes with the next
+    /// tap in a pane's text instead, once, and a tap anywhere else (a
+    /// toolbar button, the bar) leaves it held.
+    #[test]
+    fn a_latched_ctrl_goes_with_the_next_tap_in_a_pane() {
+        use crossterm::event::KeyModifiers;
+        let mut a = app(Some(
+            r#"ranma.on("click", function(e)
+                 ranma.notify(e.button .. " " .. tostring(e.ctrl) .. " " .. tostring(e.alt))
+               end)"#,
+        ));
+        with_pane(&mut a, 1);
+        a.relayout();
+        let inner = a.frame().views[0].inner;
+        let press = |a: &mut App, x: u16, y: u16| {
+            a.handle(AppEvent::Input(Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: x,
+                row: y,
+                modifiers: KeyModifiers::NONE,
+            })))
+        };
+        a.run_action("latch ctrl".parse().unwrap());
+        // Off the panes' text (the bar's row): the latch stays.
+        let below = a.frame().views[0].inner.bottom();
+        press(&mut a, 0, below);
+        assert_eq!(a.latch_label().as_deref(), Some("CTRL"));
+        assert_eq!(a.status, None);
+        press(&mut a, inner.x + 2, inner.y + 1);
+        assert_eq!(a.status.as_deref(), Some("left true false"));
+        assert_eq!(a.latch_label(), None, "for one tap only");
+        a.status = None;
+        press(&mut a, inner.x + 2, inner.y + 1);
+        assert_eq!(a.status, None, "the next tap is plain");
+    }
+
+    /// A latched press's drags and release carry what the press took, so a
+    /// program sees one ctrl+click, not a ctrl press and a plain release.
+    #[test]
+    fn a_latched_press_lends_its_modifiers_to_its_release() {
+        use crossterm::event::KeyModifiers;
+        let mut a = app(None);
+        with_pane(&mut a, 1);
+        a.relayout();
+        let inner = a.frame().views[0].inner;
+        let ev = |kind| MouseEvent {
+            kind,
+            column: inner.x + 1,
+            row: inner.y + 1,
+            modifiers: KeyModifiers::NONE,
+        };
+        a.run_action("latch alt".parse().unwrap());
+        let down = a.latched_press(ev(MouseEventKind::Down(MouseButton::Left)));
+        assert_eq!(down.modifiers, KeyModifiers::ALT);
+        let drag = a.latched_press(ev(MouseEventKind::Drag(MouseButton::Left)));
+        assert_eq!(drag.modifiers, KeyModifiers::ALT);
+        let up = a.latched_press(ev(MouseEventKind::Up(MouseButton::Left)));
+        assert_eq!(up.modifiers, KeyModifiers::ALT);
+        let later = a.latched_press(ev(MouseEventKind::Up(MouseButton::Left)));
+        assert_eq!(later.modifiers, KeyModifiers::NONE);
+        // In WM mode a press takes nothing: the latch is for typing at programs.
+        a.run_action("latch ctrl".parse().unwrap());
+        a.mode = Mode::Wm;
+        let wm = a.latched_press(ev(MouseEventKind::Down(MouseButton::Left)));
+        assert_eq!(wm.modifiers, KeyModifiers::NONE);
+        assert!(a.latches.any());
     }
 
     #[test]
