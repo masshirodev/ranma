@@ -2582,6 +2582,12 @@ require("hako").setup({
 .fi
 .RE
 .PP
+\fBWhen the plugins load.\fR hako sources each plugin when \fBsetup\fR runs. The
+default setup runs only once \fBinit.lua\fR has finished without calling it, so
+its plugins load \fIafter\fR \fBinit.lua\fR, and whatever they define (a toolbar, a
+profile, a bind) replaces the same thing defined there. To redefine a
+plugin's toolbar or bind, call \fBsetup\fR in \fBinit.lua\fR and do it after the call.
+.PP
 A declared plugin is cloned when you ask (\fBhako install\fR, or \fBi\fR on its
 screen); \fBranma.set { hako = { install_missing = true } }\fR clones them as
 ranma loads, as lazy.nvim does. hako's README is the reference for specs and
@@ -3748,8 +3754,12 @@ true }\fR to them. \fBinstall = true\fR installs it once: \fBx\fR on its row in 
 screen deletes it, and it is not installed again on that machine (\fBi\fR puts it
 back). \fB{ "masshirodev/mobile.ranma", enabled = false }\fR in
 \fBlua/plugins/mobile.lua\fR turns it off on every machine that config reaches. A \fBranma.toolbar("touch", ...)\fR or
-\fBranma.profile("mobile", ...)\fR in \fBinit.lua\fR replaces the plugin's, since
-\fBinit.lua\fR loads after it. Before 2026\-10\-15 the toolbar and profile were in
+\fBranma.profile("mobile", ...)\fR replaces the plugin's when it runs after the
+plugin has loaded: in \fBinit.lua\fR, after its own \fBrequire("hako").setup\fR. The
+default setup runs after \fBinit.lua\fR, so with it the plugin's replaces yours;
+an \fBinit.lua\fR that wants its own calls the same setup first
+(\fB{ "masshirodev/hako.ranma", { "masshirodev/mobile.ranma", install = true },
+{ import = "plugins" } }\fR). Before 2026\-10\-15 the toolbar and profile were in
 the built\-in defaults and the hook was yours to add; a config that still has
 that hook does the same switch twice, harmlessly, and can drop it.
 .PP

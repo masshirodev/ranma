@@ -1928,6 +1928,12 @@ require("hako").setup({
 }, { lockfile = "~/.config/ranma/hako-lock.json" })
 ```
 
+**When the plugins load.** hako sources each plugin when `setup` runs. The
+default setup runs only once `init.lua` has finished without calling it, so
+its plugins load *after* `init.lua`, and whatever they define (a toolbar, a
+profile, a bind) replaces the same thing defined there. To redefine a
+plugin's toolbar or bind, call `setup` in `init.lua` and do it after the call.
+
 A declared plugin is cloned when you ask (`hako install`, or `i` on its
 screen); `ranma.set { hako = { install_missing = true } }` clones them as
 ranma loads, as lazy.nvim does. hako's README is the reference for specs and
@@ -2892,8 +2898,12 @@ true }` to them. `install = true` installs it once: `x` on its row in hako's
 screen deletes it, and it is not installed again on that machine (`i` puts it
 back). `{ "masshirodev/mobile.ranma", enabled = false }` in
 `lua/plugins/mobile.lua` turns it off on every machine that config reaches. A `ranma.toolbar("touch", ...)` or
-`ranma.profile("mobile", ...)` in `init.lua` replaces the plugin's, since
-`init.lua` loads after it. Before 2026-10-15 the toolbar and profile were in
+`ranma.profile("mobile", ...)` replaces the plugin's when it runs after the
+plugin has loaded: in `init.lua`, after its own `require("hako").setup`. The
+default setup runs after `init.lua`, so with it the plugin's replaces yours;
+an `init.lua` that wants its own calls the same setup first
+(`{ "masshirodev/hako.ranma", { "masshirodev/mobile.ranma", install = true },
+{ import = "plugins" } }`). Before 2026-10-15 the toolbar and profile were in
 the built-in defaults and the hook was yours to add; a config that still has
 that hook does the same switch twice, harmlessly, and can drop it.
 
