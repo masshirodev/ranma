@@ -392,6 +392,7 @@ impl App {
                     | "move_to_workspace_silent"
                     | "swap_workspace"
                     | "merge_workspace"
+                    | "close_workspace"
                     | "unname_workspace"
                     | "hide_workspace"
                     | "show_workspace" => workspaces.clone(),
@@ -820,6 +821,10 @@ impl App {
             }
             Outcome::Rename(i) => self.open_rename_prompt(i),
             Outcome::Kill(name) => self.confirm_kill(name),
+            Outcome::CloseWorkspace(n) => {
+                self.close_picker();
+                self.close_workspace_number(n);
+            }
             Outcome::Show(i) => {
                 self.close_picker();
                 self.show_closed(i);
@@ -842,6 +847,7 @@ impl App {
                     Some(Kind::ConfirmExportMerge) => self.export_write(),
                     Some(Kind::ConfirmExportClear) => self.export_clear(),
                     Some(Kind::ConfirmKill(name)) => self.kill_server(name),
+                    Some(Kind::ConfirmCloseWorkspace(n, ids)) => self.close_workspace_now(n, ids),
                     Some(Kind::ConfirmOpen(path)) => self.open_confirmed(path),
                     Some(Kind::LuaInput) => self.lua_ui_done(Some(LuaChoice::Text(text))),
                     _ => {}

@@ -6892,8 +6892,8 @@ mod tests {
         let cfg = with_user(r#"ranma.bind("y", { folder = "mine" }) ranma.bind("y n", "detach")"#)
             .unwrap();
         let mine = cfg.binds[&y].folder().unwrap();
-        // The four layout keys, the 22 workspace keys, and the one added.
-        assert_eq!((mine.name.as_str(), mine.binds.len()), ("mine", 27));
+        // The four layout keys, the 23 workspace keys, and the one added.
+        assert_eq!((mine.name.as_str(), mine.binds.len()), ("mine", 28));
         let cfg = with_user(
             r#"ranma.unbind("y") ranma.bind("y", { folder = "mine" }) ranma.bind("y n", "detach")"#,
         )

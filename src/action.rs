@@ -183,6 +183,10 @@ pub enum Action {
     SwapWorkspace(WorkspaceTarget),
     /// Move every pane of the current workspace into another, and follow.
     MergeWorkspace(WorkspaceTarget),
+    /// Close a workspace (the current one, without an argument): every pane
+    /// in it, then its name and layout. The view stays where it is; asks
+    /// first when a pane is running something other than its shell.
+    CloseWorkspace(Option<WorkspaceTarget>),
     ScratchpadToggle,
     MoveToScratchpad,
     PaneSwitcher,
@@ -530,6 +534,7 @@ pub const CATALOGUE: &[(&str, &str)] = &[
     ("move_to_workspace_silent", "<1-99|next|prev|empty|last>"),
     ("swap_workspace", "<1-99|next|prev|empty|last>"),
     ("merge_workspace", "<1-99|next|prev|last>"),
+    ("close_workspace", "[1-99|next|prev|last]"),
     ("scratchpad_toggle", ""),
     ("move_to_scratchpad", ""),
     ("pane_switcher", ""),
@@ -1050,6 +1055,16 @@ impl FromStr for Action {
             "move_to_workspace_silent" => Ok(Action::MoveToWorkspaceSilent(parse_ws(name, first)?)),
             "swap_workspace" => Ok(Action::SwapWorkspace(parse_ws(name, first)?)),
             "merge_workspace" => Ok(Action::MergeWorkspace(parse_ws(name, first)?)),
+            // `empty` names a workspace with nothing to close.
+            "close_workspace" => match (first, second) {
+                (None, _) => Ok(Action::CloseWorkspace(None)),
+                (Some("empty"), _) | (Some(_), Some(_)) => Err(ActionError::BadArg {
+                    action: name.into(),
+                    arg: rest.unwrap_or_default().into(),
+                    expected: "nothing (this one), or a workspace (1-99, next, prev, last)",
+                }),
+                (Some(_), None) => Ok(Action::CloseWorkspace(Some(parse_ws(name, first)?))),
+            },
             "scratchpad_toggle" => no_arg(Action::ScratchpadToggle),
             "move_to_scratchpad" => no_arg(Action::MoveToScratchpad),
             "pane_switcher" => no_arg(Action::PaneSwitcher),
@@ -1458,6 +1473,8 @@ impl fmt::Display for Action {
             Action::MoveToWorkspaceSilent(w) => write!(f, "move_to_workspace_silent {w}"),
             Action::SwapWorkspace(w) => write!(f, "swap_workspace {w}"),
             Action::MergeWorkspace(w) => write!(f, "merge_workspace {w}"),
+            Action::CloseWorkspace(None) => f.write_str("close_workspace"),
+            Action::CloseWorkspace(Some(w)) => write!(f, "close_workspace {w}"),
             Action::ScratchpadToggle => f.write_str("scratchpad_toggle"),
             Action::MoveToScratchpad => f.write_str("move_to_scratchpad"),
             Action::PaneSwitcher => f.write_str("pane_switcher"),

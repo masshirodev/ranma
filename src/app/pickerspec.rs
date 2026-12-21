@@ -214,6 +214,9 @@ impl App {
             let (text, keys): (&str, &[(&str, &str)]) = match &p.kind {
                 Kind::ConfirmQuit => (msg, &[("y", "quits"), ("any other key", "stays")]),
                 Kind::ConfirmKill(_) => (msg, &[("y", "kills"), ("any other key", "stays")]),
+                Kind::ConfirmCloseWorkspace(..) => {
+                    (msg, &[("y", "closes"), ("any other key", "keeps it")])
+                }
                 Kind::ConfirmOpen(_) => (msg, &[("y", "opens"), ("any other key", "cancels")]),
                 Kind::ConfirmUpdate => (msg, &[("y", "updates"), ("any other key", "not now")]),
                 Kind::ExportHow => (
@@ -309,6 +312,7 @@ impl App {
                     spec.footer = footer(match p.kind {
                         Kind::Sessions => &[("^R", "rename"), ("esc", "")],
                         Kind::Servers => &[("↵", "move here"), ("^X", "kill"), ("esc", "")],
+                        Kind::Workspaces => &[("↵", "go there"), ("^X", "close"), ("esc", "")],
                         Kind::ClosedPanes => {
                             &[("↵", "reopen"), ("^O", "what it showed"), ("esc", "")]
                         }

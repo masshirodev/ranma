@@ -111,6 +111,9 @@ pub enum Kind {
     ConfirmRestore,
     /// "Kill server NAME?", answered as ConfirmQuit.
     ConfirmKill(String),
+    /// "Close workspace N, ending ...?", answered as ConfirmQuit: the
+    /// workspace and the panes it held when asked.
+    ConfirmCloseWorkspace(u8, Vec<PaneId>),
     /// "Open NAME?", for a file `ranma.open_here` fetched that is not of a
     /// kind opened unasked: only `y` opens, and keys in its first
     /// [`CONFIRM_OPEN_ARMS_AFTER`] are dropped, since it comes up on its own.
@@ -158,6 +161,8 @@ pub enum Outcome {
     Rename(usize),
     /// Ctrl+X on a server: kill it (after asking).
     Kill(String),
+    /// Ctrl+X on a workspace: close it (asking when something runs there).
+    CloseWorkspace(u8),
     /// Ctrl+O on a closed pane: show what it showed.
     Show(usize),
 }
@@ -291,6 +296,7 @@ impl Picker {
                 | Kind::ConfirmRestore
                 | Kind::ConfirmUpdate
                 | Kind::ConfirmKill(_)
+                | Kind::ConfirmCloseWorkspace(..)
                 | Kind::ConfirmOpen(_)
                 | Kind::ExportHow
                 | Kind::ConfirmExportMerge
@@ -533,6 +539,7 @@ impl Picker {
             Kind::ConfirmQuit
                 | Kind::ConfirmUpdate
                 | Kind::ConfirmKill(_)
+                | Kind::ConfirmCloseWorkspace(..)
                 | Kind::ConfirmRestore
                 | Kind::ConfirmExportMerge
                 | Kind::ConfirmExportClear
@@ -606,6 +613,15 @@ impl Picker {
                 }) = self.visible().get(self.selected)
                 {
                     return Outcome::Kill(name.clone());
+                }
+            }
+            KeyCode::Char('x') if ctrl && self.kind == Kind::Workspaces => {
+                if let Some(Item {
+                    target: Target::Workspace(n),
+                    ..
+                }) = self.visible().get(self.selected)
+                {
+                    return Outcome::CloseWorkspace(*n);
                 }
             }
             KeyCode::Char('o') if ctrl && self.kind == Kind::ClosedPanes => {

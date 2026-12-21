@@ -3297,6 +3297,35 @@ more than a pane at a time.
   and such a family comes after a built-in group's own rows, as any bind
   naming a group does.
 
+### Closing a workspace stays where you are (2026-12-21)
+
+`close_workspace [N]` (c558) closes a workspace whole: every pane in it, then
+its name and layout. Until then a workspace went only once its last pane was
+closed by hand, one `q` at a time.
+
+- **The view never moves.** Closing workspace 5 from workspace 2 leaves you on
+  2 (the owner's call). Going there first would show you panes you are about
+  to lose, and then drop you on an empty number. Closing the current one leaves
+  you on its number, empty, as closing its last pane does.
+- **It asks only when closing loses something.** That is a pane whose
+  foreground is not its shell (the test saved layouts already use,
+  `foreground_command`), or a workspace holding every pane, because closing them
+  all ends ranma. The question names the programs ("ending nvim and cargo"),
+  so `y` is answered knowing what ends. Shells at a prompt close without asking:
+  `reopen_pane` brings each back in its directory.
+- **The question holds the panes it asked about.** Only those still in that
+  workspace close when it is answered. A pane opened there while it was up
+  stays, and so does the workspace holding it.
+- **Each pane closes as `close_pane` closes one.** `before_close` is asked per
+  pane and can keep one, and then the workspace stays with its name: a
+  workspace half closed by a hook is still somebody's. Each is remembered for
+  `reopen_pane`.
+- **Its keys.** `y q` closes the current one, beside the other whole-workspace
+  keys, as `q` closes a pane. Closing one by number is `Ctrl+X` in the
+  workspace switcher, as the server switcher's `Ctrl+X` kills a server. No ten
+  digit binds: the `y` folder's digits already swap, and Ctrl+digit reaches
+  ranma only on terminals with the kitty protocol.
+
 ### A closed pane is remembered, not kept (2026-12-17)
 
 The owner closed the wrong pane and could not tell which one it had been.

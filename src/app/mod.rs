@@ -3838,6 +3838,7 @@ impl App {
             }
             Action::SwapWorkspace(t) => self.swap_workspace(&t),
             Action::MergeWorkspace(t) => self.merge_workspace(&t),
+            Action::CloseWorkspace(t) => self.close_workspace(t.as_ref()),
             Action::ScratchpadToggle => {
                 if self.scratch_shown {
                     self.scratch_shown = false;

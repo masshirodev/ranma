@@ -86,6 +86,6 @@
 │ layouts             workspace               │
 │ l load layout           1-0 swap with       │
 │ s save layout       alt+1-0 merge into      │
-│ t themes                 ←→ move left/right │
-│ w workspace layout                          │
+│ t themes                  q close           │
+│ w workspace layout       ←→ move left/right │
 ╰ bksp back ───────────────────── ? all keys ─╯

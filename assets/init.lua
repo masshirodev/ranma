@@ -320,7 +320,10 @@ ranma.bind("y w", "workspace_layout")
 ranma.bind("y t", "choose_theme", { desc = "themes" })
 -- Whole workspaces, also in the y folder: a digit swaps this workspace with
 -- that one and follows it (to a number with nothing there, it moves), left
--- and right move it along the row, alt+digit merges its panes into that one.
+-- and right move it along the row, alt+digit merges its panes into that one,
+-- q closes this workspace (asking first when a pane runs something). To close
+-- one by number without going there: ctrl+x on it in the workspace switcher,
+-- or ":close_workspace 3" in the command palette.
 -- Not at the top: the workspaces group is full at 80x24, and sessions taking
 -- a row pushes ranma off the hint at 120x35.
 for i = 1, 10 do
@@ -330,6 +333,7 @@ for i = 1, 10 do
 end
 ranma.bind("y left", "swap_workspace prev", { group = "workspace" })
 ranma.bind("y right", "swap_workspace next", { group = "workspace" })
+ranma.bind("y q", "close_workspace", { group = "workspace" })
 ranma.bind("alt+return", "fullscreen")
 ranma.bind("shift+m", "swap_master")
 -- Layout "scrolling" only (elsewhere they say so and do nothing): { and }

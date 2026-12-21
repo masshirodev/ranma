@@ -263,12 +263,13 @@ fn kind_of(a: &Action) -> Option<Result<(usize, u8), String>> {
         Action::SwapWorkspace(WorkspaceTarget::Prev) => (64, 0),
         Action::SwapWorkspace(WorkspaceTarget::Next) => (64, 1),
         Action::MergeWorkspace(WorkspaceTarget::Index(n)) => (65, *n),
+        Action::CloseWorkspace(None) => (66, 0),
         other => return Some(Err(other.to_string())),
     };
     Some(Ok((i, member)))
 }
 
-const KINDS: [Kind; 66] = [
+const KINDS: [Kind; 67] = [
     k("layout", "focus", Shape::Dirs),
     k("layout", "resize", Shape::Dirs),
     k("layout", "move", Shape::Dirs),
@@ -335,6 +336,7 @@ const KINDS: [Kind; 66] = [
     k("workspaces", "swap with", Shape::Digits),
     k("workspaces", "move left/right", Shape::Pair),
     k("workspaces", "merge into", Shape::Digits),
+    k("workspaces", "close", Shape::Single),
 ];
 
 /// The strip's own kinds (`layout = "scrolling"`), shown only in a strip,

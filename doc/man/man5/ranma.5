@@ -643,7 +643,7 @@ Every pane in every session, filterable; picking one goes there.
 ranma's log in a float, in the pager or the editor (\fBlogs_open\fR), at its end. See The log\fR. A click on an error in the bar does the same.
 .TP
 \fBworkspace_switcher\fR
-The shown session's workspaces, filterable, the current one marked \fB●\fR, each with how many panes it has (and the scratchpad, when it has any); picking one goes there. A name no workspace has offers \fBnew workspace: NAME\fR, which opens an empty one by that name.
+The shown session's workspaces, filterable, the current one marked \fB●\fR, each with how many panes it has (and the scratchpad, when it has any); picking one goes there. A name no workspace has offers \fBnew workspace: NAME\fR, which opens an empty one by that name. \fBCtrl+X\fR closes the selected workspace without going there (\fBclose_workspace N\fR, asking as it does).
 .TP
 \fBchoose_theme\fR
 Every theme (the built\-in and \fB~/.config/ranma/themes/*.toml\fR), the one in use marked \fB●\fR. Each is shown as the selection reaches it (arrows, the wheel, the pointer, typing); \fBEnter\fR keeps it, writing \fBtheme\fR to \fBsettings.toml\fR, and \fBEsc\fR (or closing the picker any other way) puts the old one back; when the profile in use sets the theme (its setup's \fBranma.set\fR, or its \fBtheme.base\fR), \fBEnter\fR still saves but a toast says the profile's theme stays while it is in use. A theme that would not load says why on its row and is not shown. \fBleader y t\fR.
@@ -671,6 +671,9 @@ Swap the current workspace, whole (its panes, name, layout and marks), with work
 .TP
 \fBmerge_workspace <ws>\fR
 Move every pane of the current workspace into workspace \fB<ws>\fR and follow: tiles placed as a pane sent there is (\fBmove_to_workspace\fR), floats where they were, the focused pane still focused. The workspace left goes unless it is named. \fBleader y alt+1\-0\fR.
+.TP
+\fBclose_workspace [<ws>]\fR
+Close a workspace, the current one without \fB<ws>\fR (\fBnext\fR, \fBprev\fR and \fBlast\fR work; \fBempty\fR does not, since it names nothing to close). Every pane in it closes as \fBclose_pane\fR closes one: \fBbefore_close\fR can keep a pane, and each is remembered for \fBreopen_pane\fR. Then its name and layout go too. \fBThe view never moves\fR: closing another workspace leaves you where you are, and closing this one leaves you on its number, empty. It asks first (\fBy\fR or Enter closes, any other key keeps it) when a pane runs something other than its shell, naming the programs, and when the workspace holds every pane, since closing them all ends ranma. A pane kept by a hook keeps the workspace too. \fBleader y q\fR; \fBCtrl+X\fR in \fBworkspace_switcher\fR closes the selected one.
 .TP
 \fBmove_workspace_to_session [name]\fR / \fB... next\fR / \fB... prev\fR
 Send the current workspace, with every pane in it, to another session and follow it (\fBm\fR). Without a target it asks, like the session switcher; a name no session has creates it, as \fBranma open \-\-session\fR does. The workspace keeps its number unless that session uses it, then takes the lowest free one. A session left without panes ends. The scratchpad belongs to every session and does not move.
