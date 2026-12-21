@@ -49,6 +49,10 @@ pub struct Handover {
 pub struct ClientHandover {
     pub fd: RawFd,
     pub hello: crate::proto::Hello,
+    /// Its mark (see `app::loops`). Defaulted, so a handover from a build
+    /// without them still reads: the client is given one.
+    #[serde(default)]
+    pub mark: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -64,6 +68,10 @@ pub struct State {
     pub synced: Vec<PaneId>,
     pub return_focus: Vec<(PaneId, PaneId)>,
     pub reports: Vec<(PaneId, Report)>,
+    /// The marks each pane's ranma sent (see `app::loops`), which it sends
+    /// again only when they change.
+    #[serde(default)]
+    pub inner_terminals: Vec<(PaneId, Vec<String>)>,
     pub last_focused: Option<PaneId>,
     #[serde(default)]
     pub last_workspace: Option<u8>,
@@ -158,6 +166,11 @@ impl App {
             synced: self.synced.iter().copied().collect(),
             return_focus: self.return_focus.iter().map(|(a, b)| (*a, *b)).collect(),
             reports: self.reports.iter().map(|(a, b)| (*a, b.clone())).collect(),
+            inner_terminals: self
+                .inner_terminals
+                .iter()
+                .map(|(a, b)| (*a, b.clone()))
+                .collect(),
             last_focused: self.last_focused,
             last_workspace: self.last_workspace,
             profile: self.config.profile.clone(),
@@ -227,6 +240,7 @@ impl App {
         app.synced = state.synced.into_iter().collect();
         app.return_focus = state.return_focus.into_iter().collect();
         app.reports = state.reports.into_iter().collect();
+        app.inner_terminals = state.inner_terminals.into_iter().collect();
         app.last_focused = state.last_focused;
         app.last_workspace = state.last_workspace;
         app.relayout();

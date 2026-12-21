@@ -211,7 +211,7 @@ pub struct Report {
 
 const CLICK_WORD: &str = "ranma-click";
 
-/// A fresh click token: random enough that nothing in a pane guesses it.
+/// A fresh token (a click's, a terminal's mark): random enough that nothing in a pane guesses it.
 pub fn new_click_token() -> String {
     use std::hash::{BuildHasher, Hasher};
     let mut out = String::new();
@@ -442,6 +442,25 @@ pub fn toasts_osc(list: &[WireToast]) -> Vec<u8> {
 /// The toasts a `toasts_osc` carries, if it is well formed.
 pub fn toasts_in(json: &str) -> Option<Vec<WireToast>> {
     serde_json::from_str(json).ok()
+}
+
+/// The most terminals' marks a list carries: far past any real nesting, and
+/// a bound on what a pane can make this ranma keep.
+pub const TERMINALS_MAX: usize = 64;
+
+/// The marks of the terminals a ranma is shown on and shows, for the ranma
+/// around it (DESIGN.md, "A server shown inside itself over ssh"). An outer
+/// that does not know the word ignores it, so it takes no protocol number.
+pub fn terminals_osc(marks: &[String]) -> Vec<u8> {
+    let json = serde_json::to_string(marks).unwrap_or_default();
+    format!("\x1b]{OSC};terminals;{json}\x07").into_bytes()
+}
+
+/// Those marks, read back; `None` when it is not a list of them.
+pub fn terminals_in(json: &str) -> Option<Vec<String>> {
+    let mut list: Vec<String> = serde_json::from_str(json).ok()?;
+    list.truncate(TERMINALS_MAX);
+    list.iter().all(|m| m.len() <= 64).then_some(list)
 }
 
 const TOAST_WORD: &str = "ranma-toast";

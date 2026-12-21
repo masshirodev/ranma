@@ -846,6 +846,12 @@ Over SSH, three levels deep, each machine starting ranma: with
   that knows this only on the outer side.
 - A program could set a title starting with the mark and get the leader passed to
   it; `outer_leader` still reaches ranma. `nested = "off"` turns all of it off.
+- A server shown inside itself, through a machine that shows it back over ssh,
+  is noticed. The terminal in the loop is frozen and ranma asks which end goes:
+  `l` closes the pane here, `r` or Esc disconnects the far side and keeps the
+  pane. Typed in from inside the loop, where no question could be read, it
+  disconnects the far side. Every ranma in the loop must know this (`ranma update` on
+  each machine), and `nested = "off"` turns it off with the rest.
 - `title_host` puts the machine's name in the mark, so the terminal's tab says
   where you are: `⧉ ranma@vps · nvim`. `"ssh"` (the default) names it when the
   terminal reached this ranma over SSH (the client tells the server, so a server

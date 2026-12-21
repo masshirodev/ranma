@@ -35,6 +35,7 @@ mod export;
 mod hints;
 mod inner_toasts;
 mod layouts;
+mod loops;
 mod nested;
 mod open_here;
 pub use nested::NestLabel;
@@ -595,6 +596,13 @@ pub struct App {
     last_toasts_sent: Option<Vec<crate::nestbar::WireToast>>,
     /// The toasts each pane's ranma sent, each with this ranma's copy.
     inner_toasts: HashMap<PaneId, Vec<(crate::nestbar::WireToast, u64)>>,
+    /// The marks of the terminals each pane's ranma is shown on and shows
+    /// (see `loops`), and those a standalone ranma last passed on.
+    inner_terminals: HashMap<PaneId, Vec<String>>,
+    terminals_sent: Vec<String>,
+    /// The pane whose loop was answered with "disconnect the far side"; the
+    /// event loop, which has the terminals, does it.
+    loop_cut: Option<PaneId>,
     /// The secret an outer ranma's click carries (`nestbar::click_paste`):
     /// only the ranma this one reports to has it, so a paste cannot fake one.
     click_token: String,
@@ -831,6 +839,9 @@ impl App {
             last_report: None,
             last_toasts_sent: None,
             inner_toasts: HashMap::new(),
+            inner_terminals: HashMap::new(),
+            terminals_sent: Vec::new(),
+            loop_cut: None,
             click_token: crate::nestbar::new_click_token(),
             toolbar_here: false,
             outer_colors: None,
@@ -1715,6 +1726,7 @@ impl App {
         self.return_focus.retain(|_, to| *to != id);
         self.synced.remove(&id);
         self.reports.remove(&id);
+        self.inner_terminals.remove(&id);
         if self.panes.is_empty() {
             self.quit = true;
             return;
@@ -2333,6 +2345,7 @@ impl App {
             crate::osc::Mark::RanmaOpenHere(path) => self.open_here_asked(id, path),
             crate::osc::Mark::RanmaDownloadHere(path) => self.download_here_asked(id, path),
             crate::osc::Mark::RanmaToasts(json) => self.inner_toasts_came(id, &json),
+            crate::osc::Mark::RanmaTerminals(json) => self.terminals_came(id, &json),
             // The reader puts tags into the output itself; none reach here.
             crate::osc::Mark::Tag { .. } => {}
             crate::osc::Mark::Graphics(body) => {

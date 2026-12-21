@@ -38,6 +38,7 @@ commit log has the detail.
 
 ### Fixed
 
+- A server shown inside itself through another machine (a pane runs `ssh work`, and the ranma there has a pane showing this server) no longer draws itself without end. ranma notices, freezes the terminal in the loop and asks which end goes: `l` closes the pane here, `r` or Esc disconnects the far side and keeps the pane. When the terminal typed in is itself inside the loop, it disconnects the far side without asking. Every ranma in the loop must have this version. (c559)
 - `leader U` no longer starts a second update while one is running. Each server only knew its own, so a press in another terminal, or in one the upgrade had just restarted, wiped the running update's record and built again in the same checkout. Now it says `ranma is already updating (server 1 started it)`. (c529)
 - When ranma cannot watch the config directory (inotify out of instances on a busy machine, say), the log says so, naming the directory and the reason, instead of the server running on without ever reloading an edit. The reload action still works. And when the kernel drops file events under load, ranma reloads rather than missing the edit. (c520)
 - Changing any option in the settings panel no longer drops the theme keys of the profile in use until the next reload: a profile with `bar = { position = "bottom" }` over a theme with the bar on top had its bar jump to the top at the first edit, and `:profile` did not bring it back. A theme shown in `choose_theme` keeps them too.

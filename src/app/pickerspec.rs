@@ -218,6 +218,9 @@ impl App {
                     (msg, &[("y", "closes"), ("any other key", "keeps it")])
                 }
                 Kind::ConfirmOpen(_) => (msg, &[("y", "opens"), ("any other key", "cancels")]),
+                Kind::ConfirmLoop(_) => {
+                    (msg, &[("l", "close this pane"), ("r", "cut the far side")])
+                }
                 Kind::ConfirmUpdate => (msg, &[("y", "updates"), ("any other key", "not now")]),
                 Kind::ExportHow => (
                     msg,

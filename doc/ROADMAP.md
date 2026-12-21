@@ -448,6 +448,8 @@ From using milestones 17 and 18 at work, over ssh into the workstation
   (c525)
 - [x] On a side bar: the workspaces of a ranma inside this one, and pills and
   arrows (c525)
+- [x] A server shown inside itself through another machine is noticed and the
+  loop cut (c559)
 
 Fixed on the way, in the CHANGELOG: a nested ranma vanishing from the outer
 bar (c448, c453), pill text in its role's colour (c449), `ranma.bar` naming

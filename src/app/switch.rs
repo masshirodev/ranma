@@ -818,6 +818,9 @@ impl App {
                 if matches!(kind, Some(Kind::Lua | Kind::LuaInput)) {
                     self.lua_ui_done(None);
                 }
+                if let Some(Kind::ConfirmLoop(pane)) = kind {
+                    self.loop_answered(pane, false);
+                }
             }
             Outcome::Rename(i) => self.open_rename_prompt(i),
             Outcome::Kill(name) => self.confirm_kill(name),
@@ -849,6 +852,7 @@ impl App {
                     Some(Kind::ConfirmKill(name)) => self.kill_server(name),
                     Some(Kind::ConfirmCloseWorkspace(n, ids)) => self.close_workspace_now(n, ids),
                     Some(Kind::ConfirmOpen(path)) => self.open_confirmed(path),
+                    Some(Kind::ConfirmLoop(pane)) => self.loop_answered(pane, text == "local"),
                     Some(Kind::LuaInput) => self.lua_ui_done(Some(LuaChoice::Text(text))),
                     _ => {}
                 }

@@ -392,6 +392,7 @@ impl App {
         self.exit_codes.remove(&id);
         self.dead.remove(&id);
         self.reports.remove(&id);
+        self.inner_terminals.remove(&id);
         self.rules_applied.retain(|(p, _)| *p != id);
         if let Some(cmd) = command {
             self.apply_command_rules(id, cmd, false);

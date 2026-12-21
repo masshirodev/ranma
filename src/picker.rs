@@ -118,6 +118,11 @@ pub enum Kind {
     /// kind opened unasked: only `y` opens, and keys in its first
     /// [`CONFIRM_OPEN_ARMS_AFTER`] are dropped, since it comes up on its own.
     ConfirmOpen(std::path::PathBuf),
+    /// "This pane shows this server inside itself": `l` closes the pane, `r`
+    /// or Esc disconnects the terminal at the far side; it comes up on its
+    /// own too, so it drops its first keys as [`Kind::ConfirmOpen`] does, and
+    /// any other key leaves it standing.
+    ConfirmLoop(PaneId),
     /// A pane's right-click menu: entries that run an action on it.
     Menu,
     /// The buttons of a toolbar that did not fit on it (its `⋯`).
@@ -298,6 +303,7 @@ impl Picker {
                 | Kind::ConfirmKill(_)
                 | Kind::ConfirmCloseWorkspace(..)
                 | Kind::ConfirmOpen(_)
+                | Kind::ConfirmLoop(_)
                 | Kind::ExportHow
                 | Kind::ConfirmExportMerge
                 | Kind::ConfirmExportClear
@@ -531,6 +537,17 @@ impl Picker {
             return match key.code {
                 KeyCode::Char('y' | 'Y') if !ctrl => Outcome::Submit("y".into()),
                 _ => Outcome::Cancel,
+            };
+        }
+        if let Kind::ConfirmLoop(_) = self.kind {
+            if self.opened.elapsed() < CONFIRM_OPEN_ARMS_AFTER {
+                return Outcome::Open;
+            }
+            return match key.code {
+                KeyCode::Char('l' | 'L') if !ctrl => Outcome::Submit("local".into()),
+                KeyCode::Char('r' | 'R') if !ctrl => Outcome::Submit("remote".into()),
+                KeyCode::Esc => Outcome::Cancel,
+                _ => Outcome::Open,
             };
         }
         // A yes/no question: one key answers it, and only yes is yes.
@@ -905,6 +922,27 @@ mod tests {
             p.key(&KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL)),
             Outcome::Cancel
         );
+    }
+
+    #[test]
+    fn a_loop_is_answered_by_its_own_keys_once_they_can_be_meant_for_it() {
+        let mut p = Picker::question(Kind::ConfirmLoop(7), "loop", "?");
+        assert!(p.is_prompt());
+        for k in [KeyCode::Char('l'), KeyCode::Char('r'), KeyCode::Esc] {
+            assert_eq!(key(&mut p, k), Outcome::Open, "too soon");
+        }
+        p.opened -= CONFIRM_OPEN_ARMS_AFTER;
+        assert_eq!(key(&mut p, KeyCode::Enter), Outcome::Open);
+        assert_eq!(key(&mut p, KeyCode::Char('y')), Outcome::Open);
+        assert_eq!(
+            key(&mut p, KeyCode::Char('l')),
+            Outcome::Submit("local".into())
+        );
+        assert_eq!(
+            key(&mut p, KeyCode::Char('r')),
+            Outcome::Submit("remote".into())
+        );
+        assert_eq!(key(&mut p, KeyCode::Esc), Outcome::Cancel);
     }
 
     fn palette(mode: PaletteMode) -> Picker {

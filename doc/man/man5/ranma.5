@@ -1319,6 +1319,13 @@ that knows this only on the outer side.
 A program could set a title starting with the mark and get the leader passed to
 it; \fBouter_leader\fR still reaches ranma. \fBnested = "off"\fR turns all of it off.
 .IP \(bu 2
+A server shown inside itself, through a machine that shows it back over ssh,
+is noticed. The terminal in the loop is frozen and ranma asks which end goes:
+\fBl\fR closes the pane here, \fBr\fR or Esc disconnects the far side and keeps the
+pane. Typed in from inside the loop, where no question could be read, it
+disconnects the far side. Every ranma in the loop must know this (\fBranma update\fR on
+each machine), and \fBnested = "off"\fR turns it off with the rest.
+.IP \(bu 2
 \fBtitle_host\fR puts the machine's name in the mark, so the terminal's tab says
 where you are: \fB⧉ ranma@vps · nvim\fR. \fB"ssh"\fR (the default) names it when the
 terminal reached this ranma over SSH (the client tells the server, so a server

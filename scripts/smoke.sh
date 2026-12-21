@@ -710,6 +710,53 @@ poll 20 hides bar ' ⧉' || fail "the inner ranma did not quit"
 # going attaches to it and leaves with it: on macOS runners every time.
 poll 40 no_server 2 || fail "the inner ranma's server 2 did not exit"
 
+# A server shown inside itself through another one, as `ssh there` and back
+# makes: with none of ranma's variables, which ssh does not carry, so only the
+# marks of the terminals tell (DESIGN.md, "A server shown inside itself over
+# ssh"). Whichever end closes it, the loop stops, and both servers go on.
+FAR="env -u RANMA -u RANMA_PANE -u RANMA_SOCKET $BIN attach"
+lscreen() { T capture-pane -p -t l; }
+loops() { grep -c 'stopped a loop' "$STATE/ranma/ranma.log" || true; }
+loops_are() { [ "$(loops)" = "$1" ]; }
+T new-session -d -s l -x 130 -y 30 "bash --norc"
+T send-keys -t l "$ENV $BIN attach la" Enter
+poll 40 shows lscreen '╭' || fail "server la did not start ($(lscreen))"
+T send-keys -t l "$FAR lb" Enter
+poll 40 shows lscreen ' \[1:' || fail "server lb did not start inside la ($(lscreen))"
+sleep 0.5
+# The way back opened last: lb hears its own terminal's mark and lets it go.
+T send-keys -t l "$FAR la" Enter
+poll 40 loops_are 1 || fail "a server shown inside itself was not noticed ($(lscreen))"
+poll 20 shows lscreen 'inside server lb itself' || fail "the terminal sent away does not say why ($(lscreen))"
+# The way back open already, then the way there: la's terminal in lb is frozen
+# and la, where the typing is, asks which end goes. A key that was on its way
+# answers nothing; `r` disconnects the one in lb and keeps the pane.
+T send-keys -t l "$FAR lb" Enter
+poll 40 shows lscreen 'l close this pane' || fail "a loop closed from the other end was not asked about ($(lscreen))"
+sleep 1; T send-keys -t l x; sleep 0.3
+shows lscreen 'l close this pane' || fail "a stray key answered the loop question"
+T send-keys -t l r
+poll 40 loops_are 2 || fail "r did not disconnect the far side ($(lscreen))"
+poll 20 shows lscreen 'inside server la itself' || fail "the terminal in lb does not say why ($(lscreen))"
+sleep 1
+loops_are 2 || fail "one loop was cut more than once ($(loops))"
+T send-keys -t l "echo still-\$((40+2))" Enter
+poll 20 shows lscreen 'still-42' || fail "the servers do not take keys after the loop ($(lscreen))"
+# The same loop again, answered with `l`: la's pane goes, lb stays.
+T send-keys -t l "$FAR la" Enter
+poll 40 loops_are 3 || fail "the way back was not noticed again ($(lscreen))"
+$ENV RANMA_SOCKET="$RT/ranma/la.sock" "$BIN" open -d --workspace 5 -- 'exec cat' >/dev/null
+T send-keys -t l "$FAR lb" Enter
+poll 40 shows lscreen 'l close this pane' || fail "the loop was not asked about again ($(lscreen))"
+sleep 1; T send-keys -t l l
+la_panes() { $ENV RANMA_SOCKET="$RT/ranma/la.sock" "$BIN" panes --json; }
+poll 40 hides la_panes '"id":1[,}]' || fail "l did not close the pane ($(la_panes))"
+[ -S "$RT/ranma/lb.sock" ] || fail "closing the pane here took server lb with it"
+$ENV $BIN kill lb >/dev/null; $ENV $BIN kill la >/dev/null
+poll 40 no_server lb || fail "server lb did not quit"
+poll 40 no_server la || fail "server la did not quit"
+T kill-session -t l
+
 # The daemon: a second terminal gets its own server (the first one is shown),
 # detaching and closing the terminal both leave it running, and the next
 # `ranma` finds it again with its shell as it was.

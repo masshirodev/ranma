@@ -28,6 +28,7 @@ use ratatui::{Terminal, TerminalOptions, Viewport};
 
 use super::{App, FRAME, cursor_style, spawn_input_thread, watch_config};
 use crate::config::Config;
+use crate::layout::PaneId;
 use crate::pane::AppEvent;
 use crate::proto::{self, ToClient};
 use crate::render::{self, CursorState};
@@ -111,6 +112,14 @@ struct Client {
     /// The press that made it drive is being swallowed, with the drag and
     /// release that follow it (see [`Clients::arrive`]).
     swallowing: bool,
+    /// What tells it from every other terminal, on any machine (see `loops`).
+    mark: String,
+    /// The marks last written to it, so only a change is.
+    marks_sent: Vec<String>,
+    /// It is shown in one of this server's own panes, and a question asks
+    /// which end goes: nothing is drawn on it meanwhile, which is what stops
+    /// the loop (see `marks`).
+    held: bool,
 }
 
 impl Client {
@@ -122,6 +131,9 @@ impl Client {
             build: hello.build.clone(),
             hello,
             swallowing: false,
+            mark: crate::nestbar::new_click_token(),
+            marks_sent: Vec::new(),
+            held: false,
         }
     }
 
@@ -404,7 +416,7 @@ pub fn run_server_resume(
         .client
         .iter()
         .chain(&h.others)
-        .map(|c| (c.fd, c.hello.clone()))
+        .map(|c| (c.fd, c.hello.clone(), c.mark.clone()))
         .collect();
     let (cols, rows) = (h.cols, h.rows);
     // SAFETY: the descriptors in the handover are the ones the old server
@@ -428,13 +440,18 @@ pub fn run_server_resume(
     };
     // The one that drove first: the event loop sets the screen up for it.
     let mut clients = Vec::new();
-    for (fd, hello) in clients_h {
+    for (fd, hello, mark) in clients_h {
         use std::os::fd::FromRawFd;
         let _ = crate::pty::set_cloexec(fd, true);
         // SAFETY: as above.
         let stream = unsafe { UnixStream::from_raw_fd(fd) };
         if let Some((id, writer)) = crate::ipc::resume_client(stream, &tx) {
-            clients.push(Client::new(id, writer, hello));
+            let mut c = Client::new(id, writer, hello);
+            // The ranmas around it know it by this one.
+            if let Some(m) = mark {
+                c.mark = m;
+            }
+            clients.push(c);
         }
     }
     // The screen's size is the frame the handover was taken at. The hello of the
@@ -541,6 +558,7 @@ fn upgrade(
         client: clients.first().map(|c| super::upgrade::ClientHandover {
             fd: c.writer.as_raw_fd(),
             hello: c.hello.clone(),
+            mark: Some(c.mark.clone()),
         }),
         others: clients
             .iter()
@@ -548,6 +566,7 @@ fn upgrade(
             .map(|c| super::upgrade::ClientHandover {
                 fd: c.writer.as_raw_fd(),
                 hello: c.hello.clone(),
+                mark: Some(c.mark.clone()),
             })
             .collect(),
         cols,
@@ -808,6 +827,18 @@ fn event_loop(
         app.follow_inner_bar();
         app.report_outward();
         app.toasts_outward();
+        match server {
+            // Drawn whole again, with the modes set meanwhile, for the one
+            // that was held.
+            Some(name) => {
+                if marks(app, &mut clients, name) {
+                    repaint(app, term, buffer, &clients)?;
+                    mouse = !app.wants_mouse();
+                    last_cursor = None;
+                }
+            }
+            None => app.terminals_outward(),
+        }
         if !app.host_out.is_empty() {
             let out = term.backend_mut();
             for bytes in app.host_out.drain(..) {
@@ -825,7 +856,11 @@ fn event_loop(
             app.graphics_out.clear();
             if server.is_some() {
                 let out = ToClient::Output(bytes);
-                for c in clients.list.iter_mut().filter(|c| c.hello.graphics) {
+                for c in clients
+                    .list
+                    .iter_mut()
+                    .filter(|c| c.hello.graphics && !c.held)
+                {
                     c.send(&out);
                 }
             } else if app.host_graphics {
@@ -874,7 +909,7 @@ fn event_loop(
             if !bytes.is_empty() {
                 let out = ToClient::Output(bytes);
                 clients.list.retain_mut(|c| {
-                    let ok = c.send(&out);
+                    let ok = c.held || c.send(&out);
                     if !ok {
                         c.hang_up();
                     }
@@ -893,6 +928,58 @@ fn event_loop(
     app.forget_snapshot_if_asked();
     close_all(app);
     Ok(())
+}
+
+/// Stop every loop, then tell the terminals inside a ranma which terminals
+/// are shown here (see `loops`). A terminal this server shows in one of its
+/// own panes is **held**, drawn on no more, while the one being typed in is
+/// asked which end goes. When that one is itself in the loop there is no
+/// screen to ask on, and it is sent away.
+///
+/// In that order: a server that has just cut a loop passes on nothing of it,
+/// or the one at its other side would cut its end as well.
+///
+/// Returns whether a held terminal is let go on: it missed what was drawn.
+fn marks(app: &mut App, clients: &mut Clients, server: &str) -> bool {
+    let looping: Vec<(u64, PaneId)> = clients
+        .list
+        .iter()
+        .filter_map(|c| Some((c.id, app.pane_showing(&c.mark)?)))
+        .collect();
+    let in_loop = |id: u64| looping.iter().any(|(l, _)| *l == id);
+    let can_ask = clients.list.first().is_some_and(|c| !in_loop(c.id));
+    let mut released = false;
+    for c in &mut clients.list {
+        let hold = in_loop(c.id);
+        released |= c.held && !hold;
+        c.held = hold;
+    }
+    let mut left = None;
+    for (id, pane) in looping {
+        if can_ask && !app.loop_cut(pane) {
+            left = left.or(Some(pane));
+            continue;
+        }
+        let why = app.loop_stopped(server, pane);
+        if let Some(mut c) = clients.remove(id) {
+            c.send(&ToClient::Detached(why));
+        }
+    }
+    // An answer is for the loop it was asked about, never a later one.
+    app.loop_cut = None;
+    match left {
+        Some(pane) => app.ask_loop(pane),
+        None => app.drop_loop_question(),
+    }
+    let telling = |c: &&mut Client| c.hello.outer.is_some() && !c.held;
+    for c in clients.list.iter_mut().filter(telling) {
+        let list = app.terminals_for(Some(&c.mark));
+        if c.marks_sent != list {
+            c.send(&ToClient::Output(crate::nestbar::terminals_osc(&list)));
+            c.marks_sent = list;
+        }
+    }
+    released
 }
 
 /// What the input of client `id` asked for (`detach`, `attach NAME`), done to
@@ -1221,6 +1308,128 @@ mod tests {
         // A press is someone there.
         assert!(!cs.arrive(1, &mouse(MouseEventKind::Down(MouseButton::Left))));
         assert_eq!(cs.new_driver().map(|h| h.cols), Some(150));
+    }
+
+    /// The next message a client was sent, if one waits.
+    fn sent(end: &mut UnixStream) -> Option<ToClient> {
+        end.set_read_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+        proto::read_to_client(end).ok().flatten()
+    }
+
+    /// A server with a ranma in its one pane, and a desk, a terminal that
+    /// ranma can show, and a phone attached, in that order.
+    struct Looped {
+        app: App,
+        events: Receiver<AppEvent>,
+        pane: PaneId,
+        cs: Clients,
+        desk: UnixStream,
+        far: UnixStream,
+        phone: UnixStream,
+    }
+
+    fn looped() -> Looped {
+        use super::super::testing;
+        let (mut app, events) = testing::app(None);
+        let pane = testing::open(
+            &mut app,
+            &format!(
+                "printf '\\033]2;{}@work · zsh\\007'; exec cat",
+                crate::pane::NESTED_MARKER
+            ),
+        );
+        testing::pump(&mut app, &events, |a| a.panes[&pane].hosts_ranma());
+        let mut cs = Clients::default();
+        let mut attach = |id: u64, outer: Option<u32>| {
+            let (writer, end) = UnixStream::pair().unwrap();
+            let mut c = Client::new(id, writer, client("b").hello);
+            c.hello.outer = outer;
+            c.mark = format!("mark{id}");
+            cs.list.push(c);
+            end
+        };
+        let (desk, far, phone) = (attach(1, None), attach(2, Some(5)), attach(3, Some(5)));
+        Looped {
+            app,
+            events,
+            pane,
+            cs,
+            desk,
+            far,
+            phone,
+        }
+    }
+
+    fn says(m: &[&str]) -> Option<ToClient> {
+        let m: Vec<String> = m.iter().map(|m| m.to_string()).collect();
+        Some(ToClient::Output(crate::nestbar::terminals_osc(&m)))
+    }
+
+    fn ids(cs: &Clients) -> Vec<u64> {
+        cs.list.iter().map(|c| c.id).collect()
+    }
+
+    fn asked(a: &App) -> bool {
+        matches!(
+            a.picker.as_ref().map(|p| &p.kind),
+            Some(crate::picker::Kind::ConfirmLoop(_))
+        )
+    }
+
+    #[test]
+    fn a_loop_is_held_while_asked_and_r_disconnects_the_far_side() {
+        let mut l = looped();
+        // Each inside a ranma is told its own mark, once; the desk nothing.
+        assert!(!marks(&mut l.app, &mut l.cs, "1"));
+        assert!(!marks(&mut l.app, &mut l.cs, "1"));
+        assert_eq!(sent(&mut l.desk), None);
+        assert_eq!(sent(&mut l.far), says(&["mark2"]));
+        assert_eq!(sent(&mut l.far), None, "said once");
+        assert_eq!(sent(&mut l.phone), says(&["mark3"]));
+
+        // The pane's ranma shows the second: held, and the desk is asked.
+        l.app.terminals_came(l.pane, r#"["there","mark2"]"#);
+        marks(&mut l.app, &mut l.cs, "1");
+        assert!(asked(&l.app));
+        assert_eq!(ids(&l.cs), [1, 2, 3], "nothing decided yet");
+        assert!(l.cs.list[1].held && !l.cs.list[0].held && !l.cs.list[2].held);
+        assert_eq!(sent(&mut l.far), None);
+        assert_eq!(sent(&mut l.phone), says(&["mark3", "mark2", "there"]));
+
+        l.app.picker = None;
+        l.app.loop_answered(l.pane, false);
+        assert!(!marks(&mut l.app, &mut l.cs, "1"));
+        assert!(matches!(sent(&mut l.far), Some(ToClient::Detached(w)) if w.contains("loop")));
+        assert_eq!(ids(&l.cs), [1, 3], "only that one");
+        assert!(l.app.panes.contains_key(&l.pane), "the pane stays");
+        assert!(!asked(&l.app));
+        assert!(!l.app.loop_cut(l.pane), "the answer was for that loop only");
+    }
+
+    #[test]
+    fn closing_the_pane_here_lets_the_held_terminal_go_on() {
+        let mut l = looped();
+        super::super::testing::open(&mut l.app, "exec cat");
+        l.app.terminals_came(l.pane, r#"["mark2"]"#);
+        marks(&mut l.app, &mut l.cs, "1");
+        l.app.picker = None;
+        l.app.loop_answered(l.pane, true);
+        assert!(!l.app.panes.contains_key(&l.pane));
+        assert!(marks(&mut l.app, &mut l.cs, "1"), "to be drawn whole");
+        assert_eq!(ids(&l.cs), [1, 2, 3], "nobody was sent away");
+        assert!(l.cs.list.iter().all(|c| !c.held));
+        drop(l.events);
+    }
+
+    #[test]
+    fn typed_in_from_inside_the_loop_there_is_nobody_to_ask() {
+        let mut l = looped();
+        l.cs.touch(1);
+        l.app.terminals_came(l.pane, r#"["mark2"]"#);
+        marks(&mut l.app, &mut l.cs, "1");
+        assert!(!asked(&l.app));
+        assert_eq!(ids(&l.cs), [1, 3]);
     }
 
     #[test]

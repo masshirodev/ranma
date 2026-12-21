@@ -84,6 +84,54 @@ ratatui terminal of the known size (and clears with the escape sequence) instead
 and a client attaching a server to itself (from inside one of its own panes) is
 refused, as tmux refuses it.
 
+### A server shown inside itself over ssh
+
+**Decided 2026-12-21 (c559).** That last guard compares `RANMA_SOCKET`, which
+ssh does not carry. A server whose pane runs `ssh work`, while the ranma on
+`work` has a pane showing that same server over ssh, drew itself inside itself
+without end: the screen could not be used, and the keys pressed at it were
+acted on once the ssh ended. No one machine sees such a loop in what it
+started, so the ranmas tell each other:
+
+- **Every terminal attached to a server has a random mark** (`Client::mark`),
+  kept across an upgrade.
+- A server writes to each terminal that is inside a ranma the marks it is
+  shown on and shows: that terminal's own, and every one its panes carry
+  (`51377;terminals;<json list>`, whole, again only when it changes). So a mark
+  travels outward through every ranma that shows it. A standalone ranma has no
+  mark of its own and passes on its panes'. Each mark is listed once, so the
+  lists settle in a loop too, where nested reports would grow.
+- **A server that reads the mark of one of its own terminals out of one of its
+  own panes is shown inside itself.** It **holds** that terminal: nothing more
+  is drawn on it, which stops the loop at once and leaves a screen that can be
+  read. Then it asks, on the terminal being typed in, which end goes: `l`
+  closes the pane here (as `close_pane` does, so `reopen_pane` has it), `r` or
+  Esc detaches the terminal at the far side, whose shell says why, and keeps
+  the pane with its `ssh`. Closing the pane lets the held terminal go on, drawn
+  whole. The question comes up on its own while someone types, so it drops the
+  keys of its first 0.6 seconds, as `open_here`'s does, and other keys leave
+  it standing. It waits for another picker to close.
+- **With nobody to ask, it detaches the far side.** That is when the terminal
+  being typed in is the one in the loop: a question drawn there could not be
+  seen. It is the answer that closes no pane. A toast and the log say so.
+
+It settles its own loop first and passes marks on after, so the server at the
+other side does not cut its end as well. The one that acts is the one that
+hears its mark first: with the way back open already, that is the server where
+`ssh` was just typed, which is where the person is.
+
+`r` ends the far terminal, not the far pane: that pane is another ranma's,
+which goes back to the shell the terminal was started from. Closing it would
+take a request from an inner ranma that closes an outer's panes.
+
+The list goes to every terminal inside a ranma, not only the one driving, and
+is not part of the report, which only the driving terminal's ranma is sent and
+which holds only each workspace's focused pane. An outer that does not know
+the word ignores it, so the nested protocol keeps its number. What it does not
+catch: a loop through a ranma too old to pass marks on, or through one that
+does not answer the question a ranma asks at attach (`nested = "off"`, or a
+hidden bar with no ranma around it).
+
 ### Several terminals on one server
 
 **Decided 2026-09-29.** A server had one client: `ranma attach` from a second
