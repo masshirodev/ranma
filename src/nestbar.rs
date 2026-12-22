@@ -444,6 +444,24 @@ pub fn toasts_in(json: &str) -> Option<Vec<WireToast>> {
     serde_json::from_str(json).ok()
 }
 
+/// A mark as the log writes it: enough to find the same terminal in the log
+/// of the machine at the other end. Only what a mark is made of, since one
+/// read out of a pane can be anything.
+pub fn short_mark(mark: &str) -> String {
+    mark.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(8)
+        .collect()
+}
+
+pub fn short_marks(marks: &[String]) -> String {
+    if marks.is_empty() {
+        return "none".into();
+    }
+    let short: Vec<String> = marks.iter().map(|m| short_mark(m)).collect();
+    short.join(" ")
+}
+
 /// The most terminals' marks a list carries: far past any real nesting, and
 /// a bound on what a pane can make this ranma keep.
 pub const TERMINALS_MAX: usize = 64;

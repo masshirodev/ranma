@@ -740,6 +740,7 @@ poll 40 loops_are 2 || fail "r did not disconnect the far side ($(lscreen))"
 poll 20 shows lscreen 'inside server la itself' || fail "the terminal in lb does not say why ($(lscreen))"
 sleep 1
 loops_are 2 || fail "one loop was cut more than once ($(loops))"
+grep -q 'a terminal left: sent away, it was in a loop' "$STATE/ranma/ranma.log" || fail "the log does not say why the terminal left"
 T send-keys -t l "echo still-\$((40+2))" Enter
 poll 20 shows lscreen 'still-42' || fail "the servers do not take keys after the loop ($(lscreen))"
 # The same loop again, answered with `l`: la's pane goes, lb stays.

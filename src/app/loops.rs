@@ -17,6 +17,12 @@ impl App {
     /// shows: the whole list each time.
     pub(super) fn terminals_came(&mut self, pane: PaneId, json: &str) {
         if let Some(list) = nestbar::terminals_in(json) {
+            if self.inner_terminals.get(&pane) != Some(&list) {
+                crate::journal::info(format!(
+                    "pane {pane} says which terminals its ranma is shown on and shows: {}",
+                    nestbar::short_marks(&list)
+                ));
+            }
             self.inner_terminals.insert(pane, list);
         }
     }
@@ -36,6 +42,20 @@ impl App {
             .keys()
             .copied()
             .filter(|p| self.terminals_of(*p).iter().any(|m| m == mark))
+            .min()
+    }
+
+    /// The pane that carried this mark but is not taken for a ranma's now, so
+    /// `pane_showing` passes it over: said in the log, since a loop missed
+    /// that way looks like no loop at all.
+    pub(super) fn pane_passed_over(&self, mark: &str) -> Option<PaneId> {
+        self.inner_terminals
+            .iter()
+            .filter(|(p, list)| {
+                list.iter().any(|m| m == mark)
+                    && self.panes.get(p).is_some_and(|p| !p.hosts_ranma())
+            })
+            .map(|(p, _)| *p)
             .min()
     }
 
@@ -191,10 +211,12 @@ mod tests {
         a.terminals_came(pane, &json(&["theirs"]));
         assert_eq!(a.pane_showing("mine"), None);
         a.terminals_came(pane, &json(&["mine"]));
+        assert_eq!(a.pane_passed_over("mine"), None);
         // The ranma ends and its shell shows again: nothing is left behind.
         a.panes[&pane].write(b"\n".to_vec());
         testing::pump(&mut a, &events, |a| !a.panes[&pane].hosts_ranma());
         assert_eq!(a.pane_showing("mine"), None);
+        assert_eq!(a.pane_passed_over("mine"), Some(pane));
         assert_eq!(a.terminals_for(Some("own")), ["own"]);
     }
 

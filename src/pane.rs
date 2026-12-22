@@ -65,8 +65,8 @@ pub enum AppEvent {
     },
     /// Input from the client with this id.
     ClientInput(u64, crossterm::event::Event),
-    /// The client with this id disconnected.
-    ClientGone(u64),
+    /// The client with this id disconnected, with the error if there was one.
+    ClientGone(u64, Option<String>),
     /// Someone asks how this server is (`ranma ls`, a client choosing a server).
     Status(Sender<crate::proto::Status>),
     /// Every server's status, gathered off the UI thread for the server switcher.

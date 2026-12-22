@@ -1725,7 +1725,13 @@ line only: a Lua error with its traceback (a bind, a hook, a module's
 time, a plugin that did not load, a reload that failed and kept the old
 config. And what the servers did: started, upgraded in place, reloaded
 (with the profile), a terminal attached (its size, whether over ssh or
-inside another ranma) or left.
+inside another ranma) or left, and why: detached, switched to another
+server, taken over, closed, or dropped because it took no output.
+
+Each terminal is named by the start of its mark, which is the same in the log
+of every machine it passes through. With it the log says what the detection
+of a server shown inside itself went by: the marks a pane's ranma sent, those
+passed on, and a mark passed over because the pane's title names no ranma.
 
 **Seeing it.** A click on an error in the bar (a module showing `name:
 error`, or a message that starts `lua:` or `config error`) opens the log in

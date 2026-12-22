@@ -120,6 +120,12 @@ struct Client {
     /// which end goes: nothing is drawn on it meanwhile, which is what stops
     /// the loop (see `marks`).
     held: bool,
+    /// The pane its mark came out of while that pane's title named no ranma,
+    /// which the loop detection passes over: logged when it changes.
+    passed_over: Option<PaneId>,
+    /// Why a write to it failed. Its stream may be cut mid-frame, so nothing
+    /// more is written and the event loop drops it.
+    failed: Option<String>,
 }
 
 impl Client {
@@ -134,17 +140,44 @@ impl Client {
             mark: crate::nestbar::new_click_token(),
             marks_sent: Vec::new(),
             held: false,
+            passed_over: None,
+            failed: None,
         }
     }
 
-    fn send(&mut self, m: &ToClient) -> bool {
-        proto::send_to_client(&mut self.writer, m).is_ok()
+    fn send(&mut self, m: &ToClient) {
+        if self.failed.is_none()
+            && let Err(e) = proto::send_to_client(&mut self.writer, m)
+        {
+            self.failed = Some(write_failure(&e));
+        }
+    }
+
+    /// Log that it left and why, once: what takes it off the list says so.
+    fn left(&self, why: &str, still: usize) {
+        crate::journal::info(format!(
+            "a terminal left: {why} ({still} still attached, mark {})",
+            crate::nestbar::short_mark(&self.mark)
+        ));
     }
 
     /// Close its connection outright, since its reader thread holds a clone of
     /// it: after a write that timed out, the stream is mid-frame and useless.
     fn hang_up(&self) {
         let _ = self.writer.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+/// Why a client was dropped, from the error its write gave.
+fn write_failure(e: &std::io::Error) -> String {
+    use std::io::ErrorKind::{TimedOut, WouldBlock};
+    if matches!(e.kind(), WouldBlock | TimedOut) {
+        format!(
+            "dropped, it took no output for {} s",
+            CLIENT_WRITE_TIMEOUT.as_secs()
+        )
+    } else {
+        format!("dropped, writing to it failed: {e}")
     }
 }
 
@@ -170,6 +203,15 @@ impl Clients {
     fn remove(&mut self, id: u64) -> Option<Client> {
         let at = self.position(id)?;
         Some(self.list.remove(at))
+    }
+
+    /// Hang up every client a write failed on, whichever write it was.
+    fn drop_failed(&mut self) {
+        while let Some(at) = self.list.iter().position(|c| c.failed.is_some()) {
+            let c = self.list.remove(at);
+            c.hang_up();
+            c.left(c.failed.as_deref().unwrap_or_default(), self.list.len());
+        }
     }
 
     /// Input from the client at `at`: it is the most recently active now.
@@ -715,6 +757,7 @@ fn event_loop(
                     if hello.steal {
                         for mut old in clients.list.drain(..) {
                             old.send(&ToClient::Detached("taken over by another terminal".into()));
+                            old.left("taken over by another terminal", 0);
                         }
                     }
                     let joining = !clients.list.is_empty();
@@ -740,7 +783,9 @@ fn event_loop(
                     } else if let Some(hello) = clients.new_driver() {
                         drive(app, term, buffer, &hello)?;
                     }
-                    attached(app, &hello)?;
+                    if let Some(c) = clients.get(id) {
+                        attached(app, &hello, &c.mark)?;
+                    }
                     // Modes and cursor are re-sent to the new terminal below.
                     mouse = !app.wants_mouse();
                     last_cursor = None;
@@ -778,12 +823,15 @@ fn event_loop(
                     }
                     requests(app, &mut clients, Some(id), server);
                 }
-                AppEvent::ClientGone(id) => {
-                    clients.remove(id);
-                    crate::journal::info(format!(
-                        "a terminal left ({} still attached)",
-                        clients.list.len()
-                    ));
+                AppEvent::ClientGone(id, error) => {
+                    // Not on the list: it was sent away, and that was logged.
+                    if let Some(c) = clients.remove(id) {
+                        let why = match error {
+                            Some(e) => format!("its connection failed: {e}"),
+                            None => "it closed its connection".into(),
+                        };
+                        c.left(&why, clients.list.len());
+                    }
                 }
                 AppEvent::Status(reply) => {
                     let _ = reply.send(proto::Status {
@@ -908,14 +956,11 @@ fn event_loop(
             let bytes = std::mem::take(&mut *buf.lock().expect("buffer lock"));
             if !bytes.is_empty() {
                 let out = ToClient::Output(bytes);
-                clients.list.retain_mut(|c| {
-                    let ok = c.held || c.send(&out);
-                    if !ok {
-                        c.hang_up();
-                    }
-                    ok
-                });
+                for c in clients.list.iter_mut().filter(|c| !c.held) {
+                    c.send(&out);
+                }
             }
+            clients.drop_failed();
         }
     }
     for mut c in clients.list.drain(..) {
@@ -952,7 +997,28 @@ fn marks(app: &mut App, clients: &mut Clients, server: &str) -> bool {
     for c in &mut clients.list {
         let hold = in_loop(c.id);
         released |= c.held && !hold;
+        if hold != c.held {
+            crate::journal::info(format!(
+                "a loop: terminal {} is {}",
+                crate::nestbar::short_mark(&c.mark),
+                if hold {
+                    "shown inside this server, and held"
+                } else {
+                    "out of it, and drawn on again"
+                }
+            ));
+        }
         c.held = hold;
+        let passed_over = app.pane_passed_over(&c.mark);
+        if passed_over != c.passed_over
+            && let Some(pane) = passed_over
+        {
+            crate::journal::warn(format!(
+                "a loop not acted on: pane {pane} carries terminal {}, but its title names no ranma",
+                crate::nestbar::short_mark(&c.mark)
+            ));
+        }
+        c.passed_over = passed_over;
     }
     let mut left = None;
     for (id, pane) in looping {
@@ -963,6 +1029,7 @@ fn marks(app: &mut App, clients: &mut Clients, server: &str) -> bool {
         let why = app.loop_stopped(server, pane);
         if let Some(mut c) = clients.remove(id) {
             c.send(&ToClient::Detached(why));
+            c.left("sent away, it was in a loop", clients.list.len());
         }
     }
     // An answer is for the loop it was asked about, never a later one.
@@ -976,6 +1043,11 @@ fn marks(app: &mut App, clients: &mut Clients, server: &str) -> bool {
         let list = app.terminals_for(Some(&c.mark));
         if c.marks_sent != list {
             c.send(&ToClient::Output(crate::nestbar::terminals_osc(&list)));
+            crate::journal::info(format!(
+                "told terminal {} which terminals are shown here: {}",
+                crate::nestbar::short_mark(&c.mark),
+                crate::nestbar::short_marks(&list)
+            ));
             c.marks_sent = list;
         }
     }
@@ -989,6 +1061,7 @@ fn requests(app: &mut App, clients: &mut Clients, id: Option<u64>, server: Optio
         match id.and_then(|id| clients.remove(id)) {
             Some(mut c) => {
                 c.send(&ToClient::Detached("detached".into()));
+                c.left("detached", clients.list.len());
             }
             None => {
                 app.status = Some("nothing to detach from (ranma --standalone)".into());
@@ -1002,7 +1075,9 @@ fn requests(app: &mut App, clients: &mut Clients, id: Option<u64>, server: Optio
             Some(why) => app.status = Some(why),
             None => {
                 if let Some(mut c) = id.and_then(|id| clients.remove(id)) {
+                    let why = format!("switched to server {to}");
                     c.send(&ToClient::Switch(to));
+                    c.left(&why, clients.list.len());
                 }
             }
         }
@@ -1106,9 +1181,9 @@ fn refuse_switch(
 
 /// A client attached (the screen already set up, for it or for the one
 /// driving): its early keys, and the first pane of a new server.
-fn attached(app: &mut App, hello: &proto::Hello) -> Result<()> {
+fn attached(app: &mut App, hello: &proto::Hello, mark: &str) -> Result<()> {
     crate::journal::info(format!(
-        "a terminal attached: {}x{}{}{}",
+        "a terminal attached: {}x{}{}{} (mark {})",
         hello.cols,
         hello.rows,
         if hello.remote { ", over ssh" } else { "" },
@@ -1117,6 +1192,7 @@ fn attached(app: &mut App, hello: &proto::Hello) -> Result<()> {
         } else {
             ""
         },
+        crate::nestbar::short_mark(mark),
     ));
     // The first client of a new server: its first pane opens now, at the size
     // the client's terminal gives it.
@@ -1430,6 +1506,35 @@ mod tests {
         marks(&mut l.app, &mut l.cs, "1");
         assert!(!asked(&l.app));
         assert_eq!(ids(&l.cs), [1, 3]);
+    }
+
+    #[test]
+    fn a_terminal_a_write_failed_on_is_dropped_and_nothing_more_is_written() {
+        let mut l = looped();
+        drop(l.far);
+        // Any write counts, not only the frame's: these ignored it once.
+        l.cs.list[1].send(&ToClient::Output(b"x".to_vec()));
+        let why = l.cs.list[1].failed.clone().unwrap();
+        assert!(why.contains("writing to it failed"), "{why}");
+        l.cs.list[0].send(&ToClient::Output(b"x".to_vec()));
+        l.cs.drop_failed();
+        assert_eq!(ids(&l.cs), [1, 3]);
+        assert_eq!(sent(&mut l.desk), Some(ToClient::Output(b"x".to_vec())));
+        drop((l.app, l.events, l.phone));
+    }
+
+    #[test]
+    fn a_terminal_that_stops_reading_is_said_to_have() {
+        let (writer, _unread) = UnixStream::pair().unwrap();
+        let mut c = Client::new(1, writer, client("b").hello);
+        c.writer
+            .set_write_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        c.send(&ToClient::Output(vec![b'x'; 4 << 20]));
+        assert_eq!(
+            c.failed.as_deref(),
+            Some("dropped, it took no output for 1 s")
+        );
     }
 
     #[test]

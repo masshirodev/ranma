@@ -2009,7 +2009,7 @@ impl App {
             AppEvent::Attach { .. }
             | AppEvent::Upgrade { .. }
             | AppEvent::ClientInput(..)
-            | AppEvent::ClientGone(_)
+            | AppEvent::ClientGone(..)
             | AppEvent::Status(_) => {}
             AppEvent::Terminate(sig) => self.terminate(sig),
             AppEvent::ConfigChanged => self.reload_at = Some(Instant::now() + RELOAD_DEBOUNCE),

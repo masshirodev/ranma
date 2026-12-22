@@ -272,7 +272,7 @@ So there is one log, `$XDG_STATE_HOME/ranma/ranma.log`, every server in it
 (one file to open, each line naming its server), written by `journal`:
 errors in full (the Lua error with its traceback, a module's command
 failing, a plugin not loading, a failed reload) and what servers did
-(start, upgrade, reload and profile, terminals attaching and leaving).
+(start, upgrade, reload and profile, terminals attaching, and leaving with why).
 Not every key or frame: a log of everything is a log nobody reads, and
 the rest of what happens is in `ranma health` and the hooks.
 

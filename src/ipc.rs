@@ -286,8 +286,12 @@ fn read_client(id: u64, mut r: impl Read, tx: &Sender<AppEvent>) {
                 }
             }
             Ok(Some(crate::proto::ToServer::Hello(_))) => {}
-            Ok(None) | Err(_) => {
-                let _ = tx.send(AppEvent::ClientGone(id));
+            Ok(None) => {
+                let _ = tx.send(AppEvent::ClientGone(id, None));
+                return;
+            }
+            Err(e) => {
+                let _ = tx.send(AppEvent::ClientGone(id, Some(e.to_string())));
                 return;
             }
         }
