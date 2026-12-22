@@ -2319,6 +2319,9 @@ by ranma, on the machine the program runs on, and its bytes sent: this
 works when the terminal is across ssh. Files under \fB/proc\fR, \fB/sys\fR and
 \fB/dev\fR are refused, as kitty refuses them.
 .IP \(bu 2
+A terminal that cannot show them has blank cells where the image is, also
+when another terminal on the same server shows it.
+.IP \(bu 2
 Images are sent only to terminals that can show them, and the last 32 MiB
 of them again to a terminal that attaches later.
 .IP \(bu 2

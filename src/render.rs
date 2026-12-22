@@ -585,7 +585,12 @@ fn draw_pane(
                 AColor::Indexed(i) => Fg::Indexed(i),
                 AColor::Named(_) => Fg::Default,
             };
-            match placeholder_id(fg, marks).and_then(|p| app.graphics.host_id(view.id, p)) {
+            // Blank too where no terminal shows images: as text it is a
+            // missing glyph, and some lose count of the columns after it.
+            match placeholder_id(fg, marks)
+                .filter(|_| app.host_graphics)
+                .and_then(|p| app.graphics.host_id(view.id, p))
+            {
                 Some(h) => {
                     let mut s = String::with_capacity(12);
                     s.push(crate::graphics::PLACEHOLDER);

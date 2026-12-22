@@ -2637,6 +2637,15 @@ to its ESC in one slice rather than byte by byte, and anything that is not
 - File, temporary-file and shared-memory transmissions are read where the
   program runs and sent as data, because the terminal may be on another
   machine. What kitty refuses to read, ranma refuses.
+- **Placeholders are drawn only where they can be shown** (2026-12-22, c560).
+  A server answers a program's query for all its terminals, yes when any one
+  shows images, but the cells went to every one. With a pane of a kitty desk
+  attached to a server over ssh, a ranma that attached from there was told
+  yes, for as long as it stayed; its images then came as cells to a WezTerm
+  that had said no, which drew missing glyphs under combining marks: slow,
+  and its columns went out of step, which left stray characters all over.
+  With no terminal attached that shows images the cells are drawn blank; with
+  some, each of the others is sent the frame with a blank for each cell.
 - What was sent is kept, to the last 32 MiB, and replayed to a terminal
   that attaches: its terminal has none of the images. Only terminals that
   answered the query are sent images at all.

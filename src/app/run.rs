@@ -205,6 +205,23 @@ impl Clients {
         Some(self.list.remove(at))
     }
 
+    /// The round's output to every client drawn on: the same bytes, but for
+    /// the image placeholders, which only one that shows images can draw.
+    fn send_frame(&mut self, bytes: Vec<u8>) {
+        let plain = self
+            .list
+            .iter()
+            .any(|c| !c.hello.graphics)
+            .then(|| crate::graphics::without_placeholders(&bytes))
+            .flatten()
+            .map(ToClient::Output);
+        let full = ToClient::Output(bytes);
+        for c in self.list.iter_mut().filter(|c| !c.held) {
+            let out = plain.as_ref().filter(|_| !c.hello.graphics);
+            c.send(out.unwrap_or(&full));
+        }
+    }
+
     /// Hang up every client a write failed on, whichever write it was.
     fn drop_failed(&mut self) {
         while let Some(at) = self.list.iter().position(|c| c.failed.is_some()) {
@@ -955,10 +972,7 @@ fn event_loop(
         if let Some(buf) = buffer {
             let bytes = std::mem::take(&mut *buf.lock().expect("buffer lock"));
             if !bytes.is_empty() {
-                let out = ToClient::Output(bytes);
-                for c in clients.list.iter_mut().filter(|c| !c.held) {
-                    c.send(&out);
-                }
+                clients.send_frame(bytes);
             }
             clients.drop_failed();
         }
@@ -1183,7 +1197,7 @@ fn refuse_switch(
 /// driving): its early keys, and the first pane of a new server.
 fn attached(app: &mut App, hello: &proto::Hello, mark: &str) -> Result<()> {
     crate::journal::info(format!(
-        "a terminal attached: {}x{}{}{} (mark {})",
+        "a terminal attached: {}x{}{}{}{} (mark {})",
         hello.cols,
         hello.rows,
         if hello.remote { ", over ssh" } else { "" },
@@ -1192,6 +1206,7 @@ fn attached(app: &mut App, hello: &proto::Hello, mark: &str) -> Result<()> {
         } else {
             ""
         },
+        if hello.graphics { ", shows images" } else { "" },
         crate::nestbar::short_mark(mark),
     ));
     // The first client of a new server: its first pane opens now, at the size
@@ -1506,6 +1521,20 @@ mod tests {
         marks(&mut l.app, &mut l.cs, "1");
         assert!(!asked(&l.app));
         assert_eq!(ids(&l.cs), [1, 3]);
+    }
+
+    #[test]
+    fn placeholders_go_only_to_a_terminal_that_shows_images() {
+        let mut l = looped();
+        l.cs.list[0].hello.graphics = true;
+        let frame = "x\u{10EEEE}\u{305}\u{30D}y".as_bytes().to_vec();
+        l.cs.send_frame(frame.clone());
+        assert_eq!(sent(&mut l.desk), Some(ToClient::Output(frame)));
+        assert_eq!(sent(&mut l.far), Some(ToClient::Output(b"x y".to_vec())));
+        l.cs.send_frame(b"text".to_vec());
+        assert_eq!(sent(&mut l.phone), Some(ToClient::Output(b"x y".to_vec())));
+        assert_eq!(sent(&mut l.phone), Some(ToClient::Output(b"text".to_vec())));
+        drop((l.app, l.events));
     }
 
     #[test]

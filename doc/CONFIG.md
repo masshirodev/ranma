@@ -1700,6 +1700,8 @@ What ranma does with an image:
   by ranma, on the machine the program runs on, and its bytes sent: this
   works when the terminal is across ssh. Files under `/proc`, `/sys` and
   `/dev` are refused, as kitty refuses them.
+- A terminal that cannot show them has blank cells where the image is, also
+  when another terminal on the same server shows it.
 - Images are sent only to terminals that can show them, and the last 32 MiB
   of them again to a terminal that attaches later.
 - Closing a pane deletes its images. After `ranma upgrade` the images on

@@ -782,6 +782,44 @@ pub fn unbase64(input: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// A frame for a terminal that shows no images, on a server where another
+/// does: each placeholder, with the marks after it, a blank instead. `None`
+/// when the frame has none, which is nearly always.
+pub fn without_placeholders(frame: &[u8]) -> Option<Vec<u8>> {
+    let mut buf = [0u8; 4];
+    let mark = PLACEHOLDER.encode_utf8(&mut buf).as_bytes();
+    let next = |b: &[u8]| b.windows(mark.len()).position(|w| w == mark);
+    let mut at = next(frame)?;
+    let mut rest = frame;
+    let mut out = Vec::with_capacity(frame.len());
+    loop {
+        out.extend_from_slice(&rest[..at]);
+        out.push(b' ');
+        rest = &rest[at + mark.len()..];
+        while let Some(n) = diacritic_len(rest) {
+            rest = &rest[n..];
+        }
+        match next(rest) {
+            Some(n) => at = n,
+            None => break,
+        }
+    }
+    out.extend_from_slice(rest);
+    Some(out)
+}
+
+/// The length in bytes of the row or column mark `b` starts with, if it does.
+fn diacritic_len(b: &[u8]) -> Option<usize> {
+    let len = match b.first()? {
+        0xc0..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf7 => 4,
+        _ => return None,
+    };
+    let c = std::str::from_utf8(b.get(..len)?).ok()?.chars().next()?;
+    DIACRITICS.contains(&(c as u32)).then_some(len)
+}
+
 /// The image id a placeholder cell names: its colour (24 bits, or a palette
 /// index) and the high byte from its third combining mark.
 pub fn placeholder_id(fg: Fg, marks: &[char]) -> Option<u32> {
@@ -909,6 +947,19 @@ mod tests {
         let bad = format!("Ga=t,t=f,i=4;{}", base64(b"/proc/self/environ"));
         assert!(text(&g.handle(1, bad.as_bytes(), true).reply).contains("EBADF"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_frame_without_placeholders_keeps_its_columns() {
+        let cells = String::from_utf8(placeholders(7, 3, 1, true)).unwrap();
+        let n = cells.matches(PLACEHOLDER).count();
+        let frame = format!("a\u{e9}{cells}\u{30b3}z");
+        let out = String::from_utf8(without_placeholders(frame.as_bytes()).unwrap()).unwrap();
+        assert!(!out.contains(PLACEHOLDER));
+        assert!(!out.chars().any(|c| DIACRITICS.contains(&(c as u32))));
+        assert_eq!(out.matches(' ').count(), n + cells.matches(' ').count());
+        assert!(out.starts_with("a\u{e9}") && out.ends_with("\u{30b3}z"));
+        assert_eq!(without_placeholders("plain \u{e9}".as_bytes()), None);
     }
 
     #[test]

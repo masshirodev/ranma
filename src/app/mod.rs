@@ -13003,6 +13003,21 @@ mod tests {
                 .count()
         };
         assert_eq!((at(1), at(2)), (2, 2), "{rows:#?}");
+        // The same screen where no terminal shows images: blank, not glyphs.
+        let mut drawn = |shows: bool| {
+            a.host_graphics = shows;
+            let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 10)).unwrap();
+            t.draw(|f| {
+                crate::render::draw(f, &a);
+            })
+            .unwrap();
+            let cells = t.backend().buffer().content().to_vec();
+            cells
+                .iter()
+                .filter(|c| c.symbol().starts_with(crate::graphics::PLACEHOLDER))
+                .count()
+        };
+        assert_eq!((drawn(true), drawn(false)), (4, 0));
         assert!(rows[1].contains("ab"), "{rows:#?}");
         assert!(
             rows[2].contains("after"),
