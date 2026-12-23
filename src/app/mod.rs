@@ -327,6 +327,10 @@ pub struct App {
     /// What the last completed event left behind, for change detection.
     observed: Observed,
     lua_depth: u8,
+    /// The Lua of configurations a reload replaced while a call was still
+    /// out: what that call returned lives in it, and reading it with its Lua
+    /// gone is a panic. Let go at the next outermost call.
+    retired_lua: Vec<Lua>,
     /// A `copy` hook is running: its own copies do not fire it again.
     in_copy_hook: bool,
     /// The bar modules on screen at the last look (`module_shown`).
@@ -704,6 +708,7 @@ impl App {
                 ..Default::default()
             },
             lua_depth: 0,
+            retired_lua: Vec::new(),
             in_copy_hook: false,
             modules_shown: Default::default(),
             module_values: HashMap::new(),
@@ -4150,7 +4155,11 @@ impl App {
         // the new one is lent again on the next round, if still asked for.
         self.own_bar = None;
         self.inner_bar = None;
-        self.config = cfg;
+        let old = std::mem::replace(&mut self.config, cfg);
+        if self.lua_depth > 0 {
+            self.retired_lua.push(old.lua.clone());
+        }
+        drop(old);
         // The new configuration's hooks hear what is on screen.
         self.modules_shown.clear();
         // A plugin's screen holds functions of the Lua that just went:
@@ -4306,7 +4315,14 @@ impl App {
     }
 
     /// Run Lua with the runtime API live, then apply what it asked for.
+    ///
+    /// What it asked for can be a reload (a switch to a profile with a
+    /// setup), and then `self.config.lua` is another Lua when this returns: a
+    /// function or table got from the old one before must not be used again.
     fn call_lua<R>(&mut self, f: impl FnOnce(&Lua) -> mlua::Result<R>) -> Option<R> {
+        if self.lua_depth == 0 {
+            self.retired_lua.clear();
+        }
         let rt = config::Runtime {
             state: self.snapshot(),
             panes: self.lua_panes(),
@@ -4927,15 +4943,17 @@ impl App {
         let Some(keys) = self.config.hooks.get(&HookEvent::BeforeClose) else {
             return true;
         };
-        let funcs: Vec<Function> = keys
-            .iter()
-            .filter_map(|k| self.config.lua.registry_value(k).ok())
-            .collect();
+        let keys = keys.clone();
         let workspace = self.locate(id);
         let (title, program) = self.panes.get(&id).map_or((String::new(), None), |p| {
             (p.label().to_string(), p.program())
         });
-        for f in funcs {
+        for k in keys {
+            // Got one at a time: a hook before it may have reloaded, and the
+            // rest of these went with the old Lua (see `emit`).
+            let Ok(f) = self.config.lua.registry_value::<Function>(&k) else {
+                continue;
+            };
             let Ok(t) = self.config.lua.create_table() else {
                 continue;
             };
@@ -4960,13 +4978,10 @@ impl App {
         let Some(keys) = self.config.hooks.get(&event) else {
             return;
         };
-        let funcs: Vec<Function> = keys
-            .iter()
-            .filter_map(|k| self.config.lua.registry_value(k).ok())
-            .collect();
-        if funcs.is_empty() {
+        if keys.is_empty() {
             return;
         }
+        let keys = keys.clone();
         let payload = match self.config.lua.create_table() {
             Ok(t) => t,
             Err(_) => return,
@@ -4974,7 +4989,15 @@ impl App {
         if fill(&payload).is_err() {
             return;
         }
-        for f in funcs {
+        for k in keys {
+            // Got one at a time, not all before the first runs: a hook can
+            // reload (the phone's plugin switching profile), which replaces
+            // the Lua the others and the payload belong to. A key of the old
+            // Lua is refused by the new one, so they are passed over; the new
+            // configuration hears `config_reload`.
+            let Ok(f) = self.config.lua.registry_value::<Function>(&k) else {
+                continue;
+            };
             let p = payload.clone();
             self.call_lua(|_| f.call::<()>(p));
         }
@@ -7750,6 +7773,66 @@ mod tests {
             vec!["nil<mobile"],
             "the new config's hook hears it go"
         );
+    }
+
+    /// An app whose reloads load `src` again, as a real one's load init.lua.
+    fn reloading_app(src: &'static str) -> App {
+        let mut a = app(Some(src));
+        a.reload_with = Some(Box::new(move |p| {
+            crate::config::load_from_as(None, None, Some(src), p)
+        }));
+        a
+    }
+
+    #[test]
+    fn a_hook_that_reloads_does_not_take_the_ones_after_it_down() {
+        // The phone's plugin switches profile on driver_change; with a setup
+        // in play that is a reload, and the hooks after it were the old Lua's.
+        let mut a = reloading_app(
+            r#"
+            ranma.profile("phone", { setup = function() end })
+            ranma.on("driver_change", function() ranma.use_profile("phone") end)
+            ranma.on("driver_change", function() late = (late or 0) + 1 end)
+            "#,
+        );
+        a.emit(HookEvent::DriverChange, |_| Ok(()));
+        assert_eq!(a.config.profile.as_deref(), Some("phone"));
+        a.emit(HookEvent::DriverChange, |_| Ok(()));
+        let late: Option<u32> = a.config.lua.globals().get("late").unwrap();
+        assert_eq!(late, Some(1), "the new configuration's hooks all run");
+    }
+
+    #[test]
+    fn a_before_close_hook_that_reloads_does_not_take_ranma_down() {
+        let mut a = reloading_app(
+            r#"
+            ranma.profile("phone", { setup = function() end })
+            ranma.on("before_close", function() ranma.use_profile("phone") end)
+            ranma.on("before_close", function() return true end)
+            "#,
+        );
+        assert!(a.close_allowed(1));
+        assert_eq!(a.config.profile.as_deref(), Some("phone"));
+    }
+
+    #[test]
+    fn what_a_call_returned_can_be_read_after_it_reloaded() {
+        let mut a = reloading_app(
+            r#"
+            ranma.profile("phone", { setup = function() end })
+            "#,
+        );
+        let v: mlua::Table = a
+            .call_lua(|lua| {
+                lua.load(r#"ranma.use_profile("phone"); return { text = "kept" }"#)
+                    .eval()
+            })
+            .unwrap();
+        assert_eq!(a.config.profile.as_deref(), Some("phone"));
+        assert_eq!(v.get::<String>("text").unwrap(), "kept");
+        // The next call lets the old Lua go.
+        a.call_lua(|_| Ok(())).unwrap();
+        assert!(a.retired_lua.is_empty());
     }
 
     #[test]

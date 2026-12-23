@@ -120,6 +120,16 @@ impl App {
             // call_lua said why, on the status line; the tree stays dwindle's.
             return;
         };
+        // It reloaded: its state is the old Lua's, which the new one cannot
+        // keep, and the reload laid the panes out again.
+        if self
+            .config
+            .lua
+            .registry_value::<mlua::Function>(&key)
+            .is_err()
+        {
+            return;
+        }
         if !self.placement_state.contains_key(&n)
             && let Ok(k) = self.config.lua.create_registry_value(state)
         {
