@@ -797,8 +797,19 @@ impl Pane {
     /// `shell` at its prompt (the pane's own, or one started in it).
     pub fn running(&self, shell: &str) -> Option<Running> {
         let fg = foreground_pid(self.pid);
-        let comm = crate::os::program_name(fg)?;
-        running(&comm, crate::os::command_line(fg)?, shell)
+        let words = crate::os::command_line(fg).filter(|argv| !argv.is_empty());
+        match (crate::os::program_name(fg), words) {
+            (Some(comm), Some(argv)) => running(&comm, argv, shell),
+            _ => self.unread(crate::os::pid_alive(fg)),
+        }
+    }
+
+    /// What runs when the OS could not say: a process has no words for the
+    /// moment it becomes another program (macOS's `/bin/sh` does so to be
+    /// bash), and that is not a prompt. The line the pane was started with
+    /// stands in, unless its process is gone.
+    pub(crate) fn unread(&self, alive: bool) -> Option<Running> {
+        self.command.clone().filter(|_| alive).map(Running::Line)
     }
 
     /// The directory the pane's child is in now: where `cd` last took the shell.

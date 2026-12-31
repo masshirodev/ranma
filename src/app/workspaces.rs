@@ -543,6 +543,39 @@ mod tests {
         assert_eq!(idx.panes[0].command.as_deref(), Some(line));
     }
 
+    /// Nothing is left to lose in a pane that stayed after its command ended,
+    /// though the OS has no words for it either.
+    #[test]
+    fn a_pane_whose_command_ended_is_not_asked_about() {
+        let config = crate::config::load_from(
+            None,
+            None,
+            Some("ranma.set { shell = \"/bin/sh\", remain_on_exit = \"on\" }"),
+        )
+        .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut a = App::new(config, tx, 120, 40);
+        a.run_action(Action::NewPane);
+        let ended = open_on(&mut a, 4, Some("true && true"));
+        crate::app::testing::pump(&mut a, &rx, |a| a.dead.contains_key(&ended));
+        assert_eq!(a.panes[&ended].running("/bin/sh"), None);
+        a.run_action("close_workspace 4".parse().unwrap());
+        assert!(a.picker.is_none(), "not asked");
+        assert!(!a.panes.contains_key(&ended));
+    }
+
+    #[test]
+    fn a_pane_the_os_cannot_read_runs_what_it_was_started_with() {
+        let mut a = shells("unread", "");
+        a.run_action(Action::NewPane);
+        let shell = a.focused().unwrap();
+        let busy = open_on(&mut a, 4, Some("sleep 30 && echo done"));
+        let line = crate::pane::Running::Line("sleep 30 && echo done".into());
+        assert_eq!(a.panes[&busy].unread(true), Some(line));
+        assert_eq!(a.panes[&busy].unread(false), None, "its process is gone");
+        assert_eq!(a.panes[&shell].unread(true), None, "a shell of its own");
+    }
+
     #[test]
     fn a_pane_that_left_while_asked_is_not_closed_and_its_workspace_stays() {
         let mut a = shells("moved", "");
