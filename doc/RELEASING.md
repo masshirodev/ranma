@@ -90,7 +90,8 @@ from source and updates as before (`doc/CONFIG.md`, "Updating").
    as its notes. After it: the Pages site, crates.io and npm. The smoke
    test is not run again there: CI (`.github/workflows/ci.yml`) ran it on
    every push to `main`, so wait for it to be green on the commit you tag.
-4. Approve the staged npm versions ("The other channels", npm).
+4. Approve the staged npm versions: `npm login`, then
+   `scripts/npm-approve.sh` ("The other channels", npm).
 5. Nothing for the AUR: `ranma-bin` is its maintainer's to bump, and
    `ranma-git` follows `main` by itself ("The AUR packages").
 6. Post a release check once it is installed on the workstation: Kumiko's
@@ -169,10 +170,14 @@ approve all three versions with 2FA, the platform packages before the main one
 (it depends on them):
 
 ```sh
-npm stage list @masshirodev/ranma-linux-x64   # and -linux-arm64, and ranma
-npm stage approve <stage-id>
+npm login
+scripts/npm-approve.sh             # --dry-run shows what it would approve
 ```
 
+It finds the stage ids itself, takes the packages, their order and the npm
+version from the workflow's staging step, and can be run again after a
+failure. By hand it is `npm stage list <package>` and `npm stage approve
+<stage-id>`,
 or in the "Staged Packages" tab on npmjs.com. Until they are approved,
 `npm install -g @masshirodev/ranma` still gets the previous version. A
 package's first staging publishes a public `0.0.0-stage` placeholder.
