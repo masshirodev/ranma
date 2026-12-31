@@ -1,17 +1,19 @@
 #!/usr/bin/env sh
 
 # Reject commits containing Co-Authored-By trailers, Claude-Session references,
-# or robot emoji (🤖).
+# or any emoji.
 #
 # Skip flags (set to any non-empty value):
 #   SKIP_COAUTHOR SKIP_EMOJI SKIP_ALL
 
 RED='\033[0;31m'
+YELLOW='\033[1;33m'
 BOLD='\033[1m'
 RESET='\033[0m'
 
 fail() { printf "${RED}${BOLD}[fail] %s${RESET}\n" "$1" >&2; }
 hint() { printf "${RED}       %s${RESET}\n" "$1" >&2; }
+skip() { printf "${YELLOW}[skip] %s${RESET}\n" "$1" >&2; }
 
 if [ -n "$SKIP_ALL" ]; then
 	exit 0
@@ -23,21 +25,176 @@ fi
 
 FAILED=0
 
-if [ -z "$SKIP_COAUTHOR" ] && grep -v '^[[:space:]]*#' "$1" | grep -qEi '^[[:space:]]*co-?author(ed)?(-by)?:'; then
+# Every check reads the message through message(), which reads the lines
+# git commits. git runs commit-msg before it cleans the message up. When no
+# editor runs (-m, -F without -e, --no-edit) git puts GIT_EDITOR=: in the
+# hook's environment, whatever the committer's held, and by default cleans
+# up in `whitespace` mode, which neither cuts nor strips, so under `:` the
+# hook reads every line (c464). Otherwise an editor ran, from GIT_EDITOR or
+# (with it unset) from core.editor, VISUAL or EDITOR, and in its default
+# cleanup (`strip`) git strips the lines that start with its comment string:
+# `#`, or core.commentChar or core.commentString, one setting under two
+# names, the last one set winning, and a string, not only a character. It
+# strips no indented line, and keeps `#` lines under another string (git
+# 2.56.0, measured). So the hook drops exactly those, comparing the string
+# as text, never as a pattern. Under commit.cleanup=whitespace, verbatim or
+# scissors git keeps them and commits them, so the hook reads commit.cleanup
+# too and drops them only where it is unset, `default` or `strip` (c481).
+# git refuses any other value, case-sensitively, before a hook runs; the
+# hook reads every comment line under one, the safe direction for a mode git
+# may add. Under `auto` (in any case: git reads AUTO as auto) git picks the
+# character from the message before the editor opens, and `git config`
+# answers the value, never the pick, so the hook drops nothing and cuts
+# nowhere there: a refusal of what git strips, the safe direction (and
+# `auto` is deprecated for Git 3.0). The comment string and commit.cleanup
+# are read once, below, and neither read can stop the hook under `sh -e`.
+#
+# Under `git commit -v` (or commit.verbose) git writes the staged diff below
+# its scissors line, unprefixed, so a diff that added an emoji was refused
+# as if the message held it (c427). On git's editor path git cuts there
+# only under -v, commit.verbose or --cleanup=scissors (or
+# commit.cleanup=scissors; with no editor, only under -v or commit.verbose:
+# there scissors cuts nothing), and it then always writes two commented
+# lines after the scissors line; the default cleanup of an edited message
+# (`strip`) drops the scissors line as a comment and commits everything
+# below it (c470). So under an editor, where commit.cleanup is unset,
+# `default` or `strip`, the hook cuts where a comment line follows the
+# scissors line, both in git's comment string, and so it does under
+# `scissors`, where git writes the line and its note right after the
+# message, above its status block, and cuts there, -v or not (c481).
+# git's two lines are translated, so their comment string is matched, not
+# their words. A committer can set GIT_EDITOR=: too, as CI and agent
+# shells do to skip the editor: git then runs `:` as the editor, writes its
+# template and, under -v, the diff, and cuts it. git's -v marker, which it
+# writes only under -v or commit.verbose, is the scissors line, one or more
+# comment lines (`-v -v` adds two), then `diff --git ` (c465), or the
+# `Submodule ` header git writes in its place where the first staged path
+# is a submodule and diff.submodule is `log` or `diff` (c486). Under -v
+# git cuts at the first scissors line in the file, bare or not, quoted or
+# its own, in every mode, on its editor path or not (git 2.56.0,
+# measured). So the hook reads the file twice, the first time only to find
+# that whole marker, and wherever it is in the file, cuts at the first
+# scissors line, bare or not, where commit.cleanup is unset or names a
+# mode git knows (c498). Under any other value it cuts at the marker
+# alone, the safe direction for a mode git may add (c486). With no marker
+# in the file the hook cuts nowhere under `:`, nor under an editor where
+# commit.cleanup is `whitespace` or `verbatim`, in which git writes its
+# scissors line only under -v, and then as the start of that marker, or
+# with nothing below it when nothing is staged, or names no mode git knows
+# (c486); where it is unset, `default`, `strip` or `scissors` the hook cuts
+# only at a scissors line that a comment line follows, as above, and
+# otherwise reads on. Above the cut nothing is stripped under `:`: see the
+# limits below.
+#
+# Limits, each measured. -v or commit.verbose cuts an unedited message too,
+# and an explicit --cleanup=strip (or commit.cleanup=strip) strips one: the
+# hook then reads below a literal scissors line, or a comment line, there,
+# and refuses, the safe direction, unless git's whole -v marker is in the
+# message, where the hook cuts at its first scissors line and the -v
+# marker's pass below wins. So it refuses where git cuts at a scissors line
+# above its own only where no whole marker is in the file: -v or
+# commit.verbose on an unedited message, where git writes no diff; -v with
+# nothing to diff (--allow-empty), where git writes its scissors line and
+# note with nothing below them; and --cleanup=scissors (or
+# commit.cleanup=scissors) on git's editor path without -v, where git cuts
+# at a bare scissors line above its own, and under `:` at a quoted pair
+# too, and writes no diff (c498). The hook reads commit.cleanup=strip and
+# still drops nothing under `:`, by decision: --cleanup on the command line
+# wins over the config, and with commit.cleanup=strip, --cleanup=verbatim
+# -F commits the `#` lines that dropping would pass (c481). The other way,
+# a pass: a body quoting git's scissors line and a comment line, committed
+# with an editor and without -v where commit.cleanup is unset, `default` or
+# `strip`, is cut by the hook and committed by git with what follows. So is a
+# message quoting git's -v marker, ending in a `Submodule ` line too since
+# c486, and since c498 with a scissors line, bare or not, quoted above it,
+# under `:`, git's own (-m, -F) or a committer's own on git's editor path, or
+# with an editor under `whitespace` or `verbatim` (c486), and, for a bare
+# scissors line above it, with an editor where commit.cleanup is unset,
+# `default` or `strip` (c498), unless git cuts there too: under -v or
+# commit.verbose, or under --cleanup=scissors (or commit.cleanup=scissors) on
+# its editor path. The hook cuts it at its first scissors line, and git
+# commits what follows, with the comment lines where it keeps them (-m and -F
+# do by default); the hook refused it under `:` before c465, and with a
+# scissors line quoted above the marker before c498. And the hook cannot see
+# --cleanup, which wins over commit.cleanup both ways under an editor:
+# --cleanup=whitespace, verbatim or scissors keeps the comment lines the hook
+# drops where commit.cleanup is unset, `default` or `strip`, a pass, and
+# --cleanup=strip (or `default`) strips the ones it reads where
+# commit.cleanup keeps them, a refusal, as is --cleanup=scissors under
+# `whitespace` or `verbatim`, where git cuts at its scissors line right after
+# the message and the hook reads the status block below it (c486).
+# Under a committer's own GIT_EDITOR=:, on git's editor path (-e, --amend
+# without --no-edit, a bare git commit), with or without -v, the hook reads
+# every comment line above its cut where a -v marker follows (c498), and
+# nothing below it: git's template block (the branch, conflicted paths,
+# the comments of a commit.template, and staged or untracked paths only under
+# core.quotePath=false, since git octal-quotes them otherwise) and the
+# committer's own comment lines. git strips them all where commit.cleanup is
+# unset, `default` or `strip`, a refusal of each, since stripping them under
+# `:` would pass what -m and -F commit, which the hook cannot tell apart.
+# Under `whitespace` or `verbatim` git keeps and commits that block, as the
+# hook reads it. Under `scissors` git cuts at its scissors line right after
+# the message, and without -v the hook reads the status block below it, a
+# refusal; with -v the line starts git's -v marker, and both cut there.
+#
+# The reader is awk in C, through env for emoji_grep's reason below: in C a
+# byte that is not UTF-8 is a character like any other, so its line is
+# kept. grep in a UTF-8 locale called such a line binary and dropped it, and
+# every check passed it. The comment string and the cleanup mode reach awk
+# through ENVIRON, which takes them as they are, where -v would read their
+# backslashes.
+COMMENT=$(git config --get-regexp '^core\.comment(char|string)$' 2>/dev/null | env LC_ALL=C sed -n '$s/^[^ ]* //p') || COMMENT=
+[ -n "$COMMENT" ] || COMMENT='#'
+CLEANUP=$(git config --get commit.cleanup 2>/dev/null) || CLEANUP=
+message() {
+	env LC_ALL=C GIT_COMMENT_STRING="$COMMENT" GIT_CLEANUP_MODE="$CLEANUP" awk '
+		function out(line) { if (!(strip && index(line, c) == 1)) print line }
+		function flush(i) { for (i = 1; i <= n; i++) out(held[i]); n = 0 }
+		BEGIN {
+			c = ENVIRON["GIT_COMMENT_STRING"]
+			mode = ENVIRON["GIT_CLEANUP_MODE"]
+			known = tolower(c) != "auto"
+			edited = known && ENVIRON["GIT_EDITOR"] != ":"
+			strip = edited && (mode == "" || mode == "default" || mode == "strip")
+			pair = edited && (mode == "" || mode == "default" || mode == "strip" || mode == "scissors")
+			scissors = c " ------------------------ >8 ------------------------"
+			first = mode == "" || mode == "default" || mode == "strip" || mode == "scissors" || mode == "whitespace" || mode == "verbatim"
+		}
+		FNR == NR {
+			if (m && index($0, c) == 1) m++
+			else if (m > 1 && (index($0, "diff --git ") == 1 || index($0, "Submodule ") == 1)) marker = 1
+			else m = known && $0 == scissors
+			next
+		}
+		marker && first && $0 == scissors { exit }
+		n && index($0, c) == 1 {
+			if (pair) { n = 0; exit }
+			held[++n] = $0
+			next
+		}
+		n > 1 && (index($0, "diff --git ") == 1 || index($0, "Submodule ") == 1) { n = 0; exit }
+		n { flush() }
+		known && $0 == scissors { n = 1; held[1] = $0; next }
+		{ out($0) }
+		END { flush() }
+	' "$1" "$1"
+}
+
+if [ -z "$SKIP_COAUTHOR" ] && message "$1" | grep -qEi '^[[:space:]]*co-?author(ed)?(-by)?:'; then
 	printf "\n" >&2
 	fail "Co-authored commits are not allowed in this repository."
 	hint "Please remove any Co-Authored-By / Co-author trailers and try again."
 	FAILED=1
 fi
 
-if grep -v '^[[:space:]]*#' "$1" | grep -qiE 'claude-session[[:space:]]*:'; then
+if message "$1" | grep -qiE 'claude-session[[:space:]]*:'; then
 	[ "$FAILED" -eq 0 ] && printf "\n" >&2
 	fail "Claude-Session is not allowed in commit messages."
 	hint "Please remove any Claude-Session references and try again."
 	FAILED=1
 fi
 
-if grep -v '^[[:space:]]*#' "$1" | grep -q '🤖'; then
+if message "$1" | grep -q '🤖'; then
 	[ "$FAILED" -eq 0 ] && printf "\n" >&2
 	fail "Robot emoji (🤖) is not allowed in commit messages."
 	hint "Please remove any 🤖 emoji and try again."
@@ -47,15 +204,51 @@ fi
 # Any emoji, not only the robot (~/AGENTS.md: no emoji in commit messages).
 # Unicode's own Extended_Pictographic, minus the text symbols it also counts
 # (copyright, registered, trade mark, info, the plain arrows), so a commit
-# that writes (c) or an arrow is not refused. Needs a grep with -P; one
-# without it skips the check rather than refusing every commit.
-EMOJI='(?![\x{00A9}\x{00AE}\x{203C}\x{2049}\x{2122}\x{2139}\x{2194}-\x{2199}])\p{Extended_Pictographic}'
-if [ -z "$SKIP_EMOJI" ] && printf 'x' | grep -qP 'x' 2>/dev/null &&
-	grep -v '^[[:space:]]*#' "$1" | grep -qP "$EMOJI"; then
-	[ "$FAILED" -eq 0 ] && printf "\n" >&2
-	fail "Emoji are not allowed in commit messages."
-	hint "Found: $(grep -v '^[[:space:]]*#' "$1" | grep -oP "$EMOJI" | head -3 | tr -d '\n')"
-	FAILED=1
+# that writes (c) or an arrow is not refused. A text symbol is excused only
+# when no U+FE0F follows it: VARIATION SELECTOR-16 renders it as emoji, and
+# the hint names the symbol without the selector, which is only looked at
+# (c466). Plus what the property leaves out that renders as emoji: the
+# regional indicators, which pair into flags (a lone one is refused too),
+# and the combining keycap U+20E3, so the hint names the keycap's mark alone
+# (c426), and the skin-tone modifiers U+1F3FB-U+1F3FF, which a base emoji
+# before them was refused for already, and which alone passed (c466).
+#
+# git writes the message as UTF-8, but grep reads it in the locale it runs
+# in, and a shell with no LANG (as some agent shells run) runs it in C. There
+# grep -P refuses the pattern and exits 2, which an `if` reads as "no emoji",
+# so every emoji passed (c416). So the pattern is first tried on a known emoji
+# in the committer's own locale, so that wherever the check worked it still
+# does, and only then in C.UTF-8, which a box may not have: forcing it
+# everywhere would lose the check where only the own locale reads it. The
+# probe asks for -P with Unicode properties, a UTF-8 locale and a match all
+# at once, so a grep that fails it in both skips the check on purpose rather
+# than refusing every commit, and says so on every commit, since a silent
+# skip is how c416 went unseen. GNU grep up to 3.7 is built on PCRE1, and
+# PCRE2 reads binary properties such as Extended_Pictographic only from
+# 10.40, so a box can have -P and a UTF-8 locale and still fail it (c425).
+# Only the probe hides grep's errors: once it has passed, an error from the
+# check is a real one. So grep gets the locale through env rather than as a
+# prefix assignment: bash run as sh puts the committer's own LC_ALL back
+# after such a command, and where that names a locale the box lacks, it
+# warned under this hook's name on every commit (c425). Through env, bash
+# never sees the assignment and has nothing to restore.
+# SKIP_EMOJI probes nothing and prints nothing.
+EMOJI='(?![\x{00A9}\x{00AE}\x{203C}\x{2049}\x{2122}\x{2139}\x{2194}-\x{2199}](?!\x{FE0F}))[\p{Extended_Pictographic}\x{1F1E6}-\x{1F1FF}\x{20E3}\x{1F3FB}-\x{1F3FF}]'
+emoji_grep() {
+	if [ -n "$EMOJI_LOCALE" ]; then env LC_ALL="$EMOJI_LOCALE" grep "$@"; else grep "$@"; fi
+}
+emoji_reads() { printf '\360\237\216\256\n' | emoji_grep -qP "$EMOJI" 2>/dev/null; }
+if [ -z "$SKIP_EMOJI" ]; then
+	EMOJI_LOCALE=
+	emoji_reads || EMOJI_LOCALE=C.UTF-8
+	if [ -n "$EMOJI_LOCALE" ] && ! emoji_reads; then
+		skip "emoji check: this grep cannot read the pattern (needs -P built on PCRE2 10.40 or later, and a UTF-8 locale)"
+	elif message "$1" | emoji_grep -qP "$EMOJI"; then
+		[ "$FAILED" -eq 0 ] && printf "\n" >&2
+		fail "Emoji are not allowed in commit messages."
+		hint "Found: $(message "$1" | emoji_grep -oP "$EMOJI" | head -3 | tr -d '\n')"
+		FAILED=1
+	fi
 fi
 
 if [ "$FAILED" -ne 0 ]; then
