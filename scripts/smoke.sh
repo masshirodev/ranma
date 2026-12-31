@@ -1015,8 +1015,13 @@ hserver() {
   done | tail -1
 }
 T new-session -d -s h -x 120 -y 30 "exec $ENV $BIN attach 9"
-for _ in $(seq 1 40); do [ -S "$RSOCK" ] && break; sleep 0.25; done
-R1=$($ENV RANMA_SOCKET=$RSOCK $BIN panes | awk 'NR==2 { sub(/\*/, "", $1); print $1 }')
+# Server 9's first pane, waited for: the socket is there before any pane is,
+# and a list read in between is only its heading.
+first_pane() {
+  R1=$($ENV RANMA_SOCKET=$RSOCK $BIN panes 2>/dev/null | awk 'NR==2 { sub(/\*/, "", $1); print $1 }') || true
+  [ -n "$R1" ]
+}
+poll 40 first_pane || fail "server 9 opened no pane"
 $ENV RANMA_SOCKET=$RSOCK $BIN send -p "$R1" -e 'cd /usr'
 R2=$($ENV RANMA_SOCKET=$RSOCK $BIN open -P --cwd /bin)
 $ENV RANMA_SOCKET=$RSOCK $BIN send -p "$R2" -e 'sleep 300'
@@ -1039,7 +1044,7 @@ hwait h 'restored 2 panes' || fail "Enter did not restore both panes ($(hscreen 
 for _ in $(seq 1 40); do $ENV RANMA_SOCKET=$RSOCK $BIN panes | grep -q ' sleep ' && break; sleep 0.25; done
 $ENV RANMA_SOCKET=$RSOCK $BIN panes | grep -q ' sleep ' ||
   fail "Enter restored without running the commands ($($ENV RANMA_SOCKET=$RSOCK $BIN panes))"
-R1=$($ENV RANMA_SOCKET=$RSOCK $BIN panes | awk 'NR==2 { sub(/\*/, "", $1); print $1 }')
+first_pane || fail "server 9 lists no pane after the restore"
 [ "$($ENV RANMA_SOCKET=$RSOCK $BIN lua "return ranma.pane($R1):cwd()")" = '"/usr"' ] ||
   fail "the first shell did not start again in /usr"
 T kill-session -t h; sleep 0.3

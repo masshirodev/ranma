@@ -295,7 +295,9 @@ expects**, with `wait_for` (a pattern on the screen) or `poll TRIES CHECK`
 needle-7`, `shows dscreen ...` for another session), read every quarter
 second. A fixed `sleep` and one read is the smoke's usual flake: it passes on
 an idle box and fails when the box is busy enough that the frame comes after
-the sleep (cards c454 and c478, 2026-11-05 and 06). A `sleep` stays only
+the sleep (cards c454 and c478, 2026-11-05 and 06). A server's socket
+is there before its first pane is, so a step that needs a pane waits for the
+pane (`first_pane`), not for the socket. A `sleep` stays only
 where the check is that something does **not** happen (a restored command
 not run, a click on the bar reaching no program), since there is nothing to
 wait for there.
