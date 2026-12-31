@@ -1164,7 +1164,9 @@ never closes anything. Floats are not part of a layout, and under
 \fBlayout = "master"\fR the master shape is put back over it.
 .PP
 \fBsave_layout\fR records a pane's command only when something other than its
-shell is in the foreground (\fBnvim\fR, \fByarn run dev\fR), quoted for the shell.
+shell at its prompt is in the foreground (\fBnvim\fR, \fByarn run dev\fR), quoted for
+the shell. A line the shell was given to run (\fBexec make && make test\fR) is
+recorded as that line.
 A layout declared in \fBinit.lua\fR wins over a saved file of the same name, and
 \fBsave_layout\fR refuses that name rather than write a file that would never
 load.

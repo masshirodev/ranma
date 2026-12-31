@@ -701,7 +701,9 @@ never closes anything. Floats are not part of a layout, and under
 `layout = "master"` the master shape is put back over it.
 
 `save_layout` records a pane's command only when something other than its
-shell is in the foreground (`nvim`, `yarn run dev`), quoted for the shell.
+shell at its prompt is in the foreground (`nvim`, `yarn run dev`), quoted for
+the shell. A line the shell was given to run (`exec make && make test`) is
+recorded as that line.
 A layout declared in `init.lua` wins over a saved file of the same name, and
 `save_layout` refuses that name rather than write a file that would never
 load.

@@ -1403,8 +1403,9 @@ mod tests {
 
     /// The next message a client was sent, if one waits.
     fn sent(end: &mut UnixStream) -> Option<ToClient> {
-        end.set_read_timeout(Some(Duration::from_millis(50)))
-            .unwrap();
+        // macOS refuses the option on a socket whose other end is closed, and
+        // there it is not needed: a read then ends without waiting.
+        let _ = end.set_read_timeout(Some(Duration::from_millis(50)));
         proto::read_to_client(end).ok().flatten()
     }
 
@@ -1540,7 +1541,10 @@ mod tests {
     #[test]
     fn a_terminal_a_write_failed_on_is_dropped_and_nothing_more_is_written() {
         let mut l = looped();
-        drop(l.far);
+        // Shut down, not only dropped: a child another test forks at this
+        // moment holds a copy of it until it execs, and a write would go
+        // through (c586). A shutdown is every copy's.
+        l.far.shutdown(std::net::Shutdown::Both).unwrap();
         // Any write counts, not only the frame's: these ignored it once.
         l.cs.list[1].send(&ToClient::Output(b"x".to_vec()));
         let why = l.cs.list[1].failed.clone().unwrap();

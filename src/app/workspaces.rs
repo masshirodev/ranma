@@ -140,13 +140,8 @@ impl App {
             let program = self
                 .panes
                 .get(id)
-                .and_then(|p| p.foreground_command(&shell))
-                .and_then(|argv| argv.into_iter().next())
-                .map(|word| {
-                    std::path::Path::new(&word)
-                        .file_name()
-                        .map_or(word.clone(), |f| f.to_string_lossy().into_owned())
-                });
+                .and_then(|p| p.running(&shell))
+                .map(|r| r.name());
             if let Some(p) = program
                 && !running.contains(&p)
             {
@@ -423,12 +418,29 @@ mod tests {
         id
     }
 
-    /// Wait until the pane's foreground is something other than its shell:
-    /// right after the spawn it is still `sh` about to exec.
-    fn until_running(a: &App, id: PaneId) {
+    /// Wait until what the pane runs goes by `name`: right after the spawn
+    /// it is not `sh` yet, or `sh` about to become the program.
+    fn until_running(a: &App, id: PaneId, name: &str) {
         let start = std::time::Instant::now();
-        while a.panes[&id].foreground_command("/bin/sh").is_none() {
-            assert!(start.elapsed().as_secs() < 10, "pane {id} never ran");
+        loop {
+            let now = a.panes[&id].running("/bin/sh").map(|r| r.name());
+            if now.as_deref() == Some(name) {
+                return;
+            }
+            assert!(
+                start.elapsed().as_secs() < 10,
+                "pane {id} never ran {name}: {now:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// Wait until the pane's shell has started: before its own exec the
+    /// child still goes by the name of what forked it.
+    fn until_at_prompt(a: &App, id: PaneId) {
+        let start = std::time::Instant::now();
+        while let Some(r) = a.panes[&id].running("/bin/sh") {
+            assert!(start.elapsed().as_secs() < 10, "pane {id} runs {r:?}");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     }
@@ -447,6 +459,8 @@ mod tests {
         let here = a.focused().unwrap();
         let x = open_on(&mut a, 3, None);
         let y = open_on(&mut a, 3, None);
+        until_at_prompt(&a, x);
+        until_at_prompt(&a, y);
         a.rename_workspace(3, "logs");
         a.run_action("close_workspace 3".parse().unwrap());
         assert!(
@@ -482,9 +496,12 @@ mod tests {
     fn a_running_program_is_asked_about_and_only_yes_closes() {
         let mut a = shells("ask", "");
         a.run_action(Action::NewPane);
-        let busy = open_on(&mut a, 4, Some("sleep 30"));
-        open_on(&mut a, 4, None);
-        until_running(&a, busy);
+        // `exec`, so that every shell becomes it: dash may stay for a plain
+        // `sleep 30`, and is then named by its line, as below.
+        let busy = open_on(&mut a, 4, Some("exec sleep 30"));
+        let idle = open_on(&mut a, 4, None);
+        until_running(&a, busy, "sleep");
+        until_at_prompt(&a, idle);
         a.run_action("close_workspace 4".parse().unwrap());
         let p = a.picker.as_ref().expect("asked");
         assert!(matches!(p.kind, Kind::ConfirmCloseWorkspace(4, _)));
@@ -504,12 +521,34 @@ mod tests {
         assert_eq!(a.current, 1);
     }
 
+    /// The shell itself runs the first half of `a && b`, and used to pass for
+    /// one at its prompt: the workspace closed without a question.
+    #[test]
+    fn a_line_its_shell_is_still_running_is_asked_about_and_remembered() {
+        let mut a = shells("line", "");
+        a.run_action(Action::NewPane);
+        let line = "sleep 30 && echo done";
+        let busy = open_on(&mut a, 4, Some(line));
+        until_running(&a, busy, line);
+        a.run_action("close_workspace 4".parse().unwrap());
+        let msg = a.picker.as_ref().expect("asked").message.clone().unwrap();
+        assert!(
+            msg.starts_with("Close workspace 4, ending sleep 30 && echo done?"),
+            "{msg}"
+        );
+        press(&mut a, 'y', crossterm::event::KeyModifiers::NONE);
+        assert!(!a.panes.contains_key(&busy));
+        // What `reopen_pane` types is the line, not `sh -c '...'`.
+        let idx = crate::closed::read(a.closed_dir.as_ref().unwrap()).unwrap();
+        assert_eq!(idx.panes[0].command.as_deref(), Some(line));
+    }
+
     #[test]
     fn a_pane_that_left_while_asked_is_not_closed_and_its_workspace_stays() {
         let mut a = shells("moved", "");
         a.run_action(Action::NewPane);
-        let busy = open_on(&mut a, 5, Some("sleep 30"));
-        until_running(&a, busy);
+        let busy = open_on(&mut a, 5, Some("exec sleep 30"));
+        until_running(&a, busy, "sleep");
         a.run_action("close_workspace 5".parse().unwrap());
         assert!(a.picker.is_some());
         // Meanwhile it moves to workspace 6.
@@ -539,6 +578,8 @@ mod tests {
         a.run_action(Action::NewPane);
         let kept = open_on(&mut a, 2, None);
         let gone = open_on(&mut a, 2, None);
+        until_at_prompt(&a, kept);
+        until_at_prompt(&a, gone);
         a.rename_pane(kept, "keep");
         a.run_action("close_workspace 2".parse().unwrap());
         assert!(a.panes.contains_key(&kept) && !a.panes.contains_key(&gone));

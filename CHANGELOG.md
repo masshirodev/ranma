@@ -39,6 +39,7 @@ commit log has the detail.
 
 ### Fixed
 
+- A pane whose shell is still running a line it was given (`exec make && make test`, `:!make; make test`) no longer passes for one at its prompt. Saved layouts, snapshots and `reopen_pane` lost its command, and now keep the line. `close_workspace`, new in this release, asks before ending it. (c587)
 - Attaching from a phone no longer ends the server and everything in it. A hook that reloaded the configuration (mobile.ranma switching to a profile, when one has a `setup`) left the hooks after it to run in a Lua that was gone.
 - An image in a pane (fastfetch's logo, say) no longer fills a terminal that cannot draw it with boxes and stray characters, and no longer slows it down. ranma drew images' placeholder cells on every terminal attached; now only on those that show them, blank on the rest. It took two terminals on one server, one that shows images and one that does not, as when a pane on a kitty desk runs `ssh work` and you ssh back from work. (c560)
 - The log says why a terminal left a server (detached, switched, taken over, closed, or dropped because it took no output), and what the detection of a server shown inside itself went by, each terminal named by a short mark that is the same in both machines' logs. A terminal any write failed on is now dropped at once; some writes ignored the failure and went on sending into a stream cut mid-frame. (c560)

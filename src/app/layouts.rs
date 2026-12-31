@@ -306,8 +306,7 @@ impl App {
             };
             (
                 p.cwd().map(|c| layouts::tilde(&c, home.as_deref())),
-                p.foreground_command(&shell)
-                    .map(|argv| layouts::shell_join(&argv)),
+                p.running(&shell).map(|r| r.command()),
             )
         }
     }

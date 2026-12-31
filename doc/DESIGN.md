@@ -647,7 +647,11 @@ with a message saying why rather than appearing to do nothing.
 **A saved layout is a tree with each pane's directory and command.** Splits,
 groups and shares are the tree's own; for each pane, the directory its shell
 is in and, when something other than the shell is in the foreground, that
-program's command line. Floats are not saved: they are placed by hand, and a
+program's command line. The shell's name in the foreground is not enough to
+call it idle (2026-12-31, c587): a shell given a line (`exec make && make
+test`, `:!make; make test`) leads the foreground group while it runs it, so
+its words are read too, and with `-c` or a script it is running that. The line
+itself is what is kept, not `zsh -c '...'`. Floats are not saved: they are placed by hand, and a
 rectangle saved at one terminal size is wrong at the next. Two sources, one
 schema:
 
@@ -3381,8 +3385,8 @@ closed by hand, one `q` at a time.
   to lose, and then drop you on an empty number. Closing the current one leaves
   you on its number, empty, as closing its last pane does.
 - **It asks only when closing loses something.** That is a pane whose
-  foreground is not its shell (the test saved layouts already use,
-  `foreground_command`), or a workspace holding every pane, because closing them
+  foreground is not its shell at a prompt (the test saved layouts already use,
+  `Pane::running`), or a workspace holding every pane, because closing them
   all ends ranma. The question names the programs ("ending nvim and cargo"),
   so `y` is answered knowing what ends. Shells at a prompt close without asking:
   `reopen_pane` brings each back in its directory.

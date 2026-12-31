@@ -99,7 +99,7 @@ impl App {
             self.restore_into = self
                 .panes
                 .iter()
-                .filter(|(_, p)| p.foreground_command(&shell).is_none())
+                .filter(|(_, p)| p.running(&shell).is_none())
                 .map(|(id, _)| *id)
                 .collect();
             self.restore_from(&snap, run);

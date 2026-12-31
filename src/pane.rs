@@ -793,20 +793,12 @@ impl Pane {
         workspace_label(self.program(), || self.ssh_host(), self.inner_host())
     }
 
-    /// The command line in the pane's foreground, as words, unless that is
-    /// a shell named `shell` (the pane's own at its prompt, or one started in
-    /// it): what a saved layout types back in.
-    pub fn foreground_command(&self, shell: &str) -> Option<Vec<String>> {
+    /// What runs in the pane's foreground, unless that is a shell named
+    /// `shell` at its prompt (the pane's own, or one started in it).
+    pub fn running(&self, shell: &str) -> Option<Running> {
         let fg = foreground_pid(self.pid);
         let comm = crate::os::program_name(fg)?;
-        let shell = std::path::Path::new(shell)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(shell);
-        if comm == shell {
-            return None;
-        }
-        crate::os::command_line(fg).filter(|argv| !argv.is_empty())
+        running(&comm, crate::os::command_line(fg)?, shell)
     }
 
     /// The directory the pane's child is in now: where `cd` last took the shell.
@@ -1046,6 +1038,68 @@ fn foreground_pid(pid: u32) -> u32 {
     crate::os::foreground_group(pid)
         .filter(|t| crate::os::pid_alive(*t))
         .unwrap_or(pid)
+}
+
+/// What a pane's foreground runs (see [`Pane::running`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Running {
+    /// A program, by its words.
+    Program(Vec<String>),
+    /// A command line its shell was given to run (`-c`, as `exec` and the
+    /// palette's `:!` start one) and is still the leader of.
+    Line(String),
+}
+
+impl Running {
+    /// What to type at a prompt to run it again.
+    pub fn command(&self) -> String {
+        match self {
+            Running::Program(argv) => crate::layouts::shell_join(argv),
+            Running::Line(line) => line.clone(),
+        }
+    }
+
+    /// What to call it in a sentence: the program's name, or the line, cut.
+    pub fn name(&self) -> String {
+        const LONGEST: usize = 40;
+        match self {
+            Running::Program(argv) => base_name(&argv[0]).to_string(),
+            Running::Line(line) if line.chars().count() > LONGEST => {
+                let head: String = line.chars().take(LONGEST - 1).collect();
+                format!("{}…", head.trim_end())
+            }
+            Running::Line(line) => line.clone(),
+        }
+    }
+}
+
+fn base_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// Tell a shell at its prompt (`None`) from one running something. A shell
+/// given a line or a script stays the leader of the foreground group while it
+/// runs it, unless it replaces itself with the program, which bash does for a
+/// single command and dash may not: its name says nothing, its words do.
+fn running(comm: &str, argv: Vec<String>, shell: &str) -> Option<Running> {
+    let first = argv.first()?;
+    let shell = base_name(shell);
+    // Its own name for itself too: macOS's /bin/sh becomes bash and keeps
+    // `sh` as its first word, with the `-` of a login shell before it or not.
+    if comm != shell && base_name(first.trim_start_matches('-')) != shell {
+        return Some(Running::Program(argv));
+    }
+    match argv.get(1).map(String::as_str) {
+        None => None,
+        // More words are the line's `$0` and `$1`: it means nothing alone.
+        Some("-c") if argv.len() == 3 => Some(Running::Line(argv[2].clone())),
+        // `-lc`, `-ic`: a line among other flags.
+        Some(o) if o.starts_with('-') => {
+            (!o.starts_with("--") && o.contains('c')).then_some(Running::Program(argv))
+        }
+        // A script.
+        Some(_) => Some(Running::Program(argv)),
+    }
 }
 
 /// The program in the foreground of a terminal whose session leader is `pid`:
@@ -1640,6 +1694,63 @@ mod tests {
         assert_eq!(d("-4 -- vps ls").as_deref(), Some("vps"));
         assert_eq!(d("me@[::1]").as_deref(), Some("::1"));
         assert_eq!(d("-V"), None);
+    }
+
+    #[test]
+    fn a_shell_at_its_prompt_is_not_one_running_a_line() {
+        let run = |comm: &str, words: &[&str]| {
+            running(
+                comm,
+                words.iter().map(|w| w.to_string()).collect(),
+                "/usr/bin/zsh",
+            )
+        };
+        let program =
+            |w: &[&str]| Some(Running::Program(w.iter().map(|w| w.to_string()).collect()));
+        for idle in [
+            &["zsh"][..],
+            &["-zsh"],
+            &["/usr/bin/zsh", "-l"],
+            &["zsh", "-i"],
+            &["zsh", "--login"],
+        ] {
+            assert_eq!(run("zsh", idle), None, "{idle:?}");
+        }
+        // A shell under another process name, as macOS's /bin/sh is.
+        assert_eq!(run("bash", &["-zsh"]), None);
+        assert_eq!(
+            run("zsh", &["zsh", "-c", "make && make test"]),
+            Some(Running::Line("make && make test".into()))
+        );
+        for busy in [
+            &["zsh", "-c", "echo $1", "zsh", "a"][..],
+            &["zsh", "-lc", "make"],
+            &["zsh", "build.sh"],
+        ] {
+            assert_eq!(run("zsh", busy), program(busy), "{busy:?}");
+        }
+        // Another shell is a program like any.
+        assert_eq!(run("bash", &["bash"]), program(&["bash"]));
+        assert_eq!(run("zsh", &[]), None);
+    }
+
+    #[test]
+    fn what_runs_is_named_and_typed_again() {
+        let nvim = Running::Program(vec!["/usr/bin/nvim".into(), "a b".into()]);
+        assert_eq!(
+            (nvim.name().as_str(), nvim.command().as_str()),
+            ("nvim", "/usr/bin/nvim 'a b'")
+        );
+        let line = Running::Line("make && make test".into());
+        assert_eq!(line.name(), "make && make test");
+        assert_eq!(
+            line.command(),
+            "make && make test",
+            "a line, not a word to quote"
+        );
+        let long = Running::Line("x".repeat(60));
+        assert_eq!(long.name(), format!("{}…", "x".repeat(39)));
+        assert_eq!(long.command().len(), 60);
     }
 
     #[test]
