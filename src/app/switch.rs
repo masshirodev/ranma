@@ -879,6 +879,7 @@ impl App {
                     (_, Target::Action { name: line, .. } | Target::Run(line)) => {
                         self.run_command(&line)
                     }
+                    (_, Target::Shell(line)) => self.run_shell(&line),
                     (_, Target::Button(toolbar, i)) => self.run_button(&toolbar, i),
                     (_, Target::Workspace(crate::app::SCRATCHPAD)) => {
                         if !self.scratch_shown {
@@ -980,6 +981,33 @@ impl App {
         }
         self.focus(id);
         self.relayout();
+    }
+
+    /// `:!`: a command line through the shell in a centred float, started
+    /// where the focused pane is. The float stays when the command ends,
+    /// whatever `remain_on_exit` says, since what it printed is what it was
+    /// run for. With no command it is a shell, which closes as any does.
+    /// Closed, focus goes back to where it was.
+    fn run_shell(&mut self, line: &str) {
+        let command = (!line.is_empty()).then_some(line);
+        let prior = self.focused();
+        match self.open_pane_with(command, None, None, &[], Some((80, 80))) {
+            Ok(id) => {
+                if let Some(c) = command {
+                    self.kept.insert(id);
+                    // What ran, on the border: the line at the prompt is
+                    // gone with the palette, and few commands set a title.
+                    self.rename_pane(id, c);
+                }
+                if let Some(p) = prior {
+                    self.return_focus.insert(id, p);
+                }
+            }
+            Err(e) => self.status = Some(format!("shell failed: {e:#}")),
+        }
+        if self.mode == super::Mode::Wm {
+            self.set_mode(super::Mode::Normal);
+        }
     }
 
     /// Run a command line from the palette, as `ranma action` would. Like a bind

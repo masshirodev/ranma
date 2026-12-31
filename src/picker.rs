@@ -6,7 +6,8 @@
 //!
 //! The palette has two modes, chosen by the first character of the query and
 //! changed by typing it: `?` lists the binds (help), `:` or `>` lists every
-//! action and runs a typed one. No prefix is help.
+//! action and runs a typed one. No prefix is help. A `!` after the `:` makes
+//! the rest of the line a shell command, as in vim.
 
 use crate::lineedit::{self, Cmd, Edit, LineEdit};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -35,6 +36,8 @@ pub enum Target {
     Run(String),
     /// A typed command line that does not parse; the label says why.
     Invalid,
+    /// A shell command line (`:!make`); empty, a shell.
+    Shell(String),
     /// A toolbar's button, by the toolbar's name and its index (`⋯`).
     Button(String, usize),
     /// Go to this workspace (0 is the scratchpad).
@@ -71,11 +74,15 @@ impl ArgValue {
     }
 }
 
-/// What the palette shows, by the query's first character.
+/// What the palette shows, by what the query starts with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteMode {
+    /// `?`, or nothing.
     Help,
+    /// `:` or `>`.
     Command,
+    /// `:!` or `>!`: a line for the shell.
+    Shell,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,6 +253,7 @@ impl Picker {
         p.query.set(match mode {
             PaletteMode::Help => "?",
             PaletteMode::Command => ":",
+            PaletteMode::Shell => ":!",
         });
         p
     }
@@ -257,6 +265,7 @@ impl Picker {
         }
         let q = self.query.as_str();
         Some(match q.chars().next() {
+            Some(':' | '>') if q[1..].starts_with('!') => (PaletteMode::Shell, &q[2..]),
             Some(':' | '>') => (PaletteMode::Command, &q[1..]),
             Some('?') => (PaletteMode::Help, &q[1..]),
             _ => (PaletteMode::Help, q),
@@ -273,6 +282,7 @@ impl Picker {
             Some((PaletteMode::Command, _)) => {
                 "commands  (tab completes · enter runs · ? for keys)"
             }
+            Some((PaletteMode::Shell, _)) => "shell  (enter runs · backspace for commands)",
             None => &self.title,
         }
     }
@@ -317,16 +327,30 @@ impl Picker {
             return Vec::new();
         }
         let mode = self.palette_mode();
+        // A shell line filters nothing: what is typed is all there is to run.
+        if let Some((PaletteMode::Shell, line)) = mode {
+            let line = line.trim();
+            return vec![Item {
+                label: if line.is_empty() {
+                    "open a shell".into()
+                } else {
+                    format!("run: {line}")
+                },
+                detail: String::new(),
+                target: Target::Shell(line.to_string()),
+                current: false,
+            }];
+        }
         // In command mode only the action's name filters: what follows it is
         // the argument being typed, not part of the search.
         let query = match mode {
             Some((PaletteMode::Command, rest)) => rest.split_whitespace().next().unwrap_or(""),
-            Some((PaletteMode::Help, rest)) => rest,
+            Some((_, rest)) => rest,
             None => &self.query,
         };
         let shown = |t: &Target| match mode {
             Some((PaletteMode::Help, _)) => matches!(t, Target::Bind(..)),
-            Some((PaletteMode::Command, _)) => matches!(t, Target::Action { .. }),
+            Some(_) => matches!(t, Target::Action { .. }),
             None => true,
         };
         let mut scored: Vec<(i64, usize)> = self
@@ -498,6 +522,7 @@ impl Picker {
     /// still takes it, which is how the mode is changed.
     fn floor(&self) -> usize {
         match self.palette_mode() {
+            Some((PaletteMode::Shell, _)) => 2,
             Some(_) if self.query.starts_with([':', '>', '?']) => 1,
             _ => 0,
         }
@@ -1100,6 +1125,49 @@ mod tests {
         typed(&mut p, "new");
         key(&mut p, KeyCode::Tab);
         assert_eq!(p.query, ":new_pane ");
+    }
+
+    #[test]
+    fn a_bang_after_the_colon_is_a_shell_line() {
+        for prefix in [':', '>'] {
+            let mut p = palette(PaletteMode::Command);
+            p.query.set(prefix.to_string());
+            key(&mut p, KeyCode::Char('!'));
+            assert_eq!(p.palette_mode(), Some((PaletteMode::Shell, "")));
+            assert!(p.heading().starts_with("shell"));
+            // Nothing typed is a shell.
+            assert_eq!(
+                key(&mut p, KeyCode::Enter),
+                Outcome::Accept(Target::Shell(String::new()))
+            );
+            // The line is the shell's: no action filters by it or refuses it,
+            // and Tab, with nothing to complete, leaves it alone.
+            typed(&mut p, " workspace 0 | wc -l ");
+            key(&mut p, KeyCode::Tab);
+            let v = p.visible();
+            assert_eq!(v.len(), 1);
+            assert_eq!(v[0].label, "run: workspace 0 | wc -l");
+            assert_eq!(
+                key(&mut p, KeyCode::Enter),
+                Outcome::Accept(Target::Shell("workspace 0 | wc -l".into()))
+            );
+            // Ctrl+U keeps the mode; Backspace then goes back to commands.
+            with(&mut p, KeyCode::Char('u'), KeyModifiers::CONTROL);
+            assert_eq!(p.palette_mode(), Some((PaletteMode::Shell, "")));
+            key(&mut p, KeyCode::Backspace);
+            assert_eq!(p.palette_mode(), Some((PaletteMode::Command, "")));
+        }
+        assert_eq!(
+            palette(PaletteMode::Shell).palette_mode(),
+            Some((PaletteMode::Shell, ""))
+        );
+        // Only right after the prefix: elsewhere it is a character.
+        let mut p = palette(PaletteMode::Command);
+        typed(&mut p, "exec echo hi!");
+        assert_eq!(p.visible()[0].target, Target::Run("exec echo hi!".into()));
+        let mut p = palette(PaletteMode::Help);
+        typed(&mut p, "!");
+        assert_eq!(p.palette_mode(), Some((PaletteMode::Help, "!")));
     }
 
     #[test]

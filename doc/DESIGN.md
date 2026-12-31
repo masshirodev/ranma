@@ -1745,6 +1745,22 @@ before, so a typo still says what is wrong before Enter. Tab puts a value in
 the line rather than running it, which is how a two-word argument is built
 (`toolbar touch`, then `off`).
 
+**`!` after the `:` is a shell command** (2026-12-31, c585), asked for by the
+owner and spelled as vim spells it. It is not the third prefix refused above:
+it is typed inside command mode, `:exec` already took a shell line there, and
+nobody has to choose between two ways to run an action. What it adds over
+`:exec` is where the command goes. `exec` opens a tile that closes with its
+program, which is right for `exec htop` and useless for `git status`, whose
+output is gone before it is read. So `:!` runs in a float (no tile is resized
+for a command that takes a second), gives focus back when it closes, and
+**always stays when the command ends**, with `remain_on_exit`'s own line and
+keys: a second way to dismiss a finished pane would be one more thing to
+know. `:!` alone opens a shell in the float, and that one closes on `exit`,
+having nothing left to show. It runs through the same shell as `exec`, not
+`bash` by name: the line should mean what it means at your prompt. While it is
+typed the list is the one line, since filtering actions by a shell command
+finds nothing, and the box keeps its size.
+
 A switcher
 **opens on where you are**, marked `●` and bold: the session switcher selects the
 shown session so the arrows move from it, and the pane switcher marks the focused

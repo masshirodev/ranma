@@ -67,6 +67,10 @@ pub struct State {
     pub scratch_shown: bool,
     pub synced: Vec<PaneId>,
     pub return_focus: Vec<(PaneId, PaneId)>,
+    /// Panes that stay when their program ends (`:!make`). Defaulted, so a
+    /// handover from a build without them still reads, as none.
+    #[serde(default)]
+    pub kept: Vec<PaneId>,
     pub reports: Vec<(PaneId, Report)>,
     /// The marks each pane's ranma sent (see `app::loops`), which it sends
     /// again only when they change.
@@ -165,6 +169,7 @@ impl App {
             scratch_shown: self.scratch_shown,
             synced: self.synced.iter().copied().collect(),
             return_focus: self.return_focus.iter().map(|(a, b)| (*a, *b)).collect(),
+            kept: self.kept.iter().copied().collect(),
             reports: self.reports.iter().map(|(a, b)| (*a, b.clone())).collect(),
             inner_terminals: self
                 .inner_terminals
@@ -239,6 +244,7 @@ impl App {
         app.scratch_shown = state.scratch_shown;
         app.synced = state.synced.into_iter().collect();
         app.return_focus = state.return_focus.into_iter().collect();
+        app.kept = state.kept.into_iter().collect();
         app.reports = state.reports.into_iter().collect();
         app.inner_terminals = state.inner_terminals.into_iter().collect();
         app.last_focused = state.last_focused;

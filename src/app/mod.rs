@@ -529,6 +529,9 @@ pub struct App {
     /// Panes whose program ended and that stayed (`remain_on_exit`), with
     /// its exit status. Enter in one runs it again.
     dead: HashMap<PaneId, Option<i32>>,
+    /// Panes that stay when their program ends whatever `remain_on_exit`
+    /// says: the palette's shell commands (`:!make`).
+    kept: HashSet<PaneId>,
     /// Images programs sent (see `graphics`), and what of them is still to
     /// go to the terminals that can show them.
     pub(crate) graphics: crate::graphics::Graphics,
@@ -813,6 +816,7 @@ impl App {
             waiters: HashMap::new(),
             exit_codes: HashMap::new(),
             dead: HashMap::new(),
+            kept: HashSet::new(),
             buffers: Vec::new(),
             pipes: HashMap::new(),
             graphics: Default::default(),
@@ -1729,6 +1733,7 @@ impl App {
             self.focus(back);
         }
         self.return_focus.retain(|_, to| *to != id);
+        self.kept.remove(&id);
         self.synced.remove(&id);
         self.reports.remove(&id);
         self.inner_terminals.remove(&id);
@@ -2319,7 +2324,9 @@ impl App {
                 }
                 // The event loop reads what is left after this, then says
                 // Exit: the pane stays then, with all of it on screen.
-                if self.config.settings.remain_on_exit.keeps(status.code()) {
+                if self.kept.contains(&id)
+                    || self.config.settings.remain_on_exit.keeps(status.code())
+                {
                     self.exited.insert(id, status);
                 } else {
                     self.close_pane(id);
@@ -11853,6 +11860,64 @@ mod tests {
         let ok = a.focused().expect("a pane");
         pump(&mut a, &rx, |a| !a.panes.contains_key(&ok));
         assert!(!a.dead.contains_key(&ok));
+    }
+
+    #[test]
+    fn a_shell_line_from_the_palette_runs_in_a_float_that_stays() {
+        use crossterm::event::KeyCode;
+        // The default, `remain_on_exit = "off"`: it stays anyway.
+        let config = crate::config::load_from(None, None, None).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut a = App::new(config, tx, 80, 24);
+        a.open_pane(Some("sleep 30")).unwrap();
+        let tile = a.focused().expect("a tile");
+        a.set_mode(Mode::Wm);
+        a.run_action(Action::CommandPalette);
+        typed(&mut a, "!echo one | tr o 0");
+        let (spec, ..) = a.picker_spec().expect("open");
+        assert_eq!(
+            (spec.prompt.as_str(), spec.query.as_str(), spec.caret),
+            ("!", "echo one | tr o 0", Some(17))
+        );
+        assert_eq!(
+            spec.rows,
+            [crate::pickerview::Row::Run {
+                line: "echo one | tr o 0".into()
+            }]
+        );
+        assert_eq!(spec.count, "", "no list to count");
+        key(&mut a, KeyCode::Enter);
+        assert!(a.picker.is_none());
+        assert_eq!(a.mode, Mode::Normal, "its keys are the command's");
+        let id = a.focused().expect("the float");
+        assert_ne!(id, tile);
+        assert!(a.active().is_floating(id));
+        assert_eq!(a.focused_title(), Some("echo one | tr o 0"));
+        pump(&mut a, &rx, |a| a.dead.contains_key(&id));
+        let text = screen(&a).join("\n");
+        assert!(
+            text.contains("0ne") && text.contains("[exited 0]"),
+            "{text}"
+        );
+        // Run again, it stays again.
+        key(&mut a, KeyCode::Enter);
+        assert!(!a.dead.contains_key(&id));
+        pump(&mut a, &rx, |a| a.dead.contains_key(&id));
+        key(&mut a, KeyCode::Char('q'));
+        assert!(!a.panes.contains_key(&id));
+        assert!(a.kept.is_empty());
+        assert_eq!(a.focused(), Some(tile), "focus is back");
+
+        // Alone, it is a shell, and that closes when it ends.
+        a.config.settings.shell = Some("true".into());
+        a.run_action(Action::CommandPalette);
+        typed(&mut a, "!");
+        key(&mut a, KeyCode::Enter);
+        let sh = a.focused().expect("a shell");
+        assert!(a.active().is_floating(sh));
+        assert_eq!(a.panes[&sh].command, None);
+        pump(&mut a, &rx, |a| !a.panes.contains_key(&sh));
+        assert_eq!(a.focused(), Some(tile));
     }
 
     #[test]

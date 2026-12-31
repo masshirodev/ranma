@@ -119,6 +119,7 @@ fn row(p: &Picker, it: &Item, leader: &str) -> Row {
         Target::Run(line) if p.kind != Kind::Menu && it.label.starts_with("run: ") => {
             Row::Run { line: line.clone() }
         }
+        Target::Shell(line) if !line.is_empty() => Row::Run { line: line.clone() },
         Target::Invalid => Row::Error {
             msg: it.label.trim_start_matches("✗ ").to_string(),
         },
@@ -267,7 +268,9 @@ impl App {
                 .iter()
                 .filter(|it| match mode {
                     Some((PaletteMode::Help, _)) => matches!(it.target, Target::Bind(..)),
-                    Some((PaletteMode::Command, _)) => matches!(it.target, Target::Action { .. }),
+                    // A shell line has no list, and keeps the commands' box:
+                    // typing the `!` does not resize it.
+                    Some(_) => matches!(it.target, Target::Action { .. }),
                     None => true,
                 })
                 .collect();
@@ -276,7 +279,7 @@ impl App {
             spec.marks = all.iter().any(|it| it.current);
             spec.cols = match (mode, &p.kind) {
                 (Some((PaletteMode::Help, _)), _) => Cols::Help,
-                (Some((PaletteMode::Command, _)), _) | (None, Kind::Menu) => Cols::Key,
+                (Some(_), _) | (None, Kind::Menu) => Cols::Key,
                 _ => Cols::Column,
             };
             let grows = matches!(
@@ -290,23 +293,35 @@ impl App {
                     let prefix = p.query.chars().next().unwrap_or('?');
                     spec.prompt = prefix.to_string();
                     spec.query = rest.to_string();
-                    let help = m == PaletteMode::Help;
-                    let (k, c) = if help {
-                        (TitleRole::Active, TitleRole::Dim)
-                    } else {
-                        (TitleRole::Dim, TitleRole::Active)
+                    let role = |of: PaletteMode| {
+                        if m == of {
+                            TitleRole::Active
+                        } else {
+                            TitleRole::Dim
+                        }
                     };
                     spec.title = vec![
-                        (s("? keys"), k),
+                        (s("? keys"), role(PaletteMode::Help)),
                         (s("   "), TitleRole::Gap),
-                        (s(": commands"), c),
+                        (s(": commands"), role(PaletteMode::Command)),
+                        (s("   "), TitleRole::Gap),
+                        (s(":! shell"), role(PaletteMode::Shell)),
                     ];
-                    if help {
-                        spec.placeholder = s("a key, or what it does");
-                        spec.footer = footer(&[("↵", "runs it"), ("esc", "")]);
-                    } else {
-                        spec.placeholder = s("an action, then its argument");
-                        spec.footer = footer(&[("tab", "completes"), ("↵", "runs"), ("esc", "")]);
+                    match m {
+                        PaletteMode::Help => {
+                            spec.placeholder = s("a key, or what it does");
+                            spec.footer = footer(&[("↵", "runs it"), ("esc", "")]);
+                        }
+                        PaletteMode::Command => {
+                            spec.placeholder = s("an action, then its argument");
+                            spec.footer =
+                                footer(&[("tab", "completes"), ("↵", "runs"), ("esc", "")]);
+                        }
+                        PaletteMode::Shell => {
+                            spec.prompt = s("!");
+                            spec.placeholder = s("a command line for the shell");
+                            spec.footer = footer(&[("↵", "runs"), ("esc", "")]);
+                        }
                     }
                 }
                 None => {
@@ -324,7 +339,7 @@ impl App {
                 }
             }
             let shown: Vec<Row> = p.visible().iter().map(|it| row(p, it, &leader)).collect();
-            if p.kind != Kind::Menu {
+            if p.kind != Kind::Menu && !matches!(mode, Some((PaletteMode::Shell, _))) {
                 let n = shown.iter().filter(|r| is_item(r)).count();
                 spec.count = format!("{n}/{}", all.len());
             }

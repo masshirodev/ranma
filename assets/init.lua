@@ -519,7 +519,8 @@ ranma.bind("shift+v", "choose_buffer")
 -- runs it); ":" on the commands (every action, bound or not; Tab completes one,
 -- then type its argument: "move_workspace_to_session ai", "exec htop"). The
 -- first character of the query is the mode: typing ":" or "?" there switches,
--- and ">" is ":" for hands used to other palettes.
+-- and ">" is ":" for hands used to other palettes. ":!make" runs a shell
+-- command in a float that stays when it ends; ":!" alone opens a shell there.
 ranma.bind("?", "help")
 ranma.bind(":", "command_palette")
 -- The settings panel: every option, edited in place and saved to settings.toml.

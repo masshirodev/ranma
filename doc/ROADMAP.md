@@ -66,6 +66,7 @@ scrollback otherwise. That last part was milestone 3's.
 - [x] The palette offers an action's argument as it is typed: profiles,
   toolbars, sessions, workspaces, layouts, modes, modules, servers and the
   words the action names (c546)
+- [x] `:!make` in the palette: a shell command in a float that stays (c585)
 - [x] Unnamed workspaces named after the program in their focused pane
   (` 3:nvim `); the title names the host you are on over SSH (`⧉ ranma@vps`),
   one host however deep the nesting

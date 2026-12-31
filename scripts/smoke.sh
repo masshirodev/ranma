@@ -254,6 +254,22 @@ wait_for '? all keys' 8 || fail "the hint has no footer"
 T send-keys -t s Escape
 poll 20 hides screen '╭ ctrl+b' || fail "the hint stayed after leaving WM mode"
 
+# The palette's `:!` runs a shell command in a float that stays when it ends,
+# and q closes it.
+T send-keys -t s C-b
+wait_for ' WM ' || fail "WM mode indicator missing before the palette"
+T send-keys -t s ':'
+wait_for 'an action, then its argument' || fail "leader : did not open the palette"
+T send-keys -t s -l '!echo shell-$((40 + 2))'
+wait_for 'run  echo shell-' || fail "the palette did not offer the shell line"
+[ -z "${SMOKE_SHOW:-}" ] || screen
+T send-keys -t s Enter
+wait_for '\[exited 0\]' || fail "a shell command from the palette did not stay"
+shows screen 'shell-42' || fail "a shell command's output is not in its float"
+[ -z "${SMOKE_SHOW:-}" ] || screen
+T send-keys -t s q
+poll 20 hides screen '\[exited 0\]' || fail "q did not close the shell command's float"
+
 # Alt+Left is a global bind: focus moves without the leader. Typing lands left.
 T send-keys -t s M-Left; sleep 0.3
 T send-keys -t s 'echo went-left' Enter
