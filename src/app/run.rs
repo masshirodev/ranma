@@ -1541,10 +1541,11 @@ mod tests {
     #[test]
     fn a_terminal_a_write_failed_on_is_dropped_and_nothing_more_is_written() {
         let mut l = looped();
-        // Shut down, not only dropped: a child another test forks at this
-        // moment holds a copy of it until it execs, and a write would go
-        // through (c586). A shutdown is every copy's.
-        l.far.shutdown(std::net::Shutdown::Both).unwrap();
+        // Its own end, shut for writing: that fails the write everywhere. A
+        // dropped far end may live on in a child another test is forking
+        // (c586), and macOS still takes a write to one only shut down.
+        let writer = &l.cs.list[1].writer;
+        writer.shutdown(std::net::Shutdown::Write).unwrap();
         // Any write counts, not only the frame's: these ignored it once.
         l.cs.list[1].send(&ToClient::Output(b"x".to_vec()));
         let why = l.cs.list[1].failed.clone().unwrap();
