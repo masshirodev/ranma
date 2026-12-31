@@ -13,6 +13,8 @@ commit log has the detail.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-31
+
 ### Added
 
 - The bar on the left or right: `bar.position = "left"` or `"right"` in the theme makes it a column beside the panes, `left`, `center` and `right` of `ranma.bar` its top, middle and bottom. `bar.side_form` is `rail` (icons over short values, with tooltips), `sidebar`, or `open`, a rail that opens into the sidebar, over the panes, while the pointer rests on it. A nested ranma's workspaces hang under the one that holds it, and the theme's pills and arrows apply. A terminal too small for it gets the bar at the bottom. New theme keys: `bar.side_form`, `rail_width`, `sidebar_width`, `side_min_panes`, `side_min_rows`, `side_title_lines`, `edge`, `glyphs`, `[bar.icons]`, and `colors.bar_edge`. New settings: `bar_open_delay`, `bar_close_delay`, `bar_tooltip_delay`. (c525)
@@ -24,7 +26,6 @@ commit log has the detail.
 - A closed pane can be reopened. `reopen_pane` (`leader x u`) opens the pane closed last with `close_pane` again: a new shell in its directory, its command run again, its name put back. `closed_panes` (`leader x U`) lists the last 50, across servers, with their command, directory and age; Enter reopens one, Ctrl+O shows the end of what it showed, for a pane whose command does not bring it back as it was. Kept in `~/.local/state/ranma/closed/`. (c527)
 - `ranma.open_here` (openpath's ctrl+click on a far file) asks before opening a file it used to refuse: one of a kind not in the new `open_here_kinds` setting, one whose bytes are not what its name says, one with no extension. The question names the file, the host and why, and warns when it looks like a script or a program. Only `y` opens it, and the keys of its first 0.6 seconds are dropped, since it comes up while you may be typing. `open_here_kinds` lists what opens without a question: by default the pictures, PDFs, audio and video it always took; `html`, `htm`, `svg`, `txt`, `md`, `json` and `csv` may be added, checked as plain text. Only the ranma at the keyboard asks or judges. (c530)
 - Several backgrounds. The theme's `background.art` takes a list (`art = ["cat", "dots", "waves"]`), and `background.pick` says which workspace shows which: `workspace` (the default) deals them out by number, `random` shows one drawn at random everywhere, `random_each` gives each workspace its own random one. `[background.workspaces]` sets a workspace's own (`3 = "cat"`, or `"none"` for no background there). The draw is made at start and kept across reloads; the new `background_shuffle` action draws again, and `ranma.every(30 * 60 * 1000, function() ranma.action("background_shuffle") end)` (every half hour) rotates them. (c523)
-
 - An upload (a paste into a pane running ssh) or a download across ssh (`open_here`, `download_here`) keeps its toast up for as long as it runs, with a progress bar and the count (`██████░░░░  60% 3.0/5.0 MB`). It used to say so for three seconds, however long it took. When it ends, the same toast says it went (`uploaded to vps`, `downloaded to ~/Downloads/a.pdf`) or why not.
 - An upload no longer holds up the whole screen. Only what you type into the pane it is for waits for its path; other panes, other workspaces, the leader and global binds work meanwhile, and the path still lands in that pane wherever you have gone. Esc cancels it only when typed there. Two panes can upload at once.
 - A latched modifier (`latch ctrl`, a touch toolbar's ⌃) also goes with the next tap in a pane's text, so a phone can ctrl+click: openpath's ctrl+tap, and its list for downloading a far file. Taps on the toolbar, the bar or a border leave it held. (c532)
@@ -816,7 +817,8 @@ manager; TOML themes; upgrading a running server in place; ranma inside ranma
 over SSH; copy mode, hints, images, and the tmux shim. README.md is the tour
 and doc/CONFIG.md the reference.
 
-[Unreleased]: https://github.com/masshirodev/ranma/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/masshirodev/ranma/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/masshirodev/ranma/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/masshirodev/ranma/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/masshirodev/ranma/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/masshirodev/ranma/compare/v0.4.0...v0.5.0
