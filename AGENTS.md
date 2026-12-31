@@ -52,7 +52,7 @@ next whole number may raise the floor. `doc/TESTING.md`, "Coverage".
   a plain shell. Order: add the key here with a default, `./install.sh`, then
   the theme.
 - A release follows the Release (Ranma) runbook in Lattice
-  (`doc/RELEASING.md`, "Cutting one"), and ends by asking the owner to test
-  what shipped: an ask in Kumiko's Agent module, one item per change.
+  (`doc/RELEASING.md`, "Cutting one"), and ends with a release check in
+  Kumiko's Debug module, one step per change for the owner to test.
 - `AGENTS.local.md` (gitignored) carries what is true of one checkout on one
   machine. Read it when it exists; never commit it.
